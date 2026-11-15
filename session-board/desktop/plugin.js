@@ -1,0 +1,639 @@
+// session-board — masaüstü yarısı: oturum satırı rozeti + /session-board Kanban sayfası + ayar sayfası.
+// Düz ESM, derleme yok. Tek içe aktarma yüzeyi @hermes/plugin-sdk + react. Kurallar arka uçta
+// (dashboard/plugin_api.py → session_board_core.rules); burada yalnızca 409 nedenleri gösterilir.
+import * as sdk from '@hermes/plugin-sdk'
+import { useEffect, useMemo, useState } from 'react'
+import { jsx, jsxs } from 'react/jsx-runtime'
+
+const { host } = sdk
+const PLUGIN_ID = 'session-board'
+const ROUTE = '/session-board'
+const QK = ['session-board']
+
+// ── sabitler (session_board_core/rules.py ile aynı) ───────────────────────────────────────────
+export const STAGES = ['fikir', 'tanimli', 'yapay-zekada', 'incelemede', 'duzeltmede', 'bitti']
+export const STAGE_LABEL = {
+  fikir: 'Fikir', tanimli: 'Tanımlı', 'yapay-zekada': 'Yapay zekâda',
+  incelemede: 'İncelemede', duzeltmede: 'Düzeltmede', bitti: 'Bitti'
+}
+const STAGE_VAR = {
+  fikir: '--ui-text-tertiary', tanimli: '--ui-cyan', 'yapay-zekada': '--ui-blue',
+  incelemede: '--ui-purple', duzeltmede: '--ui-orange', bitti: '--ui-green'
+}
+export const SUBSTATES = [
+  'okunuyor', 'okundu-yazilmadi', 'yaziliyor', 'yazildi-test-edilmedi',
+  'onay-bekliyor', 'bilgi-bekliyor', 'erisim-bekliyor',
+  'yazildi-incelenmedi', 'duzeltme-istendi', 'onaylandi'
+]
+export const WAITING = ['onay-bekliyor', 'bilgi-bekliyor', 'erisim-bekliyor']
+export const WAITING_ON_ME = ['onay-bekliyor', 'bilgi-bekliyor', 'yazildi-incelenmedi']
+const SUBSTATE_TEXT = {
+  short: {
+    okunuyor: 'okuyor', 'okundu-yazilmadi': 'okundu', yaziliyor: 'yazıyor', 'yazildi-test-edilmedi': 'test yok',
+    'onay-bekliyor': 'onay?', 'bilgi-bekliyor': 'bilgi?', 'erisim-bekliyor': 'erişim?',
+    'yazildi-incelenmedi': 'incele', 'duzeltme-istendi': 'düzelt', onaylandi: 'onaylı'
+  },
+  long: {
+    okunuyor: 'okunuyor', 'okundu-yazilmadi': 'okundu, yazılmadı', yaziliyor: 'yazılıyor',
+    'yazildi-test-edilmedi': 'yazıldı, test edilmedi', 'onay-bekliyor': 'onay bekliyor',
+    'bilgi-bekliyor': 'bilgi bekliyor', 'erisim-bekliyor': 'erişim bekliyor',
+    'yazildi-incelenmedi': 'yazıldı, incelenmedi', 'duzeltme-istendi': 'düzeltme istendi', onaylandi: 'onaylandı'
+  }
+}
+export const LABELS = {
+  delegation: { title: 'Delegasyon', values: ['ben', 'yz-destekli', 'yz-yapar-ben-onaylarim', 'otonom'] },
+  risk: { title: 'Risk', values: ['dusuk', 'orta', 'yuksek'] },
+  verification: { title: 'Doğrulama', values: ['test', 'goz', 'kaynak', 'uzman'] },
+  work_type: { title: 'İş türü', values: ['kod', 'arastirma', 'veri', 'yazi', 'tasarim'] }
+}
+const VALUE_TEXT = {
+  ben: 'ben', 'yz-destekli': 'yz destekli', 'yz-yapar-ben-onaylarim': 'yz yapar, ben onaylarım', otonom: 'otonom',
+  dusuk: 'düşük', orta: 'orta', yuksek: 'yüksek', test: 'test', goz: 'göz', kaynak: 'kaynak', uzman: 'uzman',
+  kod: 'kod', arastirma: 'araştırma', veri: 'veri', yazi: 'yazı', tasarim: 'tasarım'
+}
+export const GROUPINGS = [
+  { id: 'none', label: 'Yok' }, { id: 'work_type', label: 'İş türü' }, { id: 'delegation', label: 'Delegasyon' },
+  { id: 'risk', label: 'Risk' }, { id: 'project', label: 'Proje' }
+]
+
+// ── saf yardımcılar (tests/desktop_smoke.test.mjs) ────────────────────────────────────────────
+export function substateText(card, mode = 'short') {
+  if (!card) return 'sınıflandırılmamış'
+  if (card.substate) return (SUBSTATE_TEXT[mode] || SUBSTATE_TEXT.short)[card.substate] || card.substate
+  return (STAGE_LABEL[card.stage] || card.stage || '').toLocaleLowerCase('tr')
+}
+
+export function chipTone(card) {
+  if (!card || !card.classified) return { varName: '--ui-text-quaternary', faint: true, attention: false }
+  if (card.substate === 'erisim-bekliyor') return { varName: '--ui-red', faint: false, attention: true }
+  if (WAITING.includes(card.substate)) return { varName: '--ui-yellow', faint: false, attention: true }
+  return { varName: STAGE_VAR[card.stage] || '--ui-text-tertiary', faint: false, attention: false }
+}
+
+export function formatDuration(seconds) {
+  const s = Math.max(0, Math.floor(Number(seconds) || 0))
+  if (s < 60) return 'az önce'
+  const m = Math.floor(s / 60)
+  if (m < 60) return `${m} dk`
+  const hrs = Math.floor(m / 60)
+  if (hrs < 24) return m % 60 ? `${hrs} sa ${m % 60} dk` : `${hrs} sa`
+  return `${Math.floor(hrs / 24)} g`
+}
+
+export function extractError(error) {
+  const text = String(error?.message ?? error ?? '')
+  const json = text.match(/\{[\s\S]*\}/)
+  if (json) {
+    try {
+      const parsed = JSON.parse(json[0])
+      if (parsed && typeof parsed.detail === 'string') return parsed.detail
+    } catch {
+      /* düz metne düş */
+    }
+  }
+  return text.replace(/^Error(?: invoking remote method[^:]*:)?\s*(?:Error:\s*)?/, '').trim() || 'bilinmeyen hata'
+}
+
+export function rootOf(row) {
+  return row._lineage_root_id || row.id
+}
+
+export function buildItems(data, { showArchived = false } = {}) {
+  if (!data) return []
+  const cards = data.cards || {}
+  const meta = data.meta || {}
+  const items = (data.rows || []).map(row => {
+    const root = rootOf(row)
+    return {
+      id: root,
+      openId: row.id,
+      title: row.title || meta[row.id]?.title || row.preview || row.id,
+      card: cards[root] || cards[row.id] || null,
+      meta: meta[row.id] || meta[root] || {},
+      archived: false
+    }
+  })
+  if (showArchived) {
+    const seen = new Set(items.map(i => i.id))
+    for (const a of data.archived || []) {
+      if (!seen.has(a.id)) {
+        items.push({ id: a.id, openId: a.id, title: a.title || a.id, card: cards[a.id] || null, meta: a, archived: true })
+      }
+    }
+  }
+  return items
+}
+
+const norm = s => String(s ?? '').toLocaleLowerCase('tr')
+
+export function filterItems(items, f = {}) {
+  const q = norm(f.text).trim()
+  return items.filter(item => {
+    const c = item.card
+    if (f.hideUnclassified && !c?.classified) return false
+    if (f.waitingOnMe && !(c && WAITING_ON_ME.includes(c.substate))) return false
+    if (f.substates?.length && !(c && f.substates.includes(c.substate))) return false
+    for (const key of Object.keys(LABELS)) {
+      const wanted = f.labels?.[key]
+      if (wanted?.length && !(c && wanted.includes(c[key]))) return false
+    }
+    if (q) {
+      const hay = norm([item.title, c?.model_tool, c?.acceptance_criteria, c?.note, item.meta?.project,
+        ...Object.keys(LABELS).map(k => c?.[k])].filter(Boolean).join(' '))
+      if (!hay.includes(q)) return false
+    }
+    return true
+  })
+}
+
+export function laneKey(item, groupBy) {
+  if (groupBy === 'project') return item.meta?.project || ''
+  if (LABELS[groupBy]) return item.card?.[groupBy] || ''
+  return '*'
+}
+
+export function groupItems(items, groupBy) {
+  if (!groupBy || groupBy === 'none') return [{ key: '*', title: '', items }]
+  const map = new Map()
+  for (const item of items) {
+    const key = laneKey(item, groupBy)
+    if (!map.has(key)) map.set(key, [])
+    map.get(key).push(item)
+  }
+  const order = LABELS[groupBy]?.values || [...map.keys()].filter(Boolean).sort((a, b) => a.localeCompare(b, 'tr'))
+  const keys = [...order.filter(k => map.has(k)), ...[...map.keys()].filter(k => !order.includes(k) && k), ...(map.has('') ? [''] : [])]
+  return keys.map(key => ({
+    key,
+    title: key ? (VALUE_TEXT[key] || key) : groupBy === 'project' ? '— proje yok' : '— etiket yok',
+    items: map.get(key)
+  }))
+}
+
+export function stageOf(item) {
+  return item.card?.stage || 'fikir'
+}
+
+export function wipState(items, limit) {
+  const n = items.filter(i => stageOf(i) === 'incelemede').length
+  return { n, limit, over: n > limit }
+}
+
+function tooltipLines(card, mode) {
+  if (!card) return ['Sınıflandırılmamış oturum', 'Menüden alt durum ya da etiket seçebilirsin.']
+  const lines = [
+    `Aşama: ${STAGE_LABEL[card.stage] || card.stage}${card.substate ? ` · ${substateText(card, 'long')}` : ''}`,
+    `Etiketler: ${Object.keys(LABELS).map(k => card[k] ? VALUE_TEXT[card[k]] : '—').join(' / ')}`,
+    `Tur: ${card.rounds ?? 0} · durumda ${formatDuration(card.time_in_state)}`
+  ]
+  if (!card.classified) lines.unshift('Sınıflandırılmamış')
+  if (card.stale) lines.push('⚠ 15 dk+ okundu, yazılmadı')
+  if (card.needs_rewrite) lines.push(`⚠ ${card.note || 'kriter yeniden yazılmalı'}`)
+  else if (card.note) lines.push(`Not: ${card.note}`)
+  if (card.manual_override) lines.push('Elle ayarlandı (sonraki mesaja kadar otomatik güncelleme yok)')
+  void mode
+  return lines
+}
+
+// ── küçük JSX yardımcısı ──────────────────────────────────────────────────────────────────────
+function h(type, props, ...children) {
+  const { key, ...rest } = props || {}
+  const kids = children.flat().filter(c => c !== null && c !== undefined && c !== false)
+  if (kids.length === 0) return jsx(type, rest, key)
+  if (kids.length === 1) return jsx(type, { ...rest, children: kids[0] }, key)
+  return jsxs(type, { ...rest, children: kids }, key)
+}
+
+const tint = (v, pct) => `color-mix(in srgb, var(${v}) ${pct}%, transparent)`
+const stop = e => e.stopPropagation()
+
+// ── veri ──────────────────────────────────────────────────────────────────────────────────────
+let CTX = null
+
+async function fetchBoard(showArchived) {
+  const list = await host.request('session.list', { limit: 500 })
+  const rows = Array.isArray(list?.sessions) ? list.sessions : []
+  const ids = new Set()
+  for (const r of rows) {
+    ids.add(r.id)
+    ids.add(rootOf(r))
+  }
+  const data = await CTX.rest('/board', { method: 'POST', body: { ids: [...ids], include_archived: !!showArchived } })
+  const tipByRoot = {}
+  for (const r of rows) tipByRoot[rootOf(r)] = r.id
+  return { ...data, rows, tipByRoot }
+}
+
+function useBoard(showArchived = false) {
+  return sdk.useQuery({
+    queryKey: [...QK, 'board', !!showArchived],
+    queryFn: () => fetchBoard(showArchived),
+    refetchInterval: 5000,
+    staleTime: 2000
+  })
+}
+
+function invalidate() {
+  sdk.queryClient.invalidateQueries({ queryKey: QK })
+}
+
+async function post(path, body) {
+  const res = await CTX.rest(path, { method: 'POST', body })
+  invalidate()
+  return res
+}
+
+const enc = encodeURIComponent
+
+// ── rozet ─────────────────────────────────────────────────────────────────────────────────────
+function Chip({ card, mode, compact = false }) {
+  const tone = chipTone(card)
+  const waiting = tone.attention
+  return h('span', {
+    style: {
+      display: 'inline-flex', alignItems: 'center', gap: 3, maxWidth: compact ? 96 : 200,
+      padding: '0 6px', height: 16, borderRadius: 8, fontSize: 10.5, lineHeight: '16px',
+      fontWeight: waiting ? 600 : 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+      color: `var(${tone.varName})`,
+      background: tone.faint ? 'transparent' : tint(tone.varName, waiting ? 26 : 14),
+      border: `1px ${tone.faint ? 'dashed' : 'solid'} ${tint(tone.varName, tone.faint ? 60 : 45)}`,
+      opacity: tone.faint ? 0.7 : 1
+    }
+  },
+  waiting ? h('span', { 'aria-hidden': true }, '●') : null,
+  card?.stale ? h('span', { 'aria-hidden': true }, '⚠') : null,
+  h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis' } },
+    card && !card.classified ? 'sınıflandırılmamış' : substateText(card, mode)))
+}
+
+function OptionButton({ active, onClick, children, tone }) {
+  const v = tone || '--ui-accent'
+  return h('button', {
+    type: 'button',
+    onClick,
+    style: {
+      fontSize: 11, padding: '2px 7px', borderRadius: 6, cursor: 'pointer',
+      color: active ? `var(${v})` : 'var(--ui-text-secondary)',
+      background: active ? tint(v, 16) : 'transparent',
+      border: `1px solid ${active ? tint(v, 55) : 'var(--ui-stroke-secondary)'}`
+    }
+  }, children)
+}
+
+function Section({ title, children }) {
+  return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 4 } },
+    h('div', { style: { fontSize: 10.5, textTransform: 'uppercase', letterSpacing: 0.4, color: 'var(--ui-text-tertiary)' } }, title),
+    h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 4 } }, children))
+}
+
+function CardMenu({ sessionId, card }) {
+  const [error, setError] = useState('')
+  const run = async (path, body) => {
+    setError('')
+    try {
+      await post(`/cards/${enc(sessionId)}${path}`, body)
+    } catch (e) {
+      setError(extractError(e))
+    }
+  }
+  return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10, width: 300, padding: 2 } },
+    h('div', { style: { fontSize: 12, color: 'var(--ui-text-secondary)' } },
+      card ? `${STAGE_LABEL[card.stage]} · tur ${card.rounds ?? 0}` : 'Sınıflandırılmamış oturum'),
+    h(Section, { title: 'Aşama' }, STAGES.map(s => h(OptionButton, {
+      key: s, active: card?.stage === s, tone: STAGE_VAR[s], onClick: () => run('/stage', { stage: s })
+    }, STAGE_LABEL[s]))),
+    h(Section, { title: 'Alt durum' }, SUBSTATES.map(s => h(OptionButton, {
+      key: s, active: card?.substate === s, tone: chipTone({ classified: true, substate: s, stage: 'yapay-zekada' }).varName,
+      onClick: () => run('/substate', { substate: s })
+    }, SUBSTATE_TEXT.long[s]))),
+    ...Object.entries(LABELS).map(([key, def]) => h(Section, { key, title: def.title }, def.values.map(v => h(OptionButton, {
+      key: v, active: card?.[key] === v,
+      onClick: () => run('/labels', { [key]: card?.[key] === v ? null : v })
+    }, VALUE_TEXT[v])))),
+    error ? h('div', { role: 'alert', style: { fontSize: 11.5, color: 'var(--ui-red)' } }, error) : null)
+}
+
+function Badge({ sessionId, card, mode, compact }) {
+  const [open, setOpen] = useState(false)
+  const { Popover, PopoverTrigger, PopoverContent, Tip } = sdk
+  const trigger = h('button', {
+    type: 'button',
+    'aria-label': `session-board: ${card && !card.classified ? 'sınıflandırılmamış' : substateText(card, 'long')}`,
+    style: { background: 'none', border: 0, padding: 0, cursor: 'pointer', display: 'inline-flex' },
+    onClick: e => { e.stopPropagation(); e.preventDefault(); setOpen(o => !o) },
+    onPointerDown: stop, onMouseDown: stop, onDoubleClick: stop
+  }, h(Chip, { card, mode, compact }))
+  const tipLabel = h('div', { style: { display: 'flex', flexDirection: 'column', gap: 2, fontSize: 11.5 } },
+    tooltipLines(card, mode).map((l, i) => h('div', { key: i }, l)))
+  const withTip = Tip ? h(Tip, { label: tipLabel }, trigger) : trigger
+  if (!Popover) return withTip
+  return h('span', { onClick: stop, onPointerDown: stop, style: { display: 'inline-flex' } },
+    h(Popover, { open, onOpenChange: setOpen },
+      h(PopoverTrigger, { asChild: true }, h('span', { style: { display: 'inline-flex' } }, withTip)),
+      h(PopoverContent, { align: 'start', side: 'right', onClick: stop }, h(CardMenu, { sessionId, card }))))
+}
+
+function RowBadge({ sessionId }) {
+  const q = useBoard(false)
+  if (!q.data) return null
+  const tip = q.data.tipByRoot?.[sessionId]
+  const card = q.data.cards?.[sessionId] || (tip && q.data.cards?.[tip]) || null
+  return h(Badge, { sessionId, card, mode: q.data.settings?.badge_text || 'short', compact: true })
+}
+
+// ── Kanban sayfası ────────────────────────────────────────────────────────────────────────────
+function usePersisted(key, initial) {
+  const [value, setValue] = useState(() => CTX?.storage?.get(key, initial) ?? initial)
+  const set = v => {
+    setValue(v)
+    CTX?.storage?.set(key, v)
+  }
+  return [value, set]
+}
+
+function ToggleButton({ active, onClick, children, title }) {
+  return h('button', {
+    type: 'button', onClick, title, 'aria-pressed': !!active,
+    style: {
+      fontSize: 12, padding: '3px 9px', borderRadius: 6, cursor: 'pointer', whiteSpace: 'nowrap',
+      color: active ? 'var(--ui-accent)' : 'var(--ui-text-secondary)',
+      background: active ? tint('--ui-accent', 14) : 'transparent',
+      border: `1px solid ${active ? tint('--ui-accent', 50) : 'var(--ui-stroke-secondary)'}`
+    }
+  }, children)
+}
+
+function FilterPanel({ filters, setFilters }) {
+  const toggle = (list, v) => (list.includes(v) ? list.filter(x => x !== v) : [...list, v])
+  return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10, width: 320 } },
+    h(Section, { title: 'Alt durum' }, SUBSTATES.map(s => h(OptionButton, {
+      key: s, active: filters.substates.includes(s),
+      onClick: () => setFilters({ ...filters, substates: toggle(filters.substates, s) })
+    }, SUBSTATE_TEXT.long[s]))),
+    ...Object.entries(LABELS).map(([key, def]) => h(Section, { key, title: def.title }, def.values.map(v => h(OptionButton, {
+      key: v, active: (filters.labels[key] || []).includes(v),
+      onClick: () => setFilters({ ...filters, labels: { ...filters.labels, [key]: toggle(filters.labels[key] || [], v) } })
+    }, VALUE_TEXT[v])))),
+    h('div', null, h(OptionButton, { onClick: () => setFilters(EMPTY_FILTERS) }, 'Filtreleri temizle')))
+}
+
+const EMPTY_FILTERS = { substates: [], labels: {} }
+
+function KanbanCard({ item, mode, rejected, onDragStart }) {
+  const c = item.card
+  const labelBadges = c ? Object.keys(LABELS).filter(k => c[k]).map(k => h('span', {
+    key: k, title: LABELS[k].title,
+    style: {
+      fontSize: 10, padding: '0 5px', borderRadius: 4, color: k === 'risk' && c[k] === 'yuksek' ? 'var(--ui-red)' : 'var(--ui-text-secondary)',
+      border: '1px solid var(--ui-stroke-secondary)'
+    }
+  }, VALUE_TEXT[c[k]])) : []
+  return h('div', {
+    draggable: true,
+    onDragStart: e => onDragStart(e, item),
+    onClick: () => host.openSession(item.openId).catch(e => host.notify({ kind: 'error', message: extractError(e) })),
+    role: 'button', tabIndex: 0,
+    onKeyDown: e => { if (e.key === 'Enter') host.openSession(item.openId) },
+    style: {
+      position: 'relative', display: 'flex', flexDirection: 'column', gap: 5, padding: '8px 9px', borderRadius: 8,
+      cursor: 'grab', background: 'var(--ui-bg-elevated, var(--ui-bg-card))',
+      border: `1px solid ${rejected ? 'var(--ui-red)' : 'var(--ui-stroke-secondary)'}`,
+      opacity: item.archived ? 0.6 : c && !c.classified ? 0.8 : 1
+    }
+  },
+  rejected ? h('div', {
+    role: 'alert',
+    style: {
+      fontSize: 11, color: 'var(--ui-red)', background: tint('--ui-red', 12), borderRadius: 5, padding: '3px 6px'
+    }
+  }, `Reddedildi: ${rejected}`) : null,
+  h('div', {
+    style: { fontSize: 12.5, fontWeight: 500, color: 'var(--ui-text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }
+  }, item.title),
+  h('div', { style: { display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' } },
+    h(Badge, { sessionId: item.id, card: c, mode }), ...labelBadges),
+  h('div', { style: { display: 'flex', gap: 8, fontSize: 10.5, color: 'var(--ui-text-tertiary)', flexWrap: 'wrap' } },
+    c?.model_tool || item.meta?.model ? h('span', { title: 'Model · son araç' }, c?.model_tool || item.meta.model) : null,
+    c ? h('span', null, `tur ${c.rounds ?? 0}`) : null,
+    c ? h('span', { title: 'Bu durumda geçen süre' }, formatDuration(c.time_in_state)) : null,
+    item.archived ? h('span', null, 'arşivli') : null),
+  c?.stale ? h('div', { style: { fontSize: 10.5, color: 'var(--ui-orange)' } }, '⚠ 15 dk+ okundu, yazılmadı') : null,
+  c?.needs_rewrite ? h('div', { style: { fontSize: 10.5, color: 'var(--ui-orange)' } }, `⚠ ${c.note || 'kriter yeniden yazılmalı'}`) : null)
+}
+
+function ColumnHeader({ stage, count, wip }) {
+  const over = stage === 'incelemede' && wip.over
+  return h('div', {
+    style: {
+      display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 8px', borderRadius: 6,
+      fontSize: 12, fontWeight: 600, color: over ? 'var(--ui-red)' : 'var(--ui-text-secondary)',
+      background: over ? tint('--ui-red', 14) : 'transparent',
+      borderTop: `2px solid var(${over ? '--ui-red' : STAGE_VAR[stage]})`
+    },
+    title: stage === 'incelemede' ? `WIP limiti ${wip.limit}${over ? ' aşıldı' : ''}` : undefined
+  },
+  h('span', null, STAGE_LABEL[stage]),
+  h('span', { style: { fontVariantNumeric: 'tabular-nums' } }, stage === 'incelemede' ? `${wip.n}/${wip.limit}` : String(count)))
+}
+
+function BoardPage() {
+  const [text, setText] = useState('')
+  const [filters, setFilters] = usePersisted('filters', EMPTY_FILTERS)
+  const [waitingOnMe, setWaitingOnMe] = usePersisted('waitingOnMe', false)
+  const [showArchived, setShowArchived] = usePersisted('showArchived', false)
+  const [hideUnclassified, setHideUnclassified] = usePersisted('hideUnclassified', false)
+  const [groupPref, setGroupPref] = usePersisted('groupBy', null)
+  const [rejected, setRejected] = useState({})
+  const [dragOver, setDragOver] = useState(null)
+  const q = useBoard(showArchived)
+  const settings = q.data?.settings || {}
+  const groupBy = groupPref || settings.default_grouping || 'none'
+  const mode = settings.badge_text || 'short'
+  const all = useMemo(() => buildItems(q.data, { showArchived }), [q.data, showArchived])
+  const visible = useMemo(() => filterItems(all, { ...filters, text, waitingOnMe, hideUnclassified }),
+    [all, filters, text, waitingOnMe, hideUnclassified])
+  const lanes = useMemo(() => groupItems(visible, groupBy), [visible, groupBy])
+  const wip = wipState(all, settings.wip_limit_review || 3)
+  const filterCount = filters.substates.length + Object.values(filters.labels).reduce((n, l) => n + (l?.length || 0), 0)
+
+  const onDragStart = (e, item) => {
+    e.dataTransfer.setData('text/plain', JSON.stringify({ id: item.id, from: stageOf(item) }))
+    e.dataTransfer.effectAllowed = 'move'
+  }
+  const onDrop = async (e, stage) => {
+    e.preventDefault()
+    setDragOver(null)
+    let payload
+    try { payload = JSON.parse(e.dataTransfer.getData('text/plain')) } catch { return }
+    if (!payload?.id || payload.from === stage) return
+    try {
+      await post(`/cards/${enc(payload.id)}/stage`, { stage })
+    } catch (err) {
+      const msg = extractError(err)
+      setRejected(r => ({ ...r, [payload.id]: msg }))
+      CTX.setTimeout(() => setRejected(r => { const n = { ...r }; delete n[payload.id]; return n }), 6000)
+    }
+  }
+
+  const { Popover, PopoverTrigger, PopoverContent, SearchField, Select, SelectTrigger, SelectValue, SelectContent, SelectItem } = sdk
+  const header = h('div', {
+    style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', padding: '12px 16px 8px' }
+  },
+  h('div', { style: { fontSize: 15, fontWeight: 600, color: 'var(--ui-text-primary)', marginRight: 6 } }, 'Kanban'),
+  h('span', { style: { fontSize: 12, color: 'var(--ui-text-tertiary)' } }, `${visible.length}/${all.length} oturum`),
+  h('div', { style: { flex: 1 } }),
+  SearchField
+    ? h('div', { style: { width: 220 } }, h(SearchField, { placeholder: 'Ara…', value: text, onChange: setText, onClear: () => setText('') }))
+    : h('input', { value: text, placeholder: 'Ara…', onChange: e => setText(e.target.value) }),
+  h(ToggleButton, { active: waitingOnMe, onClick: () => setWaitingOnMe(!waitingOnMe), title: 'onay bekliyor, bilgi bekliyor, yazıldı-incelenmedi' }, 'Beni bekleyenler'),
+  Popover
+    ? h(Popover, null,
+      h(PopoverTrigger, { asChild: true }, h('span', null, h(ToggleButton, { active: filterCount > 0 }, filterCount ? `Filtreler (${filterCount})` : 'Filtreler'))),
+      h(PopoverContent, { align: 'end' }, h(FilterPanel, { filters, setFilters })))
+    : null,
+  h('label', { style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ui-text-secondary)' } },
+    'Grupla',
+    Select
+      ? h(Select, { value: groupBy, onValueChange: v => setGroupPref(v) },
+        h(SelectTrigger, { style: { minWidth: 120, height: 28 } }, h(SelectValue, null)),
+        h(SelectContent, null, GROUPINGS.map(g => h(SelectItem, { key: g.id, value: g.id }, g.label))))
+      : h('select', { value: groupBy, onChange: e => setGroupPref(e.target.value) },
+        GROUPINGS.map(g => h('option', { key: g.id, value: g.id }, g.label)))),
+  h(ToggleButton, { active: hideUnclassified, onClick: () => setHideUnclassified(!hideUnclassified) }, 'Sınıflandırılmamışları gizle'),
+  h(ToggleButton, { active: showArchived, onClick: () => setShowArchived(!showArchived) }, 'Arşivlenenler'))
+
+  if (q.isError) {
+    return h('div', { style: { padding: 24, fontSize: 13, color: 'var(--ui-text-secondary)' } },
+      header, h('p', null, `Pano yüklenemedi: ${extractError(q.error)}`),
+      h('p', null, 'Arka uç için: hermes plugins enable session-board, ardından gateway\'i yeniden başlat.'))
+  }
+
+  const grid = { display: 'grid', gridTemplateColumns: `repeat(${STAGES.length}, minmax(190px, 1fr))`, gap: 8 }
+  const columnHeaders = h('div', {
+    style: { ...grid, position: 'sticky', top: 0, zIndex: 1, padding: '4px 0 6px', background: 'var(--ui-bg-editor, transparent)' }
+  }, STAGES.map(s => h(ColumnHeader, { key: s, stage: s, count: visible.filter(i => stageOf(i) === s).length, wip })))
+
+  const laneViews = lanes.map(lane => h('div', { key: lane.key, style: { display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 14 } },
+    lane.title ? h('div', {
+      style: { fontSize: 12, fontWeight: 600, color: 'var(--ui-text-secondary)', padding: '4px 2px', borderBottom: '1px solid var(--ui-stroke-secondary)' }
+    }, `${lane.title} · ${lane.items.length}`) : null,
+    h('div', { style: grid }, STAGES.map(stage => {
+      const cellId = `${lane.key}|${stage}`
+      return h('div', {
+        key: stage,
+        onDragOver: e => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (dragOver !== cellId) setDragOver(cellId) },
+        onDragLeave: () => setDragOver(d => (d === cellId ? null : d)),
+        onDrop: e => onDrop(e, stage),
+        style: {
+          display: 'flex', flexDirection: 'column', gap: 6, minHeight: 60, padding: 4, borderRadius: 8,
+          background: dragOver === cellId ? tint('--ui-accent', 10) : tint('--ui-text-quaternary', 5)
+        }
+      }, lane.items.filter(i => stageOf(i) === stage).map(item => h(KanbanCard, {
+        key: item.id, item, mode, rejected: rejected[item.id], onDragStart
+      })))
+    }))))
+
+  return h('div', { style: { display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 } },
+    header,
+    h('div', { style: { flex: 1, minHeight: 0, overflow: 'auto', padding: '0 16px 16px' } },
+      h('div', { style: { minWidth: STAGES.length * 198 } },
+        columnHeaders,
+        q.isLoading ? h('div', { style: { padding: 16, fontSize: 12, color: 'var(--ui-text-tertiary)' } }, 'Yükleniyor…') : laneViews)))
+}
+
+// ── ayar sayfası ──────────────────────────────────────────────────────────────────────────────
+const listToText = l => (Array.isArray(l) ? l.join('\n') : '')
+const textToList = t => String(t).split(/[\n,]/).map(s => s.trim()).filter(Boolean)
+
+function Field({ label, hint, children }) {
+  return h('label', { style: { display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12.5, color: 'var(--ui-text-primary)' } },
+    h('span', { style: { fontWeight: 500 } }, label),
+    children,
+    hint ? h('span', { style: { fontSize: 11.5, color: 'var(--ui-text-tertiary)' } }, hint) : null)
+}
+
+const inputStyle = {
+  font: 'inherit', fontSize: 12.5, padding: '5px 8px', borderRadius: 6, color: 'var(--ui-text-primary)',
+  background: 'var(--ui-bg-input, transparent)', border: '1px solid var(--ui-stroke-secondary)'
+}
+
+function SettingsPage() {
+  const q = sdk.useQuery({ queryKey: [...QK, 'settings'], queryFn: () => CTX.rest('/settings') })
+  const [draft, setDraft] = useState(null)
+  const [status, setStatus] = useState('')
+  useEffect(() => {
+    if (q.data?.settings && !draft) {
+      const s = q.data.settings
+      setDraft({ ...s, read_tools: listToText(s.read_tools), write_tools: listToText(s.write_tools), test_patterns: listToText(s.test_patterns) })
+    }
+  }, [q.data, draft])
+  if (q.isError) return h('div', { style: { padding: 16, fontSize: 13 } }, `Ayarlar yüklenemedi: ${extractError(q.error)}`)
+  if (!draft) return h('div', { style: { padding: 16, fontSize: 13, color: 'var(--ui-text-tertiary)' } }, 'Yükleniyor…')
+  const set = (k, v) => setDraft({ ...draft, [k]: v })
+  const save = async () => {
+    setStatus('')
+    try {
+      await CTX.rest('/settings', {
+        method: 'PUT',
+        body: {
+          wip_limit_review: Number(draft.wip_limit_review), stale_minutes: Number(draft.stale_minutes),
+          read_tools: textToList(draft.read_tools), write_tools: textToList(draft.write_tools),
+          test_patterns: String(draft.test_patterns).split('\n').map(s => s.trim()).filter(Boolean),
+          default_grouping: draft.default_grouping, badge_text: draft.badge_text
+        }
+      })
+      setStatus('Kaydedildi.')
+      invalidate()
+    } catch (e) {
+      setStatus(`Hata: ${extractError(e)}`)
+    }
+  }
+  const seg = (k, options) => sdk.SegmentedControl
+    ? h(sdk.SegmentedControl, { options, value: draft[k], onChange: v => set(k, v), sizing: 'content' })
+    : h('select', { value: draft[k], onChange: e => set(k, e.target.value), style: inputStyle },
+      options.map(o => h('option', { key: o.id, value: o.id }, o.label)))
+  return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 16, padding: '8px 4px', maxWidth: 560 } },
+    h(Field, { label: 'İncelemede WIP limiti', hint: 'Aşılınca kolon başlığı uyarı rengine döner.' },
+      h('input', { type: 'number', min: 1, value: draft.wip_limit_review, onChange: e => set('wip_limit_review', e.target.value), style: { ...inputStyle, width: 100 } })),
+    h(Field, { label: 'Süre eşiği (dakika)', hint: '"okundu, yazılmadı" durumunda bu süreden uzun kalan oturum işaretlenir.' },
+      h('input', { type: 'number', min: 1, value: draft.stale_minutes, onChange: e => set('stale_minutes', e.target.value), style: { ...inputStyle, width: 100 } })),
+    h(Field, { label: 'Okuma araçları', hint: 'Satır başına bir araç adı.' },
+      h('textarea', { rows: 5, value: draft.read_tools, onChange: e => set('read_tools', e.target.value), style: inputStyle })),
+    h(Field, { label: 'Yazma araçları', hint: 'Dosya yazma / düzenleme / komut çalıştırma.' },
+      h('textarea', { rows: 4, value: draft.write_tools, onChange: e => set('write_tools', e.target.value), style: inputStyle })),
+    h(Field, { label: 'Test / doğrulama komut desenleri', hint: 'Satır başına bir düzenli ifade; terminal komutuyla eşleşir.' },
+      h('textarea', { rows: 5, value: draft.test_patterns, onChange: e => set('test_patterns', e.target.value), style: { ...inputStyle, fontFamily: 'var(--font-mono, monospace)' } })),
+    h(Field, { label: 'Varsayılan gruplama' }, seg('default_grouping', GROUPINGS)),
+    h(Field, { label: 'Rozet metni' }, seg('badge_text', [{ id: 'short', label: 'Kısa' }, { id: 'long', label: 'Uzun' }])),
+    h('div', { style: { display: 'flex', alignItems: 'center', gap: 10 } },
+      sdk.Button ? h(sdk.Button, { onClick: save, size: 'sm' }, 'Kaydet') : h('button', { type: 'button', onClick: save }, 'Kaydet'),
+      status ? h('span', { style: { fontSize: 12, color: status.startsWith('Hata') ? 'var(--ui-red)' : 'var(--ui-text-tertiary)' } }, status) : null))
+}
+
+// ── kayıt ─────────────────────────────────────────────────────────────────────────────────────
+export default {
+  id: PLUGIN_ID,
+  name: 'Session Board',
+  register(ctx) {
+    CTX = ctx
+    ctx.registerMany([
+      { id: 'page', area: sdk.ROUTES_AREA, data: { path: ROUTE }, render: () => jsx(BoardPage, {}) },
+      { id: 'nav', area: sdk.SIDEBAR_NAV_AREA, data: { path: ROUTE, label: 'Kanban', codicon: 'project' } },
+      {
+        id: 'open', area: sdk.PALETTE_AREA,
+        data: { id: 'session-board.open', label: 'Kanban: oturum panosunu aç', keywords: ['kanban', 'board', 'oturum', 'session'], run: () => host.navigate(ROUTE) }
+      }
+    ])
+    if (sdk.SESSION_ROW_AREAS) {
+      ctx.register({ id: 'row-badge', area: sdk.SESSION_ROW_AREAS.trailing, data: { render: ({ sessionId }) => jsx(RowBadge, { sessionId }) } })
+    }
+    ctx.registerSettingsPage?.({ id: 'settings', title: 'Session Board', icon: 'project', render: () => jsx(SettingsPage, {}) })
+
+    let pending = null
+    const bump = () => {
+      if (pending) return
+      pending = ctx.setTimeout(() => { pending = null; invalidate() }, 400)
+    }
+    ctx.onEvent(`plugin.${PLUGIN_ID}.card.changed`, bump)
+    ctx.onDispose(() => { CTX = null })
+  }
+}
