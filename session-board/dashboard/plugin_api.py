@@ -37,6 +37,7 @@ def core(name: str):
 
 rules = core("rules")
 runtime = core("runtime")
+backfill = core("backfill")
 router = APIRouter()
 
 
@@ -69,6 +70,24 @@ def _session_meta(ids: list[str], *, archived_only: bool = False) -> dict[str, d
         return {}
     finally:
         conn.close()
+
+
+def _subagents(store, ids: list[str]) -> dict[str, list[dict]]:
+    """Alt ajanlar: önce state.db'den eksikleri doldur / takılıları uzlaştır (salt okunur), sonra depodan oku."""
+    path = state_db_path()
+    if ids and path.exists():
+        try:
+            conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=2)
+        except sqlite3.Error:
+            conn = None
+        if conn is not None:
+            try:
+                backfill.sync_from_state(store, conn, ids)
+            except sqlite3.Error:
+                pass
+            finally:
+                conn.close()
+    return store.subagents_for(ids)
 
 
 def _decorate(card: dict, settings: dict, now: float) -> dict:
@@ -107,6 +126,7 @@ async def board(body: dict = Body(default={})) -> dict[str, Any]:
             cards.setdefault(sid, _decorate(all_cards[sid], settings, now))
     meta = _session_meta(sorted(set(ids) | {a["id"] for a in archived}))
     return {"cards": cards, "meta": meta, "archived": archived, "settings": settings,
+            "subagents": _subagents(store, ids),
             "counts": {stage: store.count_stage(stage) for stage in rules.STAGES}, "now": now}
 
 

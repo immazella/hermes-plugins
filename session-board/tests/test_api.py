@@ -34,7 +34,7 @@ def make_state_db(path):
     conn.close()
 
 
-class Api(unittest.TestCase):
+class ApiBase(unittest.TestCase):
     def setUp(self):
         self.api = load_api()
         self.conn = sqlite3.connect(":memory:", check_same_thread=False)
@@ -56,6 +56,8 @@ class Api(unittest.TestCase):
     def post(self, path, body):
         return self.client.post(f"/api/plugins/session-board{path}", json=body)
 
+
+class Api(ApiBase):
     def test_board_returns_cards_meta_and_settings(self):
         self.store.ensure("s1")
         self.store.set_labels("s1", {"risk": "dusuk"})
@@ -115,6 +117,63 @@ class Api(unittest.TestCase):
         data = self.post("/board", {"ids": ["s1"]}).json()
         self.assertEqual(data["meta"], {})
         self.assertIn("s1", data["cards"])
+        self.assertEqual(data["subagents"], {})
+
+
+def add_children(path, children, messages=()):
+    """state.db'ye alt ajan oturumları: (id, parent, title, started_at, ended_at, model_config)."""
+    conn = sqlite3.connect(path)
+    conn.execute("ALTER TABLE sessions ADD COLUMN parent_session_id TEXT")
+    conn.execute("ALTER TABLE sessions ADD COLUMN ended_at REAL")
+    conn.execute("ALTER TABLE sessions ADD COLUMN model_config TEXT")
+    conn.execute("CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT)")
+    conn.executemany("INSERT INTO sessions (id, parent_session_id, title, started_at, ended_at, model_config) "
+                     "VALUES (?,?,?,?,?,?)", children)
+    conn.executemany("INSERT INTO messages (session_id, role, content) VALUES (?,?,?)", messages)
+    conn.commit()
+    conn.close()
+
+
+class ApiSubagents(ApiBase):
+    def setUp(self):
+        super().setUp()
+        self.db = str(self.api.state_db_path())
+        delegate = '{"_delegate_from": "x"}'
+        add_children(self.db, [
+            ("c1", "s1", "Subagent: Testleri yaz", 10.0, 20.0, delegate),
+            ("c2", "s1", "Subagent: İnceleme", 11.0, None, delegate),
+            ("g1", "c1", "Subagent: Torun görev", 12.0, 13.0, delegate),
+            ("comp", "s1", "Sıkıştırılmış devam", 14.0, None, None),
+            ("c3", "s2", None, 15.0, 16.0, delegate),
+        ], [("c1", "assistant", "ilk"), ("c1", "tool", "{}"), ("c1", "assistant", "Son özet " + "x" * 400),
+            ("c3", "user", "Kartı olmayan ebeveynin görevi")])
+
+    def test_board_backfills_subagents_from_state_db(self):
+        self.store.ensure("s1")
+        rows = {r["child_session_id"]: r for r in self.post("/board", {"ids": ["s1"]}).json()["subagents"]["s1"]}
+        self.assertEqual(set(rows), {"c1", "c2", "g1"})  # sıkıştırma devamı alt ajan değil
+        self.assertEqual(rows["c1"]["goal"], "Testleri yaz")
+        self.assertEqual(rows["c1"]["status"], "completed")
+        self.assertEqual(rows["c1"]["summary"], ("Son özet " + "x" * 400)[:300])
+        self.assertEqual(rows["c1"]["tool_count"], 1)
+        self.assertEqual(rows["c2"]["status"], "unknown")
+        self.assertEqual((rows["g1"]["depth"], rows["g1"]["root_id"]), (2, "s1"))
+
+    def test_backfill_keeps_live_rows(self):
+        self.store.subagent_started("c2", parent_id="s1", goal="Canlı inceleme")
+        rows = {r["child_session_id"]: r for r in self.post("/board", {"ids": ["s1"]}).json()["subagents"]["s1"]}
+        self.assertEqual((rows["c2"]["goal"], rows["c2"]["status"]), ("Canlı inceleme", "running"))
+
+    def test_running_row_with_ended_session_becomes_unknown(self):
+        self.store.subagent_started("c1", parent_id="s1", goal="Testleri yaz")
+        rows = {r["child_session_id"]: r for r in self.post("/board", {"ids": ["s1"]}).json()["subagents"]["s1"]}
+        self.assertEqual(rows["c1"]["status"], "unknown")
+
+    def test_parent_without_card_still_lists_subagents(self):
+        data = self.post("/board", {"ids": ["s2"]}).json()
+        self.assertNotIn("s2", data["cards"])
+        row = data["subagents"]["s2"][0]
+        self.assertEqual((row["child_session_id"], row["goal"]), ("c3", "Kartı olmayan ebeveynin görevi"))
 
 
 if __name__ == "__main__":
