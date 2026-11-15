@@ -65,6 +65,7 @@ class Register(unittest.TestCase):
         manifest = YAML(typ="safe").load((PKG / "plugin.yaml").read_text())
         self.assertEqual(set(self.ctx.hooks), set(manifest["provides_hooks"]))
         self.assertEqual(set(self.ctx.tools), set(manifest["provides_tools"]))
+        self.assertTrue({"subagent_start", "subagent_stop"} <= set(self.ctx.hooks))
 
     def test_skill_and_prompt_section(self):
         self.assertTrue(self.ctx.skills["session-board"].is_file())

@@ -71,6 +71,19 @@ def make_hooks(get_deriver: Callable[[], Deriver]) -> dict[str, Callable[..., No
         d.on_turn_end(sid(kw))
 
     @safe
+    def subagent_start(d, kw):
+        d.on_subagent_start(parent_session_id=kw.get("parent_session_id"), child_session_id=kw.get("child_session_id"),
+                            child_subagent_id=kw.get("child_subagent_id"),
+                            parent_subagent_id=kw.get("parent_subagent_id"), child_role=kw.get("child_role"),
+                            child_goal=kw.get("child_goal"))
+
+    @safe
+    def subagent_stop(d, kw):
+        d.on_subagent_stop(parent_session_id=kw.get("parent_session_id"), child_session_id=kw.get("child_session_id"),
+                           child_status=kw.get("child_status"), child_summary=kw.get("child_summary"),
+                           duration_ms=kw.get("duration_ms"), tool_call_history=kw.get("tool_call_history"))
+
+    @safe
     def post_compaction(d, kw):
         d.on_compaction(kw.get("old_session_id") or "", kw.get("session_id") or "")
 
@@ -85,4 +98,6 @@ def make_hooks(get_deriver: Callable[[], Deriver]) -> dict[str, Callable[..., No
         "api_request_error": api_request_error,
         "post_llm_call": post_llm_call,
         "post_compaction": post_compaction,
+        "subagent_start": subagent_start,
+        "subagent_stop": subagent_stop,
     }

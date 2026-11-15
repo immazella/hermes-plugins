@@ -152,6 +152,11 @@ class HookSubagents(unittest.TestCase):
         self.hooks["subagent_start"](parent_session_id="p1", child_session_id=None, child_goal="x")
         self.assertEqual(self.store.subagents_for(["p1"]), {})
 
+    def test_child_user_turn_without_parent_kwarg_opens_no_card(self):
+        self.start()
+        self.hooks["pre_llm_call"](session_id="c1")
+        self.assertIsNone(self.store.get("c1"))
+
     def test_child_tool_call_updates_row_not_parent_card(self):
         self.hooks["pre_llm_call"](session_id="p1")
         self.store.update("p1", stage="incelemede", substate="yazildi-incelenmedi")

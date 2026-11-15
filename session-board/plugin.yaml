@@ -22,3 +22,5 @@ provides_hooks:
   - api_request_error
   - post_llm_call
   - post_compaction
+  - subagent_start
+  - subagent_stop

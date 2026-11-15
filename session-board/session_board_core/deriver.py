@@ -79,7 +79,7 @@ class Deriver:
         with self._lock:
             card = self.store.get(session_id)
             if card is None:
-                if parent_session_id:
+                if parent_session_id or self.store.is_subagent(session_id):
                     return False  # alt ajan / dal oturumu: kart açma
                 card = self.store.ensure(session_id)
             sid = card["session_id"]
@@ -103,6 +103,8 @@ class Deriver:
     # ── araçlar ───────────────────────────────────────────────────────────────────────────────
     def on_tool_start(self, session_id: str, tool_name: str, args: Optional[dict]) -> None:
         with self._lock:
+            if self.store.subagent_tool(session_id, tool_name):
+                return  # alt ajan: yalnız ana karttaki satırın son aracı güncellenir
             card = self._card(session_id)
             if card is None:
                 return
@@ -218,6 +220,26 @@ class Deriver:
                 self.store.set_state(sid, stage="bitti", substate="onaylandi", actor="auto", tests_passed=True)
             else:
                 self._set(card, substate="yazildi-incelenmedi")
+
+    # ── alt ajanlar (ana kartın aşamasına dokunmaz) ─────────────────────────────────────────────
+    def on_subagent_start(self, *, parent_session_id: Optional[str], child_session_id: Optional[str],
+                          child_subagent_id: Optional[str] = None, parent_subagent_id: Optional[str] = None,
+                          child_role: Optional[str] = None, child_goal: Optional[str] = None) -> None:
+        if not parent_session_id or not child_session_id:
+            return
+        self.store.subagent_started(child_session_id, parent_id=parent_session_id, subagent_id=child_subagent_id,
+                                    parent_subagent_id=parent_subagent_id, role=child_role, goal=child_goal or "")
+
+    def on_subagent_stop(self, *, parent_session_id: Optional[str], child_session_id: Optional[str],
+                         child_status: Optional[str] = None, child_summary: Any = None,
+                         duration_ms: Any = None, tool_call_history: Any = None) -> None:
+        if not child_session_id:
+            return
+        summary = child_summary if isinstance(child_summary, str) else (
+            json.dumps(child_summary, ensure_ascii=False) if child_summary is not None else None)
+        tools = len(tool_call_history) if isinstance(tool_call_history, list) else None
+        self.store.subagent_stopped(child_session_id, parent_id=parent_session_id, status=child_status or "unknown",
+                                    summary=summary, duration_ms=duration_ms, tool_count=tools)
 
     def on_compaction(self, old_session_id: str, new_session_id: str) -> None:
         if old_session_id and new_session_id:
