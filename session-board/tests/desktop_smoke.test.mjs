@@ -186,3 +186,41 @@ test('Kanban sayfası ve rozet önbellekteki veriyle çizilir', () => {
   const unknown = renderToString(slot.data.render({ sessionId: 'r3' }))
   assert.ok(unknown.includes('sınıflandırılmamış'), unknown)
 })
+
+// ── alt ajanlar ─────────────────────────────────────────────────────────────────────────────
+const sub = (over = {}) => ({
+  child_session_id: 'c1', root_id: 'r1', depth: 1, goal: 'Testleri yaz', role: 'leaf', status: 'completed',
+  summary: 'Tamam.', last_tool: 'terminal', tool_count: 3, started_at: 100, ended_at: 340, duration_ms: 240000, ...over
+})
+
+test('alt ajanlar: öğeye bağlanır, kimlikler arası tekilleşir', () => {
+  const data = { ...DATA, subagents: { tip1: [sub()], r1: [sub(), sub({ child_session_id: 'c2', status: 'running' })] } }
+  const item = sb.buildItems(data).find(i => i.id === 'r1')
+  assert.deepEqual(item.subagents.map(s => s.child_session_id), ['c1', 'c2'])
+  assert.deepEqual(sb.buildItems(DATA).find(i => i.id === 'r2').subagents, [])
+})
+
+test('alt ajan sayıları ve satır metni', () => {
+  const list = [sub(), sub({ child_session_id: 'c2', status: 'running', ended_at: null, duration_ms: null }),
+    sub({ child_session_id: 'c3', status: 'failed' })]
+  assert.deepEqual(sb.subagentCounts(list), { total: 3, done: 1, running: 1, failed: 1 })
+  assert.equal(sb.SUBAGENT_ICON.running, '⟳')
+  assert.equal(sb.subagentLine(list[1], 160), '⟳ Testleri yaz · terminal')
+  assert.equal(sb.subagentLine(list[0], 999), '✓ Testleri yaz · 4 dk')
+  assert.equal(sb.subagentLine(sub({ status: 'unknown', duration_ms: null, started_at: null }), 999), '? Testleri yaz')
+})
+
+test('kartta alt ajan listesi, 5 üstü kısaltılır; rozet çalışan sayısını gösterir', () => {
+  const ctx = fakeCtx()
+  plugin.register(ctx)
+  const many = Array.from({ length: 7 }, (_, i) => sub({ child_session_id: `c${i}`, goal: `Görev ${i}`,
+    status: i < 2 ? 'running' : 'completed' }))
+  mock.queryClient.setQueryData(['session-board', 'board', false], { ...DATA, subagents: { r1: many } })
+  const html = renderToString(ctx.reg.find(c => c.area === 'routes').render())
+  assert.ok(html.includes('Alt ajanlar 5/7'), 'özet yok')
+  assert.ok(html.includes('Görev 4') && !html.includes('Görev 5'), 'ilk 5 satır')
+  assert.ok(html.includes('+2 daha'), 'kısaltma yok')
+  const badge = renderToString(ctx.reg.find(c => c.area === 'sessionRow.trailing').data.render({ sessionId: 'r1' }))
+  assert.ok(badge.includes('⟳2'), badge)
+  mock.queryClient.setQueryData(['session-board', 'board', false], DATA)
+})

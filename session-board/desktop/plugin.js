@@ -80,6 +80,59 @@ export function formatDuration(seconds) {
   return `${Math.floor(hrs / 24)} g`
 }
 
+// ── alt ajanlar ───────────────────────────────────────────────────────────────────────────────
+export const SUBAGENT_ICON = { running: '⟳', completed: '✓', failed: '✗', interrupted: '⏸', unknown: '?' }
+export const SUBAGENT_LABEL = {
+  running: 'çalışıyor', completed: 'tamamlandı', failed: 'başarısız', interrupted: 'kesildi', unknown: 'bilinmiyor'
+}
+export const SUBAGENT_VISIBLE = 5
+
+export function subagentCounts(list = []) {
+  const by = s => list.filter(x => x.status === s).length
+  return { total: list.length, done: by('completed'), running: by('running'), failed: by('failed') }
+}
+
+function spanText(seconds) {
+  const s = Math.max(0, Math.floor(Number(seconds) || 0))
+  return s < 60 ? `${s} sn` : formatDuration(s)
+}
+
+export function subagentLine(row, now) {
+  const icon = SUBAGENT_ICON[row.status] || SUBAGENT_ICON.unknown
+  let tail = ''
+  if (row.status === 'running') {
+    tail = row.last_tool || (row.started_at ? spanText(now - row.started_at) : '')
+  } else if (row.duration_ms != null) {
+    tail = spanText(row.duration_ms / 1000)
+  } else if (row.started_at && row.ended_at) {
+    tail = spanText(row.ended_at - row.started_at)
+  }
+  return `${icon} ${row.goal || row.child_session_id}${tail ? ` · ${tail}` : ''}`
+}
+
+export function subagentTooltip(row) {
+  return [
+    row.goal || row.child_session_id,
+    `Durum: ${SUBAGENT_LABEL[row.status] || row.status}${row.role ? ` · rol: ${row.role}` : ''}` +
+      (row.tool_count ? ` · ${row.tool_count} araç` : ''),
+    row.summary ? `Özet: ${row.summary}` : null
+  ].filter(Boolean).join('\n')
+}
+
+function subagentsOf(data, ids) {
+  const out = []
+  const seen = new Set()
+  for (const id of ids) {
+    for (const row of data?.subagents?.[id] || []) {
+      if (!seen.has(row.child_session_id)) {
+        seen.add(row.child_session_id)
+        out.push(row)
+      }
+    }
+  }
+  return out.sort((a, b) => (a.started_at || 0) - (b.started_at || 0))
+}
+
 export function extractError(error) {
   const text = String(error?.message ?? error ?? '')
   const json = text.match(/\{[\s\S]*\}/)
@@ -147,6 +200,7 @@ export function buildItems(data, { showArchived = false } = {}) {
       title: row.title || (metaId && meta[metaId].title) || row.preview || root,
       card: found ? cards[found] : null,
       meta: metaId ? meta[metaId] : {},
+      subagents: subagentsOf(data, ids),
       archived: false
     }
   })
@@ -154,7 +208,8 @@ export function buildItems(data, { showArchived = false } = {}) {
     const seen = new Set(items.map(i => i.id))
     for (const a of data.archived || []) {
       if (!seen.has(a.id)) {
-        items.push({ id: a.id, openId: a.id, title: a.title || a.id, card: cards[a.id] || null, meta: a, archived: true })
+        items.push({ id: a.id, openId: a.id, title: a.title || a.id, card: cards[a.id] || null, meta: a,
+          subagents: subagentsOf(data, [a.id]), archived: true })
       }
     }
   }
@@ -369,9 +424,17 @@ function RowBadge({ sessionId }) {
   const q = useBoard(false)
   if (!q.data) return null
   const cards = q.data.cards || {}
-  const hit = [sessionId, ...(q.data.idsByRoot?.[sessionId] || [])].find(id => cards[id])
+  const ids = [sessionId, ...(q.data.idsByRoot?.[sessionId] || [])]
+  const hit = ids.find(id => cards[id])
   const card = hit ? cards[hit] : null
-  return h(Badge, { sessionId, card, mode: q.data.settings?.badge_text || 'short', compact: true })
+  const badge = h(Badge, { sessionId, card, mode: q.data.settings?.badge_text || 'short', compact: true })
+  const running = subagentCounts(subagentsOf(q.data, ids)).running
+  if (!running) return badge
+  return h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 3 } }, badge,
+    h('span', {
+      title: `${running} alt ajan çalışıyor`, 'aria-label': `${running} alt ajan çalışıyor`,
+      style: { fontSize: 10.5, color: 'var(--ui-accent)', fontWeight: 600 }
+    }, `⟳${running}`))
 }
 
 // ── Kanban sayfası ────────────────────────────────────────────────────────────────────────────
@@ -412,7 +475,34 @@ function FilterPanel({ filters, setFilters }) {
 
 const EMPTY_FILTERS = { substates: [], labels: {} }
 
-function KanbanCard({ item, mode, rejected, onDragStart }) {
+function SubagentList({ list, now }) {
+  const [open, setOpen] = useState(false)
+  if (!list?.length) return null
+  const counts = subagentCounts(list)
+  const shown = open ? list : list.slice(0, SUBAGENT_VISIBLE)
+  const hidden = list.length - shown.length
+  const tone = { running: 'var(--ui-accent)', failed: 'var(--ui-red)', interrupted: 'var(--ui-orange)' }
+  return h('div', {
+    style: { display: 'flex', flexDirection: 'column', gap: 2, borderTop: '1px solid var(--ui-stroke-secondary)', paddingTop: 4 }
+  },
+  h('div', { style: { fontSize: 10.5, color: 'var(--ui-text-secondary)', fontWeight: 500 } },
+    `Alt ajanlar ${counts.done}/${counts.total}`,
+    counts.running ? h('span', { style: { color: tone.running } }, ` · ⟳${counts.running}`) : null,
+    counts.failed ? h('span', { style: { color: tone.failed } }, ` · ✗${counts.failed}`) : null),
+  ...shown.map(row => h('div', {
+    key: row.child_session_id, title: subagentTooltip(row),
+    style: {
+      fontSize: 10.5, paddingLeft: Math.max(0, (row.depth || 1) - 1) * 10, color: tone[row.status] || 'var(--ui-text-tertiary)',
+      whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis'
+    }
+  }, subagentLine(row, now))),
+  hidden > 0 || open ? h('button', {
+    type: 'button', onClick: e => { e.stopPropagation(); setOpen(o => !o) },
+    style: { alignSelf: 'flex-start', background: 'none', border: 0, padding: 0, fontSize: 10.5, color: 'var(--ui-accent)', cursor: 'pointer' }
+  }, open ? 'daha az' : `+${hidden} daha`) : null)
+}
+
+function KanbanCard({ item, mode, rejected, onDragStart, now }) {
   const c = item.card
   const labelBadges = c ? Object.keys(LABELS).filter(k => c[k]).map(k => h('span', {
     key: k, title: LABELS[k].title,
@@ -451,7 +541,8 @@ function KanbanCard({ item, mode, rejected, onDragStart }) {
     c ? h('span', { title: 'Bu durumda geçen süre' }, formatDuration(c.time_in_state)) : null,
     item.archived ? h('span', null, 'arşivli') : null),
   c?.stale ? h('div', { style: { fontSize: 10.5, color: 'var(--ui-orange)' } }, '⚠ 15 dk+ okundu, yazılmadı') : null,
-  c?.needs_rewrite ? h('div', { style: { fontSize: 10.5, color: 'var(--ui-orange)' } }, `⚠ ${c.note || 'kriter yeniden yazılmalı'}`) : null)
+  c?.needs_rewrite ? h('div', { style: { fontSize: 10.5, color: 'var(--ui-orange)' } }, `⚠ ${c.note || 'kriter yeniden yazılmalı'}`) : null,
+  h(SubagentList, { list: item.subagents, now: now ?? Date.now() / 1000 }))
 }
 
 function ColumnHeader({ stage, count, wip }) {
@@ -562,7 +653,7 @@ function BoardPage() {
           background: dragOver === cellId ? tint('--ui-accent', 10) : tint('--ui-text-quaternary', 5)
         }
       }, lane.items.filter(i => stageOf(i) === stage).map(item => h(KanbanCard, {
-        key: item.id, item, mode, rejected: rejected[item.id], onDragStart
+        key: item.id, item, mode, rejected: rejected[item.id], onDragStart, now: q.data?.now
       })))
     }))))
 
