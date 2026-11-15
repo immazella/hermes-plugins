@@ -1,0 +1,317 @@
+"""SQLite deposu — tek doğruluk kaynağı. Oturum içeriği tutulmaz; yalnızca kimlik + üst veri.
+
+Kart anahtarı oturumun durable lineage köküdür; sıkıştırmanın ürettiği yeni id'ler ``aliases`` ile köke
+bağlanır. Tüm aşama/alt durum değişiklikleri ``set_state`` üzerinden geçer (kurallar tek yerde).
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+from typing import Any, Callable, Iterable, Optional
+
+from . import rules
+
+DEFAULT_SETTINGS: dict[str, Any] = {
+    "wip_limit_review": 3,
+    "stale_minutes": 15,
+    "read_tools": [
+        "read_file", "search_files", "web_search", "web_extract", "session_search", "skill_view",
+        "skills_list", "vision_analyze", "browser_snapshot", "browser_navigate", "read_terminal",
+    ],
+    "write_tools": ["write_file", "patch", "terminal", "execute_code"],
+    "test_patterns": [
+        r"\bpytest\b", r"\bunittest\b", r"\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?test\b", r"\bgo\s+test\b",
+        r"\bcargo\s+test\b", r"\bvitest\b", r"\bjest\b", r"\bmake\s+(?:test|check)\b",
+        r"\bmanage\.py\s+test\b", r"\btox\b", r"\bplaywright\s+test\b", r"\bnode\s+--test\b",
+    ],
+    "access_error_patterns": [
+        r"\b401\b", r"\b403\b", r"unauthori[sz]ed", r"forbidden", r"permission denied",
+        r"invalid api key", r"api[_ ]key", r"access denied", r"operation not permitted", r"authentication",
+    ],
+    "default_grouping": "none",
+    "badge_text": "short",
+}
+
+_SETTING_CHOICES = {
+    "default_grouping": ("none", "work_type", "delegation", "risk", "project"),
+    "badge_text": ("short", "long"),
+}
+
+_CARD_COLUMNS = (
+    "session_id", "stage", "substate", "delegation", "risk", "verification", "work_type",
+    "acceptance_criteria", "context_refs", "model_tool", "rounds", "substate_changed_at",
+    "manual_override", "needs_rewrite", "note", "created_at", "updated_at",
+)
+_BOOL_COLUMNS = ("manual_override", "needs_rewrite")
+_TURN_COLUMNS = ("saw_read", "saw_write", "saw_test", "tests_passed", "text_seen", "waiting")
+_UNSET = object()
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS cards (
+    session_id TEXT PRIMARY KEY,
+    stage TEXT NOT NULL DEFAULT 'fikir',
+    substate TEXT,
+    delegation TEXT, risk TEXT, verification TEXT, work_type TEXT,
+    acceptance_criteria TEXT,
+    context_refs TEXT NOT NULL DEFAULT '[]',
+    model_tool TEXT,
+    rounds INTEGER NOT NULL DEFAULT 0,
+    substate_changed_at REAL,
+    manual_override INTEGER NOT NULL DEFAULT 0,
+    needs_rewrite INTEGER NOT NULL DEFAULT 0,
+    note TEXT,
+    created_at REAL, updated_at REAL
+);
+CREATE TABLE IF NOT EXISTS turns (
+    session_id TEXT PRIMARY KEY,
+    saw_read INTEGER NOT NULL DEFAULT 0,
+    saw_write INTEGER NOT NULL DEFAULT 0,
+    saw_test INTEGER NOT NULL DEFAULT 0,
+    tests_passed INTEGER,
+    text_seen INTEGER NOT NULL DEFAULT 0,
+    waiting TEXT NOT NULL DEFAULT '{}'
+);
+CREATE TABLE IF NOT EXISTS aliases (alias_id TEXT PRIMARY KEY, root_id TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+"""
+
+
+class Store:
+    def __init__(self, conn, *, now: Callable[[], float] = time.time,
+                 on_change: Optional[Callable[[str], None]] = None):
+        self.conn = conn
+        self.now = now
+        self.on_change = on_change
+        self.lock = threading.RLock()
+        with self.lock:
+            self.conn.executescript(_SCHEMA)
+            self.conn.commit()
+
+    # ── kimlik ────────────────────────────────────────────────────────────────────────────────
+    def resolve(self, session_id: str) -> str:
+        seen = set()
+        current = session_id
+        with self.lock:
+            while current not in seen:
+                seen.add(current)
+                row = self.conn.execute("SELECT root_id FROM aliases WHERE alias_id = ?", (current,)).fetchone()
+                if not row:
+                    break
+                current = row[0]
+        return current
+
+    def add_alias(self, new_id: str, old_id: str) -> None:
+        if not new_id or not old_id or new_id == old_id:
+            return
+        root = self.resolve(old_id)
+        with self.lock:
+            self.conn.execute("INSERT OR REPLACE INTO aliases (alias_id, root_id) VALUES (?, ?)", (new_id, root))
+            self.conn.commit()
+
+    # ── kartlar ───────────────────────────────────────────────────────────────────────────────
+    def _row_to_card(self, row) -> dict:
+        card = dict(zip(_CARD_COLUMNS, row))
+        card["context_refs"] = json.loads(card["context_refs"] or "[]")
+        for col in _BOOL_COLUMNS:
+            card[col] = bool(card[col])
+        return card
+
+    def get(self, session_id: str) -> Optional[dict]:
+        sid = self.resolve(session_id)
+        with self.lock:
+            row = self.conn.execute(f"SELECT {', '.join(_CARD_COLUMNS)} FROM cards WHERE session_id = ?",
+                                    (sid,)).fetchone()
+        return self._row_to_card(row) if row else None
+
+    def ensure(self, session_id: str) -> dict:
+        sid = self.resolve(session_id)
+        with self.lock:
+            card = self.get(sid)
+            if card is None:
+                now = self.now()
+                self.conn.execute(
+                    "INSERT INTO cards (session_id, stage, substate_changed_at, created_at, updated_at) "
+                    "VALUES (?, 'fikir', ?, ?, ?)", (sid, now, now, now))
+                self.conn.commit()
+                self._changed(sid)
+                card = self._require(sid)
+        return card
+
+    def _require(self, sid: str) -> dict:
+        card = self.get(sid)
+        if card is None:
+            raise KeyError(sid)
+        return card
+
+    def update(self, session_id: str, **fields) -> dict:
+        sid = self.resolve(session_id)
+        unknown = set(fields) - set(_CARD_COLUMNS[1:])
+        if unknown:
+            raise ValueError(f"unknown card fields: {sorted(unknown)}")
+        if "context_refs" in fields:
+            fields["context_refs"] = json.dumps(list(fields["context_refs"] or []), ensure_ascii=False)
+        for col in _BOOL_COLUMNS:
+            if col in fields:
+                fields[col] = int(bool(fields[col]))
+        with self.lock:
+            self.ensure(sid)
+            if fields:
+                fields["updated_at"] = self.now()
+                assignments = ", ".join(f"{k} = ?" for k in fields)
+                self.conn.execute(f"UPDATE cards SET {assignments} WHERE session_id = ?", (*fields.values(), sid))
+                self.conn.commit()
+                self._changed(sid)
+            return self._require(sid)
+
+    def all_cards(self) -> list[dict]:
+        with self.lock:
+            rows = self.conn.execute(f"SELECT {', '.join(_CARD_COLUMNS)} FROM cards").fetchall()
+        return [self._row_to_card(r) for r in rows]
+
+    def cards_for(self, ids: Iterable[str]) -> dict[str, dict]:
+        out = {}
+        for raw in ids:
+            card = self.get(raw)
+            if card:
+                out[raw] = card
+        return out
+
+    def count_stage(self, stage: str) -> int:
+        with self.lock:
+            return self.conn.execute("SELECT COUNT(*) FROM cards WHERE stage = ?", (stage,)).fetchone()[0]
+
+    # ── merkezi geçiş ─────────────────────────────────────────────────────────────────────────
+    def set_state(self, session_id: str, *, stage: Optional[str] = None, substate: Any = _UNSET,
+                  actor: str, tests_passed: bool = False) -> tuple[dict, Optional[str]]:
+        with self.lock:
+            card = self.ensure(session_id)
+            if stage is not None and stage not in rules.STAGES:
+                return card, f"bilinmeyen aşama: {stage}"
+            if substate is _UNSET:
+                substate = rules.DEFAULT_SUBSTATE[stage] if stage is not None else card["substate"]
+            if substate is not None and substate not in rules.SUBSTATES:
+                return card, f"bilinmeyen alt durum: {substate}"
+            target = stage if stage is not None else rules.stage_for_substate(card, substate)
+            err = rules.validate_transition(card, target, actor=actor, tests_passed=tests_passed)
+            if err:
+                return card, err
+
+            fields: dict[str, Any] = {"stage": target, "substate": substate}
+            rounds = card["rounds"]
+            if card["stage"] == "incelemede" and target == "duzeltmede":
+                rounds += 1
+                fields["rounds"] = rounds
+            if rounds >= rules.ROUNDS_LIMIT and target == "duzeltmede":
+                fields.update(stage="fikir", substate=None, needs_rewrite=True, note=rules.REWRITE_NOTE)
+            elif actor == "user" and card["needs_rewrite"]:
+                fields.update(needs_rewrite=False, note=None)
+            if fields["stage"] != card["stage"] or fields["substate"] != card["substate"]:
+                fields["substate_changed_at"] = self.now()
+            return self.update(card["session_id"], **fields), None
+
+    def set_labels(self, session_id: str, changes: dict) -> tuple[dict, Optional[str]]:
+        with self.lock:
+            card = self.ensure(session_id)
+            changes = {k: v for k, v in changes.items() if v is not _UNSET}
+            err = rules.validate_labels(card, changes)
+            if err:
+                return card, err
+            return self.update(card["session_id"], **changes), None
+
+    def define(self, session_id: str, acceptance_criteria: str, context_refs: list) -> dict:
+        with self.lock:
+            card = self.ensure(session_id)
+            fields: dict[str, Any] = {"acceptance_criteria": acceptance_criteria, "context_refs": context_refs}
+            if card["needs_rewrite"]:
+                fields.update(needs_rewrite=False, rounds=0, note=None)
+            if card["stage"] == "fikir":
+                fields.update(stage="tanimli", substate=None, substate_changed_at=self.now())
+            return self.update(card["session_id"], **fields)
+
+    # ── kullanıcı eylemleri (masaüstü) ─────────────────────────────────────────────────────────
+    def user_set_stage(self, session_id: str, stage: str) -> tuple[dict, Optional[str]]:
+        return self._user(lambda: self.set_state(session_id, stage=stage, actor="user"))
+
+    def user_set_substate(self, session_id: str, substate: Optional[str]) -> tuple[dict, Optional[str]]:
+        return self._user(lambda: self.set_state(session_id, substate=substate, actor="user"))
+
+    def user_set_labels(self, session_id: str, changes: dict) -> tuple[dict, Optional[str]]:
+        return self.set_labels(session_id, changes)
+
+    def _user(self, action) -> tuple[dict, Optional[str]]:
+        with self.lock:
+            card, err = action()
+            if err:
+                return card, err
+            return self.update(card["session_id"], manual_override=True), None
+
+    # ── tur durumu ────────────────────────────────────────────────────────────────────────────
+    def turn(self, session_id: str) -> dict:
+        sid = self.resolve(session_id)
+        with self.lock:
+            row = self.conn.execute(f"SELECT {', '.join(_TURN_COLUMNS)} FROM turns WHERE session_id = ?",
+                                    (sid,)).fetchone()
+        if not row:
+            return {"saw_read": False, "saw_write": False, "saw_test": False, "tests_passed": None,
+                    "text_seen": False, "waiting": {}}
+        t = dict(zip(_TURN_COLUMNS, row))
+        for k in ("saw_read", "saw_write", "saw_test", "text_seen"):
+            t[k] = bool(t[k])
+        t["tests_passed"] = None if t["tests_passed"] is None else bool(t["tests_passed"])
+        t["waiting"] = json.loads(t["waiting"] or "{}")
+        return t
+
+    def set_turn(self, session_id: str, **fields) -> dict:
+        sid = self.resolve(session_id)
+        current = self.turn(sid)
+        current.update(fields)
+        values = [int(current[k]) if isinstance(current[k], bool) else current[k] for k in _TURN_COLUMNS[:-1]]
+        with self.lock:
+            self.conn.execute(
+                f"INSERT OR REPLACE INTO turns (session_id, {', '.join(_TURN_COLUMNS)}) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (sid, *values, json.dumps(current["waiting"])))
+            self.conn.commit()
+        return current
+
+    def reset_turn(self, session_id: str) -> None:
+        sid = self.resolve(session_id)
+        with self.lock:
+            self.conn.execute("DELETE FROM turns WHERE session_id = ?", (sid,))
+            self.conn.commit()
+
+    # ── ayarlar ───────────────────────────────────────────────────────────────────────────────
+    def settings(self) -> dict:
+        with self.lock:
+            rows = self.conn.execute("SELECT key, value FROM settings").fetchall()
+        stored = {k: json.loads(v) for k, v in rows if k in DEFAULT_SETTINGS}
+        return {**json.loads(json.dumps(DEFAULT_SETTINGS)), **stored}
+
+    def set_settings(self, changes: dict) -> tuple[dict, Optional[str]]:
+        for key, value in changes.items():
+            if key not in DEFAULT_SETTINGS:
+                return self.settings(), f"bilinmeyen ayar: {key}"
+            default = DEFAULT_SETTINGS[key]
+            if isinstance(default, list):
+                if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+                    return self.settings(), f"{key} bir metin listesi olmalı"
+            elif isinstance(default, int):
+                if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 1:
+                    return self.settings(), f"{key} pozitif bir sayı olmalı"
+            elif key in _SETTING_CHOICES and value not in _SETTING_CHOICES[key]:
+                return self.settings(), f"{key} şunlardan biri olmalı: {', '.join(_SETTING_CHOICES[key])}"
+        with self.lock:
+            for key, value in changes.items():
+                self.conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+                                  (key, json.dumps(value)))
+            self.conn.commit()
+        self._changed("*settings*")
+        return self.settings(), None
+
+    def _changed(self, sid: str) -> None:
+        if self.on_change:
+            try:
+                self.on_change(sid)
+            except Exception:  # noqa: BLE001 — yayın hatası depoyu bozmaz
+                pass

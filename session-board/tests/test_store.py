@@ -1,0 +1,158 @@
+"""Store: SQLite kalıcılığı, alias çözümü, merkezi geçiş (rounds kuralı dahil), ayarlar."""
+
+import os
+import sqlite3
+import sys
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from session_board_core.store import DEFAULT_SETTINGS, Store  # noqa: E402
+
+
+class Clock:
+    def __init__(self, t=1000.0):
+        self.t = t
+
+    def __call__(self):
+        return self.t
+
+
+def make_store(case):
+    clock = Clock()
+    changes = []
+    conn = sqlite3.connect(":memory:", check_same_thread=False)
+    case.addCleanup(conn.close)
+    store = Store(conn, now=clock, on_change=changes.append)
+    return store, clock, changes
+
+
+class Persistence(unittest.TestCase):
+    def test_ensure_creates_unclassified_idea_card(self):
+        store, _, changes = make_store(self)
+        card = store.ensure("s1")
+        self.assertEqual(card["stage"], "fikir")
+        self.assertIsNone(card["substate"])
+        self.assertEqual(card["rounds"], 0)
+        self.assertFalse(card["manual_override"])
+        self.assertEqual(changes, ["s1"])
+
+    def test_get_unknown_returns_none(self):
+        store, _, _ = make_store(self)
+        self.assertIsNone(store.get("nope"))
+
+    def test_context_refs_roundtrip_as_list(self):
+        store, _, _ = make_store(self)
+        store.ensure("s1")
+        store.define("s1", "Testler geçer", ["docs/a.md", "https://x"])
+        self.assertEqual(store.get("s1")["context_refs"], ["docs/a.md", "https://x"])
+
+
+class Aliases(unittest.TestCase):
+    def test_alias_resolves_to_root_transitively(self):
+        store, _, _ = make_store(self)
+        store.ensure("root")
+        store.add_alias("tip1", "root")
+        store.add_alias("tip2", "tip1")
+        self.assertEqual(store.resolve("tip2"), "root")
+        self.assertEqual(store.get("tip2")["session_id"], "root")
+
+
+class Transitions(unittest.TestCase):
+    def test_substate_change_stamps_time(self):
+        store, clock, _ = make_store(self)
+        store.ensure("s1")
+        clock.t = 2000.0
+        card, err = store.set_state("s1", substate="okunuyor", actor="auto")
+        self.assertIsNone(err)
+        self.assertEqual(card["stage"], "yapay-zekada")
+        self.assertEqual(card["substate_changed_at"], 2000.0)
+
+    def test_rejected_transition_leaves_card(self):
+        store, _, _ = make_store(self)
+        store.ensure("s1")
+        store.set_labels("s1", {"risk": "yuksek"})
+        store.set_state("s1", substate="yaziliyor", actor="auto")
+        card, err = store.set_state("s1", stage="bitti", actor="user")
+        self.assertIsNotNone(err)
+        self.assertEqual(card["stage"], "yapay-zekada")
+
+    def test_review_to_fix_increments_rounds(self):
+        store, _, _ = make_store(self)
+        store.ensure("s1")
+        store.set_state("s1", substate="yazildi-incelenmedi", actor="auto")
+        card, _ = store.set_state("s1", stage="duzeltmede", substate="okunuyor", actor="auto")
+        self.assertEqual(card["rounds"], 1)
+
+    def test_third_round_sends_card_back_to_idea(self):
+        store, _, _ = make_store(self)
+        store.ensure("s1")
+        for _ in range(3):
+            store.set_state("s1", substate="yazildi-incelenmedi", actor="auto")
+            card, _ = store.set_state("s1", stage="duzeltmede", substate="okunuyor", actor="auto")
+        self.assertEqual(card["stage"], "fikir")
+        self.assertIsNone(card["substate"])
+        self.assertTrue(card["needs_rewrite"])
+        self.assertEqual(card["note"], "kriter yeniden yazılmalı")
+
+    def test_two_rounds_stay_in_fix(self):
+        store, _, _ = make_store(self)
+        store.ensure("s1")
+        for _ in range(2):
+            store.set_state("s1", substate="yazildi-incelenmedi", actor="auto")
+            card, _ = store.set_state("s1", stage="duzeltmede", substate="okunuyor", actor="auto")
+        self.assertEqual(card["stage"], "duzeltmede")
+        self.assertFalse(card["needs_rewrite"])
+
+    def test_define_clears_rewrite_and_moves_idea_to_defined(self):
+        store, _, _ = make_store(self)
+        store.ensure("s1")
+        store.update("s1", needs_rewrite=True, rounds=3)
+        card = store.define("s1", "Yeni kriter", [])
+        self.assertEqual(card["stage"], "tanimli")
+        self.assertFalse(card["needs_rewrite"])
+        self.assertEqual(card["rounds"], 0)
+
+
+class UserActions(unittest.TestCase):
+    def test_user_stage_sets_manual_override_and_default_substate(self):
+        store, _, _ = make_store(self)
+        store.ensure("s1")
+        card, err = store.user_set_stage("s1", "incelemede")
+        self.assertIsNone(err)
+        self.assertTrue(card["manual_override"])
+        self.assertEqual(card["substate"], "yazildi-incelenmedi")
+
+    def test_user_labels_rejects_autonomous_high_risk(self):
+        store, _, _ = make_store(self)
+        store.ensure("s1")
+        card, err = store.user_set_labels("s1", {"delegation": "otonom", "risk": "yuksek"})
+        self.assertIsNotNone(err)
+        self.assertIsNone(card["delegation"])
+
+
+class Settings(unittest.TestCase):
+    def test_defaults(self):
+        store, _, _ = make_store(self)
+        s = store.settings()
+        self.assertEqual(s["wip_limit_review"], 3)
+        self.assertEqual(s["stale_minutes"], 15)
+        self.assertIn("read_file", s["read_tools"])
+        self.assertIn("terminal", s["write_tools"])
+        self.assertEqual(s["default_grouping"], "none")
+        self.assertEqual(s["badge_text"], "short")
+
+    def test_set_and_validate(self):
+        store, _, _ = make_store(self)
+        s, err = store.set_settings({"wip_limit_review": 5, "badge_text": "long"})
+        self.assertIsNone(err)
+        self.assertEqual(s["wip_limit_review"], 5)
+        _, err = store.set_settings({"badge_text": "dev"})
+        self.assertIsNotNone(err)
+        _, err = store.set_settings({"read_tools": "read_file"})
+        self.assertIsNotNone(err)
+        self.assertEqual(set(DEFAULT_SETTINGS), set(store.settings()))
+
+
+if __name__ == "__main__":
+    unittest.main()
