@@ -1,0 +1,121 @@
+# session-board
+
+Hermes Desktop için oturum Kanban'ı. Birim **oturumdur** (sohbet). İki yüzey:
+
+1. **Oturum satırı rozeti:** sol kenar çubuğundaki her oturum satırında alt durum çipi. Rengi aşamadan
+   gelir; onay, bilgi ya da erişim bekleyen oturumlar sarı/kırmızı ve kalın gösterilir. Durum renk
+   olmadan, metinden de okunur. Üzerine gelince aşama, etiketler, tur sayısı ve durumda geçen süre
+   görünür. Tıklayınca aşama, alt durum ve etiketleri değiştiren bir menü açılır.
+2. **Kanban sayfası:** sol menüde `Kanban` satırı açar (rota `/session-board`). Altı aşama kolonu,
+   gruplama kulvarları (yok / iş türü / delegasyon / risk / proje), filtreler, "Beni bekleyenler" hazır
+   filtresi ve sürükle-bırak vardır. Kuralları ihlal eden bırakma reddedilir ve nedeni kartın üstünde
+   yazar.
+
+Ajan tarafındaki kancalar alt durumu otomatik türetir. `session_classify`, `session_define` ve
+`session_set_substate` araçları ile `session-board:session-board` skill'i ajanı yönlendirir.
+
+## Paket yapısı
+
+```
+~/.hermes/plugins/session-board/
+├── plugin.yaml                 ajan yarısı manifest (araçlar + kancalar)
+├── __init__.py                 register(ctx): kancalar, araçlar, skill, kısa sistem istemi bölümü
+├── session_board_core/         saf Python çekirdek (kurallar, SQLite deposu, türetme)
+├── dashboard/
+│   ├── manifest.json           {"api": "plugin_api.py"} — Hermes yalnızca dashboard/ altını mount eder
+│   ├── plugin_api.py           /api/plugins/session-board/* REST
+│   └── dist/index.js           web paneli için boş yer tutucu (sekme gizli)
+├── desktop/plugin.js           masaüstü yarısı (düz ESM, derleme yok)
+├── skills/session-board/       ajan yönergesi
+├── tests/                      unittest + node:test
+└── docs/                       tasarım ve plan
+```
+
+Veri `$HERMES_HOME/plugin-data/session-board/data.db` dosyasında durur (tek doğruluk kaynağı). Oturum
+içeriği kopyalanmaz; yalnızca kimlik ve üst veri tutulur. Başlık, model, klasör ve arşiv bayrağı
+`state.db`'den salt okunur okunur.
+
+## Kurulum ve etkinleştirme
+
+1. Klasör `~/.hermes/plugins/session-board/` altında olmalı.
+2. Ajan yarısını ve REST arka ucunu etkinleştir:
+   ```bash
+   hermes plugins enable session-board
+   ```
+3. Gateway'i yeniden başlat. Kancalar ve `/api/plugins/session-board` rotaları başlangıçta yüklenir:
+   `hermes gateway restart` (ya da masaüstü uygulamasındaki "Restart gateway" komutu).
+4. Masaüstü yarısını aç. Uygulama `desktop/plugin.js` dosyasını `~/.hermes/desktop-plugins/session-board/`
+   klasörüne kopyalar; bu yarı varsayılan olarak **kapalıdır**:
+   **Capabilities → Plugins → Rescan**, ardından **Session Board** anahtarını aç.
+5. Sol menüde **Kanban** satırı ve oturum satırlarında rozetler görünür. Ayarlar:
+   **Settings → Plugins → Session Board** (WIP limiti, süre eşiği, okuma/yazma araç listeleri, test
+   desenleri, varsayılan gruplama, rozet metni kısa/uzun).
+
+`desktop/plugin.js` düzenlendikten sonra kopyanın yenilenmesi için **Rescan** gerekir. Ya da klasörü bir
+geliştirme kopyasından symlink'le bağlarsan her kayıtta yeniden yüklenir.
+
+## Durum modeli
+
+| Aşama | Alt durumlar |
+|---|---|
+| fikir, tanimli | — |
+| yapay-zekada, duzeltmede | okunuyor, okundu-yazilmadi, yaziliyor, yazildi-test-edilmedi |
+| (her aşamada, aşama değişmez) | onay-bekliyor, bilgi-bekliyor, erisim-bekliyor |
+| incelemede | yazildi-incelenmedi, duzeltme-istendi |
+| bitti | onaylandi |
+
+### Otomatik türetme (kancalar)
+
+| Olay | Sonuç |
+|---|---|
+| Kullanıcı mesajı (`pre_llm_call`) | aktif aşama / okunuyor; `incelemede` iken → `duzeltmede`, `rounds += 1`; `manual_override` kalkar |
+| Okuma aracı (`pre_tool_call`) | okunuyor (henüz yazma yoksa) |
+| Metin akışı başlar, yazma yok (`on_stream_delta`, `on_interim_message`) | okundu-yazilmadi |
+| Yazma / düzenleme / komut aracı | yaziliyor |
+| Tur sonu (`post_llm_call`): yazma var, test yok | yazildi-test-edilmedi (aşama değişmez; incelemeye test koşunca ya da elle geçer) |
+| Tur sonu: risk dusuk + verification test + testler geçti | bitti / onaylandi |
+| Tur sonu: diğer | incelemede / yazildi-incelenmedi |
+| Onay ya da sudo istemi (`on_human_input_request`) | onay-bekliyor → çözülünce önceki alt duruma döner |
+| `clarify` sorusu | bilgi-bekliyor |
+| `api_request_error` 401/403 ya da araç sonucunda yetki/anahtar hatası | erisim-bekliyor (tur sonunda korunur) |
+| `post_compaction` | yeni oturum kimliği lineage köküne bağlanır |
+
+Okuma ve yazma araç listeleri, test komutu desenleri ve erişim hatası desenleri ayarlardan değiştirilir.
+Alt ajan oturumları (`parent_session_id` dolu ve alias yok) kart açmaz.
+
+### Kurallar
+
+- risk `yuksek` iken delegation `otonom` olamaz; `yuksek` riskli oturum `incelemede`yi atlayıp `bitti`ye geçemez.
+- risk `dusuk` ve verification `test` ise testler geçince doğrudan `bitti/onaylandi`. Diğer durumlarda
+  `bitti` yalnızca kullanıcı onayıyla olur (sürükle-bırak ya da rozet menüsü). Ajan aracı `onaylandi`
+  koyamaz.
+- `incelemede` WIP limiti 3'tür (ayarlanabilir). Sayı limiti aşınca kolon başlığı uyarı rengine döner.
+- `rounds` 3'e ulaşınca kart `fikir`e döner ve "kriter yeniden yazılmalı" notu çıkar. `session_define`
+  ya da elle bir değişiklik yapılana kadar otomatik türetme kartı ezmez.
+- `okundu-yazilmadi` durumunda süre eşiğinden (15 dk) uzun kalan kart ⚠ ile işaretlenir.
+- Elle değişiklik `manual_override = true` yapar; bir sonraki kullanıcı mesajına kadar kancalar o
+  oturuma dokunmaz.
+
+## REST
+
+| Yöntem | Yol | Gövde |
+|---|---|---|
+| POST | `/board` | `{ids: [...], include_archived?: bool}` → kartlar, üst veri, arşivliler, ayarlar |
+| POST | `/cards/{id}/stage` | `{stage}`; kural ihlalinde 409 `{detail}` |
+| POST | `/cards/{id}/substate` | `{substate}` |
+| POST | `/cards/{id}/labels` | `{delegation?, risk?, verification?, work_type?}` (`null` temizler) |
+| GET/PUT | `/settings` | ayarlar; geçersiz değerde 422 |
+
+Her değişiklik `plugin.session-board.card.changed` olayını yayınlar. Masaüstü buna göre yeniler; ayrıca
+5 sn aralıkla yoklama yapar.
+
+## Testler
+
+```bash
+cd ~/.hermes/plugins/session-board
+PY=$(ls -d ~/.hermes/tools/python-3.*/bin/python3 | head -1)
+$PY -m unittest discover -s tests -v
+node --import ./tests/desktop/register.mjs --test tests/desktop_smoke.test.mjs
+hermes plugins doctor ~/.hermes/plugins/session-board
+hermes plugins validate ~/.hermes/plugins/session-board
+```
