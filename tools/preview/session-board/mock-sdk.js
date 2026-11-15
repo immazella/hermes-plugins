@@ -124,7 +124,7 @@ const panel = {
 }
 export const Popover = RPopover.Root
 export const PopoverTrigger = RPopover.Trigger
-export const PopoverContent = ({ children, ...p }) => jsx(RPopover.Portal, { children: jsx(RPopover.Content, { sideOffset: 6, ...p, style: panel, children }) })
+export const PopoverContent = ({ children, style, ...p }) => jsx(RPopover.Portal, { children: jsx(RPopover.Content, { sideOffset: 6, ...p, style: { ...panel, ...style }, children }) })
 export const Tip = ({ label, children }) => jsx(RTooltip.Provider, {
   delayDuration: 150,
   children: jsxs(RTooltip.Root, {

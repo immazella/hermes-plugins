@@ -154,10 +154,23 @@ from session_board_core import rules  # noqa: E402
 ROWS = [("p-kanban", "Kanban incele rozetleri"), ("p-odeme", "Ödeme API düzeltmesi"),
         ("p-arastirma", "Pazar araştırması"), ("p-goc", "Prod veritabanı göçü"), ("p-bos", "Haftalık rapor fikri")]
 now = clock.t
+SNIPPETS = ["I'm checking whether the SDK Tip component supports hovering into it.",
+            "Streaming reasoning deltas is turned off, so the thinking text isn't available that way.",
+            "Working out how the state.db session ids line up with the board cards.",
+            "The failing test points at the refund rounding; checking payments.py first.",
+            "Deciding whether to retry the docker build or read the error log."]
+def logs(sid):
+    rows = store.activity_log(sid, 50)
+    k = 0
+    for r in rows:
+        if r["kind"] == "think":
+            r["target"] = SNIPPETS[k % len(SNIPPETS)]
+            k += 1
+    return rows
 cards = {}
 for sid, _ in ROWS:
     c = store.get(sid)
-    cards[sid] = {**c, "groups": act.summarize(store.activity_log(sid, 50)), "classified": rules.is_classified(c),
+    cards[sid] = {**c, "groups": act.summarize(logs(sid)), "classified": rules.is_classified(c),
                   "stale": False, "time_in_state": max(0.0, now - float(c.get("substate_changed_at") or now)),
                   "turn": {"file_count": len(store.turn(sid)["files"]), "tool_count": store.turn(sid)["tool_count"],
                            "last_test": store.turn(sid)["last_test"], "started_at": store.turn(sid)["started_at"],
