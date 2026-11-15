@@ -6,5 +6,5 @@ __pycache__/
 .env.*
 !.env.example
 .superpowers/
-docs/screenshots/
 node_modules/
+tools/preview/*/bundle.js

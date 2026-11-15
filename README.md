@@ -1,13 +1,55 @@
 # hermes-plugins
 
-Plugins I built for [Hermes Agent](https://hermes-agent.nousresearch.com/docs) and its desktop app.
+Plugins I built for [Hermes Agent](https://hermes-agent.nousresearch.com/docs) and the Hermes desktop app.
 
-| Plugin | What it does | Status |
+| Plugin | In one line | Version | Tests |
+|---|---|---|---|
+| [**session-board**](session-board/) | Every chat session becomes a Kanban card whose stage and sub-state are derived automatically from what the agent is doing. | 0.1.0 | 119 Python + 15 desktop |
+| [**audit-center**](audit-center/) | Read-only audit dashboard: token costs, tool-call history, approvals and policy, sanitized JSON/CSV exports. | 1.0.0 | 10 backend + desktop contract |
+
+The UI text is Turkish. Each plugin has its own README with the full reference.
+
+---
+
+## session-board
+
+![session-board Kanban](session-board/docs/screenshots/board.png)
+
+- **Kanban page** (`/session-board`) with six stages: `fikir → tanimli → yapay-zekada → incelemede → duzeltmede → bitti` (idea → defined → with the AI → in review → fixing → done).
+- **Sub-state badge on every session row** in the sidebar. The colour comes from the stage. Sessions waiting on you (approval, information, access) are highlighted. Hover the badge for details; click it to change the stage, sub-state or labels.
+- **Automatic tracking from hooks.** Reading, writing, running tests, approval prompts, `clarify` questions and 401/403 errors move the card without anyone touching it.
+- **Labels and rules.** Each session has delegation, risk, verification and work-type labels. A high-risk session cannot be autonomous and cannot skip review. Low-risk + test-verified sessions close themselves when tests pass. The review column has a WIP limit, and a card that bounces through review three times goes back to "idea".
+- **Subagents** started with `delegate_task` are listed inside the parent card with live status.
+- **Agent tools**: `session_classify`, `session_define` and `session_set_substate`, plus a skill that tells the agent when to call them.
+
+| Row badge, hover | Row badge, menu | Subagents on a card |
 |---|---|---|
-| [`session-board`](session-board/) | Per-session Kanban for Hermes Desktop: stage / sub-state / label tracking derived automatically from agent hooks, a badge on every session row, a `/session-board` board page and subagent lists on cards. Ships `session_classify`, `session_define`, `session_set_substate` tools and a skill. | v0.1.0 · 119 Python + 15 desktop tests |
-| [`audit-center`](audit-center/) | Read-only audit dashboard for one Hermes profile: token costs (real / estimated / subscription / unknown kept apart), operation history, approvals & permissions, sanitized JSON/CSV exports. | v1.0.0 · 10 backend + desktop contract tests |
+| ![tooltip](session-board/docs/screenshots/badge-tooltip.png) | ![menu](session-board/docs/screenshots/badge-menu.png) | ![subagents](session-board/docs/screenshots/subagents.png) |
 
-UI text and the session-board docs are in Turkish.
+→ [session-board README](session-board/README.md)
+
+## audit-center
+
+![audit-center costs tab](audit-center/docs/screenshots/costs.png)
+
+- **Costs**: input / output / cache-read / cache-write tokens, reasoning shown separately. Real, estimated, subscription-included and unknown costs are kept apart, and a `0` default is never shown as "free".
+- **Operation history**: every tool call with its outcome, side-effect disposition and approval evidence. It uses only structured result fields, never words found in the tool output.
+- **Permissions & approvals**: the active approval policy, approval events (smart / user / withdrawn), and an explicit list of what the data *cannot* prove.
+- **Reports**: allow-listed JSON/CSV export that is safe against formula injection, written to a folder you pick and read back to verify.
+- The plugin opens `state.db` read-only (`mode=ro`, `PRAGMA query_only`) and never writes to it.
+
+| Operations | Approvals | Reports |
+|---|---|---|
+| ![operations](audit-center/docs/screenshots/operations.png) | ![approvals](audit-center/docs/screenshots/approvals.png) | ![reports](audit-center/docs/screenshots/reports.png) |
+
+→ [audit-center README](audit-center/README.md)
+
+---
+
+## Requirements
+
+- Hermes Agent with the plugin system (`hermes plugins …`) and the Hermes desktop app for the UI halves.
+- No extra Python packages. Both backends run on what the gateway already ships (FastAPI, SQLite).
 
 ## Install
 
@@ -18,11 +60,24 @@ hermes plugins install immazella/hermes-plugins/session-board --enable
 hermes plugins install immazella/hermes-plugins/audit-center --enable
 ```
 
-Then restart the gateway (or use **Capabilities → Plugins → Rescan** in the desktop app) and turn the plugin's desktop switch on.
+Then:
 
-To pin a version, add `--ref <40-char commit SHA>`.
+1. Restart the gateway (`hermes gateway restart`, or "Restart gateway" in the desktop app). Hooks and the REST routes load at startup.
+2. In the desktop app open **Capabilities → Plugins**, press **Rescan** (the circular arrow next to the folder icon) and turn on the plugin's desktop switch. Desktop halves ship disabled.
+3. **Kanban** and **Denetim Merkezi** appear in the left sidebar.
 
-### Manual install
+To pin an exact version, add `--ref <40-char commit SHA>`.
+
+### Update / remove
+
+```bash
+hermes plugins update session-board      # or: hermes plugins update  (all)
+hermes plugins remove session-board
+```
+
+session-board keeps its data in `$HERMES_HOME/plugin-data/session-board/data.db`. Removing the plugin does not delete that file.
+
+### Manual install (development)
 
 ```bash
 git clone https://github.com/immazella/hermes-plugins.git
@@ -30,26 +85,63 @@ ln -s "$PWD/hermes-plugins/session-board" ~/.hermes/plugins/session-board
 hermes plugins enable session-board
 ```
 
-## Tests
+With a symlinked folder, edits to the Python half load after a gateway restart and edits to `desktop/plugin.js` load after a Rescan.
 
-See each plugin's README. In short:
+## Repository layout
+
+```
+hermes-plugins/
+├── session-board/        plugin (plugin.yaml, __init__.py, session_board_core/, dashboard/, desktop/, skills/, tests/, docs/)
+├── audit-center/         plugin (plugin.yaml, __init__.py, dashboard/, desktop/, tests/, docs/)
+└── tools/preview/        browser harnesses + Playwright script that produce the README screenshots
+```
+
+## About the screenshots
+
+The screenshots come from **demo data**, not from my own sessions.
+
+- The plugin's real `desktop/plugin.js` is bundled unchanged and rendered with React in Chromium. A small mock of `@hermes/plugin-sdk` and a stand-in sidebar replace the desktop shell, so the area around the plugin is simplified compared to the real app.
+- **audit-center**: `tools/preview/audit-center/make_demo_data.py` builds a synthetic `state.db` in a temp folder and runs the **real backend** (`plugin_api.py`) on it. The UI shows that backend output.
+- **session-board**: cards and subagents come from fixtures in `tools/preview/session-board/mock-sdk.js`.
+
+To regenerate them (needs a hermes-agent checkout for esbuild, React and Playwright; set `HERMES_AGENT_ROOT` if it is not at `~/.hermes/hermes-agent`):
 
 ```bash
-# session-board (needs the gateway venv for fastapi)
+PY=$(ls -td ~/.hermes/installs/*/environments/*/venv/bin/python | head -1)
+$PY tools/preview/audit-center/make_demo_data.py
+node tools/preview/session-board/build.cjs
+node tools/preview/audit-center/build.cjs
+node tools/preview/shoot.mjs all
+```
+
+## Tests
+
+```bash
+# session-board (gateway venv for fastapi)
 cd session-board
 PY=$(ls -td ~/.hermes/installs/*/environments/*/venv/bin/python | head -1)
 $PY -m unittest discover -s tests
 node --import ./tests/desktop/register.mjs --test tests/desktop_smoke.test.mjs
 
-# audit-center (needs a hermes-agent source checkout; override with HERMES_AGENT_ROOT)
+# audit-center (hermes-agent source checkout; override with HERMES_AGENT_ROOT)
 cd audit-center
 ~/.hermes/hermes-agent/.hermes/bin/hermes --run-module unittest discover -s tests
-node tests/test_desktop_plugin.mjs
+node --check desktop/plugin.js && node tests/test_desktop_plugin.mjs
+
+# both
+hermes plugins validate ./session-board
+hermes plugins validate ./audit-center
 ```
+
+## Privacy
+
+- Neither plugin sends data anywhere. Everything stays in your `HERMES_HOME`.
+- session-board stores only session ids, labels and states. It does not copy message content.
+- audit-center reads metadata only. Exports leave out prompts, tool arguments, outputs, paths and e-mail addresses.
 
 ## Also in my setup
 
-My Hermes also runs **beyin-v3** (Obsidian "second brain" memory). It is not mine, so it isn't copied here; get it from upstream: [avenoxai/avenoxbeyin](https://github.com/avenoxai/avenoxbeyin) (MIT).
+My Hermes also runs **beyin-v3** (Obsidian "second brain" memory). It is not my code, so it is not copied here; get it from upstream: [avenoxai/avenoxbeyin](https://github.com/avenoxai/avenoxbeyin) (MIT).
 
 ## License
 
@@ -59,4 +151,9 @@ MIT, see [LICENSE](LICENSE).
 
 ### Türkçe özet
 
-Hermes Agent için yazdığım eklentiler. `session-board`: masaüstünde oturum başına Kanban ve otomatik durum takibi. `audit-center`: tek profil için salt-okunur maliyet, işlem geçmişi, onay ve rapor paneli. Kurulum: `hermes plugins install immazella/hermes-plugins/<eklenti> --enable`, sonra gateway restart veya Rescan. `beyin-v3` başkasına ait olduğu için burada yok; [avenoxai/avenoxbeyin](https://github.com/avenoxai/avenoxbeyin) adresinden alınır.
+Hermes Agent ve Hermes masaüstü için yazdığım eklentiler.
+
+- **session-board:** Her sohbet bir Kanban kartı olur. Aşama ve alt durum, ajanın yaptıklarından (okuma, yazma, test, onay, soru) otomatik çıkarılır. Oturum satırlarında rozet, `/session-board` sayfası, etiket kuralları ve kart içinde alt ajan listesi var.
+- **audit-center (Denetim Merkezi):** Salt-okunur maliyet, işlem geçmişi, yetki/onay ve rapor paneli. `state.db`'ye hiç yazmaz; dışa aktarımlar yalnızca izinli üstveriyi içerir.
+
+Kurulum: `hermes plugins install immazella/hermes-plugins/<eklenti> --enable`, sonra gateway restart ve **Capabilities → Plugins → Rescan** ile masaüstü anahtarını aç. Ekran görüntüleri demo verisiyle alındı; kendi oturum verim değildir. `beyin-v3` başkasına ait olduğu için burada yok: [avenoxai/avenoxbeyin](https://github.com/avenoxai/avenoxbeyin).

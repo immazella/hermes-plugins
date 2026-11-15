@@ -1,5 +1,28 @@
 # session-board
 
+> **English summary.** A Kanban for Hermes Desktop where the unit is a *session*. Agent hooks move each card through
+> `fikir → tanimli → yapay-zekada → incelemede → duzeltmede → bitti` (idea → defined → with the AI → in review → fixing → done)
+> and set a sub-state such as "reading", "writing", "written, not tested" or "waiting for approval". A badge shows that state
+> on every sidebar row. Labels (delegation, risk, verification, work type) and a few rules decide what the card may skip.
+> Subagents are listed inside their parent card. The UI is Turkish; the rest of this file is the Turkish reference.
+>
+> Install: `hermes plugins install immazella/hermes-plugins/session-board --enable` → restart the gateway →
+> **Capabilities → Plugins → Rescan** → turn on **Session Board**.
+
+![Kanban](docs/screenshots/board.png)
+
+<sub>Ekran görüntüleri demo verisiyle alınmıştır: eklentinin gerçek `desktop/plugin.js` dosyası sahte bir SDK ve basit bir kenar çubuğuyla tarayıcıda çizildi (`../tools/preview/`). Kenar çubuğu ve pencere çerçevesi gerçek uygulamadan sadedir.</sub>
+
+## Ekran görüntüleri
+
+| | |
+|---|---|
+| **Oturum satırı rozeti, üzerine gelince.** Aşama, alt durum, etiketler, tur sayısı ve durumda geçen süre. ![rozet ipucu](docs/screenshots/badge-tooltip.png) | **Rozete tıklayınca.** Aşama, alt durum ve dört etiket tek menüden değişir. Kurala aykırı seçim reddedilir. ![rozet menüsü](docs/screenshots/badge-menu.png) |
+| **Risk kulvarları.** "Grupla" ile iş türü / delegasyon / risk / proje kulvarları. ![risk gruplama](docs/screenshots/group-risk.png) | **Beni bekleyenler.** Yalnız onay bekleyen, bilgi bekleyen ve incelenmemiş kartlar. ![beni bekleyenler](docs/screenshots/waiting-on-me.png) |
+| **Alt ajanlar.** `Alt ajanlar 2/4 · ⟳1 · ✗1` özeti, satır başına durum, görev ve süre. İç içe alt ajan girintili gösterilir. ![alt ajanlar](docs/screenshots/subagents.png) | **Ayarlar** (Settings → Plugins → Session Board). WIP limiti, süre eşiği, araç listeleri, test desenleri, varsayılan gruplama, rozet metni. ![ayarlar](docs/screenshots/settings.png) |
+
+## Ne yapar
+
 Hermes Desktop için oturum Kanban'ı. Birim **oturumdur** (sohbet). İki yüzey:
 
 1. **Oturum satırı rozeti:** sol kenar çubuğundaki her oturum satırında alt durum çipi. Rengi aşamadan
@@ -64,7 +87,15 @@ içeriği kopyalanmaz; yalnızca kimlik ve üst veri tutulur. Başlık, model, k
 
 ## Kurulum ve etkinleştirme
 
-1. Klasör `~/.hermes/plugins/session-board/` altında olmalı.
+GitHub'dan:
+
+```bash
+hermes plugins install immazella/hermes-plugins/session-board --enable
+```
+
+Elle (geliştirme):
+
+1. Klasör `~/.hermes/plugins/session-board/` altında olmalı (kopya ya da monorepodan symlink).
 2. Ajan yarısını ve REST arka ucunu etkinleştir:
    ```bash
    hermes plugins enable session-board
@@ -80,6 +111,27 @@ içeriği kopyalanmaz; yalnızca kimlik ve üst veri tutulur. Başlık, model, k
 
 `desktop/plugin.js` düzenlendikten sonra kopyanın yenilenmesi için **Rescan** gerekir. Ya da klasörü bir
 geliştirme kopyasından symlink'le bağlarsan her kayıtta yeniden yüklenir.
+
+## Ajan araçları
+
+| Araç | Parametreler | Ne zaman |
+|---|---|---|
+| `session_classify` | `delegation` (`ben` / `yz-destekli` / `yz-yapar-ben-onaylarim` / `otonom`), `risk` (`dusuk` / `orta` / `yuksek`), `verification` (`test` / `goz` / `kaynak` / `uzman`), `work_type?` (`kod` / `arastirma` / `veri` / `yazi` / `tasarim`) | Yeni işe başlarken, ilk yanıttan önce. `yuksek` + `otonom` reddedilir. |
+| `session_define` | `acceptance_criteria`, `context_refs[]` | Sınıflandırmadan hemen sonra; doğrulanabilir kabul kriteri. Kart `fikir → tanimli`. |
+| `session_set_substate` | `substate`, `note?` | Kancaların göremediği durumlar: bilgi/erişim bekleme, inceleme için hazır vb. `onaylandi` konamaz. |
+
+`skills/session-board/SKILL.md` ajana bu akışı öğretir. Sistem istemine tek paragraflık bir kural eklenir (önbellek
+dostu, oturum boyunca sabit).
+
+## Sorun giderme
+
+| Belirti | Neden / çözüm |
+|---|---|
+| Kanban sayfası "404" ya da boş | REST arka ucu yüklenmemiş: `hermes plugins enable session-board` ve gateway restart. |
+| Sol menüde Kanban yok, rozetler yok | Masaüstü yarısı kapalı: Capabilities → Plugins → Rescan → Session Board anahtarı. |
+| Kartlar hareket etmiyor | Kancalar gateway başlangıcında yüklenir; etkinleştirmeden sonra restart gerekir. Kartı elle değiştirdiysen (`manual_override`) bir sonraki kullanıcı mesajına kadar kancalar dokunmaz. |
+| Eski oturumlar "sınıflandırılmamış" | Normal. Rozet menüsünden etiketle ya da oturumda ajanın `session_classify` çağırmasını bekle (en çok 3 tur hatırlatılır). |
+| Sürükle-bırak reddedildi | Kart üstündeki kırmızı metin hangi kuralın engellediğini söyler (ör. yüksek riskli kart incelemeyi atlayamaz). |
 
 ## Durum modeli
 
