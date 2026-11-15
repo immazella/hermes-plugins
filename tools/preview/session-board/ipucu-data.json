@@ -1,0 +1,907 @@
+{
+ "now": 1794772992.747181,
+ "rows": [
+  {
+   "id": "p-kanban",
+   "title": "Kanban incele rozetleri"
+  },
+  {
+   "id": "p-odeme",
+   "title": "Ödeme API düzeltmesi"
+  },
+  {
+   "id": "p-arastirma",
+   "title": "Pazar araştırması"
+  },
+  {
+   "id": "p-goc",
+   "title": "Prod veritabanı göçü"
+  },
+  {
+   "id": "p-bos",
+   "title": "Haftalık rapor fikri"
+  }
+ ],
+ "cards": {
+  "p-kanban": {
+   "session_id": "p-kanban",
+   "stage": "yapay-zekada",
+   "substate": "yaziliyor",
+   "delegation": "yz-yapar-ben-onaylarim",
+   "risk": "orta",
+   "verification": "test",
+   "work_type": "kod",
+   "acceptance_criteria": null,
+   "context_refs": [],
+   "model_tool": "claude-opus-5-5 · write_file",
+   "rounds": 0,
+   "substate_changed_at": 1794772731.64718,
+   "manual_override": false,
+   "needs_rewrite": false,
+   "note": null,
+   "created_at": 1794772704.04718,
+   "updated_at": 1794772742.6471803,
+   "classify_nudges": 1,
+   "activity": {
+    "kind": "think",
+    "verb": "düşünüyor",
+    "target": "",
+    "group": "Düşünme",
+    "active": true,
+    "at": 1794772742.6471803
+   },
+   "plan": [
+    {
+     "id": "1",
+     "content": "Testleri yaz",
+     "status": "completed"
+    },
+    {
+     "id": "2",
+     "content": "Kodu yaz",
+     "status": "in_progress"
+    },
+    {
+     "id": "3",
+     "content": "Önizleme",
+     "status": "pending"
+    },
+    {
+     "id": "4",
+     "content": "İnceleme",
+     "status": "pending"
+    }
+   ],
+   "groups": {
+    "total": 17,
+    "span": 39,
+    "failed": 0,
+    "tests": [
+     {
+      "at": 1794772732.2471802,
+      "target": "node --import",
+      "passed": 21,
+      "total": 21,
+      "ok": true,
+      "ms": 400
+     }
+    ],
+    "tests_more": 0,
+    "groups": [
+     {
+      "group": "Düşünme",
+      "count": 3,
+      "failed": 0,
+      "added": 0,
+      "removed": 0,
+      "ms": 33000,
+      "at": 1794772736.6471803,
+      "items": [
+       {
+        "at": 1794772736.6471803,
+        "text": "yanıt yazdı",
+        "ms": 6000,
+        "ok": null,
+        "added": null,
+        "removed": null,
+        "result": null
+       },
+       {
+        "at": 1794772722.64718,
+        "text": "düşündü",
+        "ms": 9000,
+        "ok": null,
+        "added": null,
+        "removed": null,
+        "result": null
+       },
+       {
+        "at": 1794772704.04718,
+        "text": "düşündü",
+        "ms": 18000,
+        "ok": null,
+        "added": null,
+        "removed": null,
+        "result": null
+       }
+      ]
+     },
+     {
+      "group": "Plan",
+      "count": 3,
+      "failed": 0,
+      "added": 0,
+      "removed": 0,
+      "ms": 600,
+      "at": 1794772736.4471803,
+      "items": [
+       {
+        "at": 1794772736.4471803,
+        "text": "pano: yaziliyor",
+        "ms": 200,
+        "ok": true,
+        "added": null,
+        "removed": null,
+        "result": null
+       },
+       {
+        "at": 1794772736.0471802,
+        "text": "plan güncelliyor",
+        "ms": 200,
+        "ok": true,
+        "added": null,
+        "removed": null,
+        "result": null
+       },
+       {
+        "at": 1794772722.04718,
+        "text": "session-board-ops",
+        "ms": 200,
+        "ok": true,
+        "added": null,
+        "removed": null,
+        "result": null
+       }
+      ]
+     },
+     {
+      "group": "Hafıza",
+      "count": 1,
+      "failed": 0,
+      "added": 3,
+      "removed": 0,
+      "ms": 200,
+      "at": 1794772736.2471802,
+      "items": [
+       {
+        "at": 1794772736.2471802,
+        "text": "2026-11-15.md",
+        "ms": 200,
+        "ok": true,
+        "added": 3,
+        "removed": 0,
+        "result": null
+       }
+      ]
+     },
+     {
+      "group": "Görsel",
+      "count": 1,
+      "failed": 0,
+      "added": 0,
+      "removed": 0,
+      "ms": 1100,
+      "at": 1794772734.9471803,
+      "items": [
+       {
+        "at": 1794772734.9471803,
+        "text": "görsel inceliyor",
+        "ms": 1100,
+        "ok": true,
+        "added": null,
+        "removed": null,
+        "result": null
+       }
+      ]
+     },
+     {
+      "group": "Çalıştırma",
+      "count": 1,
+      "failed": 0,
+      "added": 0,
+      "removed": 0,
+      "ms": 1800,
+      "at": 1794772733.1471803,
+      "items": [
+       {
+        "at": 1794772733.1471803,
+        "text": "node shot.mjs",
+        "ms": 1800,
+        "ok": true,
+        "added": null,
+        "removed": null,
+        "result": null
+       }
+      ]
+     },
+     {
+      "group": "Commit",
+      "count": 1,
+      "failed": 0,
+      "added": 0,
+      "removed": 0,
+      "ms": 300,
+      "at": 1794772732.8471804,
+      "items": [
+       {
+        "at": 1794772732.8471804,
+        "text": "git commit",
+        "ms": 300,
+        "ok": true,
+        "added": null,
+        "removed": null,
+        "result": null
+       }
+      ]
+     }
+    ],
+    "hidden": [
+     {
+      "group": "Git",
+      "count": 1
+     },
+     {
+      "group": "Test",
+      "count": 1
+     },
+     {
+      "group": "Sınama",
+      "count": 1
+     },
+     {
+      "group": "Kod",
+      "count": 2
+     },
+     {
+      "group": "Okuma",
+      "count": 2
+     }
+    ]
+   },
+   "classified": true,
+   "stale": false,
+   "time_in_state": 261.1000008583069,
+   "turn": {
+    "file_count": 4,
+    "tool_count": 14,
+    "last_test": {
+     "passed": 21,
+     "total": 21,
+     "ok": true
+    },
+    "started_at": 1794772704.04718,
+    "ended_at": null
+   }
+  },
+  "p-odeme": {
+   "session_id": "p-odeme",
+   "stage": "yapay-zekada",
+   "substate": "yaziliyor",
+   "delegation": "yz-yapar-ben-onaylarim",
+   "risk": "orta",
+   "verification": "test",
+   "work_type": "kod",
+   "acceptance_criteria": null,
+   "context_refs": [],
+   "model_tool": "claude-opus-5-5 · terminal",
+   "rounds": 0,
+   "substate_changed_at": 1794772747.0471804,
+   "manual_override": false,
+   "needs_rewrite": false,
+   "note": null,
+   "created_at": 1794772746.6471803,
+   "updated_at": 1794772766.5471804,
+   "classify_nudges": 1,
+   "activity": {
+    "kind": "test",
+    "verb": "test koşuyor",
+    "target": "pytest tests",
+    "group": "Test",
+    "active": true,
+    "at": 1794772762.4471805,
+    "result": {
+     "passed": 18,
+     "total": 21,
+     "ok": false
+    }
+   },
+   "plan": null,
+   "groups": {
+    "total": 8,
+    "span": 20,
+    "failed": 2,
+    "tests": [
+     {
+      "at": 1794772762.4471805,
+      "target": "pytest tests",
+      "passed": 18,
+      "total": 21,
+      "ok": false,
+      "ms": 4100
+     },
+     {
+      "at": 1794772747.0471804,
+      "target": "pytest tests",
+      "passed": 21,
+      "total": 21,
+      "ok": true,
+      "ms": 3800
+     }
+    ],
+    "tests_more": 0,
+    "groups": [
+     {
+      "group": "Test",
+      "count": 2,
+      "failed": 1,
+      "added": 0,
+      "removed": 0,
+      "ms": 7900,
+      "at": 1794772762.4471805,
+      "items": [
+       {
+        "at": 1794772762.4471805,
+        "text": "pytest tests",
+        "ms": 4100,
+        "ok": false,
+        "added": null,
+        "removed": null,
+        "result": {
+         "passed": 18,
+         "total": 21,
+         "ok": false
+        }
+       },
+       {
+        "at": 1794772747.0471804,
+        "text": "pytest tests",
+        "ms": 3800,
+        "ok": true,
+        "added": null,
+        "removed": null,
+        "result": {
+         "passed": 21,
+         "total": 21,
+         "ok": true
+        }
+       }
+      ]
+     },
+     {
+      "group": "Kod",
+      "count": 3,
+      "failed": 1,
+      "added": 5,
+      "removed": 2,
+      "ms": 600,
+      "at": 1794772762.2471805,
+      "items": [
+       {
+        "at": 1794772762.2471805,
+        "text": "views.py",
+        "ms": 200,
+        "ok": true,
+        "added": 1,
+        "removed": 0,
+        "result": null
+       },
+       {
+        "at": 1794772762.0471804,
+        "text": "views.py",
+        "ms": 200,
+        "ok": false,
+        "added": 1,
+        "removed": 1,
+        "result": null
+       },
+       {
+        "at": 1794772761.8471804,
+        "text": "payments.py",
+        "ms": 200,
+        "ok": true,
+        "added": 3,
+        "removed": 1,
+        "result": null
+       }
+      ]
+     },
+     {
+      "group": "Düşünme",
+      "count": 1,
+      "failed": 0,
+      "added": 0,
+      "removed": 0,
+      "ms": 11000,
+      "at": 1794772750.8471804,
+      "items": [
+       {
+        "at": 1794772750.8471804,
+        "text": "düşündü",
+        "ms": 11000,
+        "ok": null,
+        "added": null,
+        "removed": null,
+        "result": null
+       }
+      ]
+     },
+     {
+      "group": "Okuma",
+      "count": 2,
+      "failed": 0,
+      "added": 0,
+      "removed": 0,
+      "ms": 400,
+      "at": 1794772746.8471804,
+      "items": [
+       {
+        "at": 1794772746.8471804,
+        "text": "arama: refund",
+        "ms": 200,
+        "ok": true,
+        "added": null,
+        "removed": null,
+        "result": null
+       },
+       {
+        "at": 1794772746.6471803,
+        "text": "payments.py",
+        "ms": 200,
+        "ok": true,
+        "added": null,
+        "removed": null,
+        "result": null
+       }
+      ]
+     }
+    ],
+    "hidden": []
+   },
+   "classified": true,
+   "stale": false,
+   "time_in_state": 245.70000052452087,
+   "turn": {
+    "file_count": 2,
+    "tool_count": 7,
+    "last_test": {
+     "passed": 18,
+     "total": 21,
+     "ok": false
+    },
+    "started_at": 1794772746.6471803,
+    "ended_at": null
+   }
+  },
+  "p-arastirma": {
+   "session_id": "p-arastirma",
+   "stage": "yapay-zekada",
+   "substate": "okunuyor",
+   "delegation": "yz-yapar-ben-onaylarim",
+   "risk": "orta",
+   "verification": "kaynak",
+   "work_type": "arastirma",
+   "acceptance_criteria": null,
+   "context_refs": [],
+   "model_tool": "claude-opus-5-5 · web_extract",
+   "rounds": 0,
+   "substate_changed_at": 1794772766.5471804,
+   "manual_override": false,
+   "needs_rewrite": false,
+   "note": null,
+   "created_at": 1794772766.5471804,
+   "updated_at": 1794772776.9471805,
+   "classify_nudges": 1,
+   "activity": {
+    "kind": "delegate",
+    "verb": "alt ajan başlatıyor",
+    "target": "",
+    "group": "Ajan",
+    "active": true,
+    "at": 1794772776.9471805
+   },
+   "plan": null,
+   "groups": {
+    "total": 4,
+    "span": 10,
+    "failed": 0,
+    "tests": [],
+    "tests_more": 0,
+    "groups": [
+     {
+      "group": "Ajan",
+      "count": 1,
+      "failed": 0,
+      "added": 0,
+      "removed": 0,
+      "ms": 0,
+      "at": 1794772776.9471805,
+      "items": [
+       {
+        "at": 1794772776.9471805,
+        "text": "alt ajan başlatıyor",
+        "ms": null,
+        "ok": null,
+        "added": null,
+        "removed": null,
+        "result": null
+       }
+      ]
+     },
+     {
+      "group": "Web",
+      "count": 2,
+      "failed": 0,
+      "added": 0,
+      "removed": 0,
+      "ms": 3400,
+      "at": 1794772774.9471805,
+      "items": [
+       {
+        "at": 1794772774.9471805,
+        "text": "www.statista.com",
+        "ms": 2000,
+        "ok": true,
+        "added": null,
+        "removed": null,
+        "result": null
+       },
+       {
+        "at": 1794772773.5471804,
+        "text": "e-ticaret pazar payı 2026",
+        "ms": 1400,
+        "ok": true,
+        "added": null,
+        "removed": null,
+        "result": null
+       }
+      ]
+     },
+     {
+      "group": "Düşünme",
+      "count": 1,
+      "failed": 0,
+      "added": 0,
+      "removed": 0,
+      "ms": 7000,
+      "at": 1794772766.5471804,
+      "items": [
+       {
+        "at": 1794772766.5471804,
+        "text": "düşündü",
+        "ms": 7000,
+        "ok": null,
+        "added": null,
+        "removed": null,
+        "result": null
+       }
+      ]
+     }
+    ],
+    "hidden": []
+   },
+   "classified": true,
+   "stale": false,
+   "time_in_state": 226.20000052452087,
+   "turn": {
+    "file_count": 0,
+    "tool_count": 3,
+    "last_test": null,
+    "started_at": 1794772766.5471804,
+    "ended_at": null
+   }
+  },
+  "p-goc": {
+   "session_id": "p-goc",
+   "stage": "yapay-zekada",
+   "substate": "onay-bekliyor",
+   "delegation": "yz-yapar-ben-onaylarim",
+   "risk": "yuksek",
+   "verification": "uzman",
+   "work_type": "kod",
+   "acceptance_criteria": null,
+   "context_refs": [],
+   "model_tool": "claude-opus-5-5 · terminal",
+   "rounds": 0,
+   "substate_changed_at": 1794772992.747181,
+   "manual_override": false,
+   "needs_rewrite": false,
+   "note": null,
+   "created_at": 1794772896.9471805,
+   "updated_at": 1794772992.747181,
+   "classify_nudges": 1,
+   "activity": {
+    "kind": "ask",
+    "verb": "soru soruyor",
+    "target": "",
+    "group": "Soru",
+    "active": true,
+    "at": 1794772992.747181
+   },
+   "plan": null,
+   "groups": {
+    "total": 17,
+    "span": 96,
+    "failed": 2,
+    "tests": [
+     {
+      "at": 1794772983.9471807,
+      "target": "pytest -q",
+      "passed": 12,
+      "total": 12,
+      "ok": true,
+      "ms": 2000
+     }
+    ],
+    "tests_more": 0,
+    "groups": [
+     {
+      "group": "Soru",
+      "count": 1,
+      "failed": 0,
+      "added": 0,
+      "removed": 0,
+      "ms": 0,
+      "at": 1794772992.747181,
+      "items": [
+       {
+        "at": 1794772992.747181,
+        "text": "soru soruyor",
+        "ms": null,
+        "ok": null,
+        "added": null,
+        "removed": null,
+        "result": null
+       }
+      ]
+     },
+     {
+      "group": "Düşünme",
+      "count": 1,
+      "failed": 0,
+      "added": 0,
+      "removed": 0,
+      "ms": 5000,
+      "at": 1794772987.747181,
+      "items": [
+       {
+        "at": 1794772987.747181,
+        "text": "düşündü",
+        "ms": 5000,
+        "ok": null,
+        "added": null,
+        "removed": null,
+        "result": null
+       }
+      ]
+     },
+     {
+      "group": "Hafıza",
+      "count": 1,
+      "failed": 0,
+      "added": 0,
+      "removed": 0,
+      "ms": 200,
+      "at": 1794772987.547181,
+      "items": [
+       {
+        "at": 1794772987.547181,
+        "text": "python3 beyin.py",
+        "ms": 200,
+        "ok": true,
+        "added": null,
+        "removed": null,
+        "result": null
+       }
+      ]
+     },
+     {
+      "group": "Web",
+      "count": 1,
+      "failed": 0,
+      "added": 0,
+      "removed": 0,
+      "ms": 1200,
+      "at": 1794772986.3471808,
+      "items": [
+       {
+        "at": 1794772986.3471808,
+        "text": "postgres lock timeout",
+        "ms": 1200,
+        "ok": true,
+        "added": null,
+        "removed": null,
+        "result": null
+       }
+      ]
+     },
+     {
+      "group": "Commit",
+      "count": 1,
+      "failed": 0,
+      "added": 0,
+      "removed": 0,
+      "ms": 200,
+      "at": 1794772986.1471808,
+      "items": [
+       {
+        "at": 1794772986.1471808,
+        "text": "git commit",
+        "ms": 200,
+        "ok": true,
+        "added": null,
+        "removed": null,
+        "result": null
+       }
+      ]
+     },
+     {
+      "group": "Git",
+      "count": 1,
+      "failed": 0,
+      "added": 0,
+      "removed": 0,
+      "ms": 200,
+      "at": 1794772985.9471807,
+      "items": [
+       {
+        "at": 1794772985.9471807,
+        "text": "git diff",
+        "ms": 200,
+        "ok": true,
+        "added": null,
+        "removed": null,
+        "result": null
+       }
+      ]
+     }
+    ],
+    "hidden": [
+     {
+      "group": "Test",
+      "count": 1
+     },
+     {
+      "group": "Çalıştırma",
+      "count": 3
+     },
+     {
+      "group": "Derleme",
+      "count": 1
+     },
+     {
+      "group": "Belge",
+      "count": 1
+     },
+     {
+      "group": "Kod",
+      "count": 1
+     },
+     {
+      "group": "Okuma",
+      "count": 4
+     }
+    ]
+   },
+   "classified": true,
+   "stale": false,
+   "time_in_state": 0.0,
+   "turn": {
+    "file_count": 2,
+    "tool_count": 16,
+    "last_test": {
+     "passed": 12,
+     "total": 12,
+     "ok": true
+    },
+    "started_at": 1794772896.9471805,
+    "ended_at": null
+   }
+  },
+  "p-bos": {
+   "session_id": "p-bos",
+   "stage": "yapay-zekada",
+   "substate": "okunuyor",
+   "delegation": "yz-yapar-ben-onaylarim",
+   "risk": "orta",
+   "verification": "test",
+   "work_type": "kod",
+   "acceptance_criteria": null,
+   "context_refs": [],
+   "model_tool": "claude-opus-5-5",
+   "rounds": 0,
+   "substate_changed_at": 1794772992.747181,
+   "manual_override": false,
+   "needs_rewrite": false,
+   "note": null,
+   "created_at": 1794772992.747181,
+   "updated_at": 1794772992.747181,
+   "classify_nudges": 1,
+   "activity": null,
+   "plan": null,
+   "groups": {
+    "total": 0,
+    "span": 0,
+    "failed": 0,
+    "tests": [],
+    "tests_more": 0,
+    "groups": [],
+    "hidden": []
+   },
+   "classified": true,
+   "stale": false,
+   "time_in_state": 0.0,
+   "turn": {
+    "file_count": 0,
+    "tool_count": 0,
+    "last_test": null,
+    "started_at": 1794772992.747181,
+    "ended_at": null
+   }
+  }
+ },
+ "subagents": {
+  "p-arastirma": [
+   {
+    "child_session_id": "k1",
+    "root_id": "p-arastirma",
+    "parent_session_id": "p-arastirma",
+    "subagent_id": null,
+    "parent_subagent_id": null,
+    "depth": 1,
+    "goal": "Rakip fiyatları topla",
+    "role": null,
+    "status": "completed",
+    "summary": "12 rakip",
+    "last_tool": null,
+    "tool_count": 9,
+    "started_at": 1794772776.9471805,
+    "ended_at": 1794772896.9471805,
+    "duration_ms": 120000
+   },
+   {
+    "child_session_id": "k2",
+    "root_id": "p-arastirma",
+    "parent_session_id": "p-arastirma",
+    "subagent_id": null,
+    "parent_subagent_id": null,
+    "depth": 1,
+    "goal": "Yorumları özetle",
+    "role": null,
+    "status": "running",
+    "summary": null,
+    "last_tool": null,
+    "tool_count": 0,
+    "started_at": 1794772776.9471805,
+    "ended_at": null,
+    "duration_ms": null
+   },
+   {
+    "child_session_id": "k3",
+    "root_id": "p-arastirma",
+    "parent_session_id": "p-arastirma",
+    "subagent_id": null,
+    "parent_subagent_id": null,
+    "depth": 1,
+    "goal": "Pazar payı tablosu",
+    "role": null,
+    "status": "running",
+    "summary": null,
+    "last_tool": null,
+    "tool_count": 0,
+    "started_at": 1794772776.9471805,
+    "ended_at": null,
+    "duration_ms": null
+   }
+  ]
+ }
+}
