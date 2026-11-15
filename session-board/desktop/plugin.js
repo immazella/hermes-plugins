@@ -95,7 +95,41 @@ export function extractError(error) {
 }
 
 export function rootOf(row) {
-  return row._lineage_root_id || row.id
+  return row._lineage_root_id || row.id || row.session_id
+}
+
+// Bir satırın taşıyabileceği tüm kimlikler: durable kök, depolanan id, canlı session_id, çözülen tip.
+export function idsOf(row) {
+  return new Set([row._lineage_root_id, row.id, row.session_id, row.resolved_id].filter(Boolean))
+}
+
+const LIST_LIMIT = 200 // gateway session.list sınırı: 1..200
+
+// Paylaşılan (canonical) gateway: scope 'stored' kayıtlı sohbetleri, varsayılan 'live' açık olanları verir.
+// Eski gateway 'scope' anahtarını reddeder; o zaman kapsamsız çağrı tek kaynak olur.
+export async function listSessions() {
+  const results = await Promise.allSettled([
+    host.request('session.list', { scope: 'stored', limit: LIST_LIMIT }),
+    host.request('session.list', { limit: LIST_LIMIT })
+  ])
+  const ok = results.filter(r => r.status === 'fulfilled')
+  if (!ok.length) throw results[0].reason
+  const merged = []
+  for (const { value } of ok) {
+    for (const row of Array.isArray(value?.sessions) ? value.sessions : []) {
+      const ids = idsOf(row)
+      const existing = merged.find(m => [...idsOf(m)].some(id => ids.has(id)))
+      if (!existing) {
+        merged.push({ ...row })
+        continue
+      }
+      for (const key of ['session_id', 'resolved_id', 'model', 'title']) {
+        if (!existing[key] && row[key]) existing[key] = row[key]
+      }
+      if (row.running) existing.running = true
+    }
+  }
+  return merged
 }
 
 export function buildItems(data, { showArchived = false } = {}) {
@@ -104,12 +138,15 @@ export function buildItems(data, { showArchived = false } = {}) {
   const meta = data.meta || {}
   const items = (data.rows || []).map(row => {
     const root = rootOf(row)
+    const ids = [root, ...idsOf(row)]
+    const found = ids.find(id => cards[id])
+    const metaId = ids.find(id => meta[id])
     return {
       id: root,
-      openId: row.id,
-      title: row.title || meta[row.id]?.title || row.preview || row.id,
-      card: cards[root] || cards[row.id] || null,
-      meta: meta[row.id] || meta[root] || {},
+      openId: row.id || row.session_id,
+      title: row.title || (metaId && meta[metaId].title) || row.preview || root,
+      card: found ? cards[found] : null,
+      meta: metaId ? meta[metaId] : {},
       archived: false
     }
   })
@@ -210,17 +247,13 @@ const stop = e => e.stopPropagation()
 let CTX = null
 
 async function fetchBoard(showArchived) {
-  const list = await host.request('session.list', { limit: 500 })
-  const rows = Array.isArray(list?.sessions) ? list.sessions : []
+  const rows = await listSessions()
   const ids = new Set()
-  for (const r of rows) {
-    ids.add(r.id)
-    ids.add(rootOf(r))
-  }
+  for (const r of rows) for (const id of idsOf(r)) ids.add(id)
   const data = await CTX.rest('/board', { method: 'POST', body: { ids: [...ids], include_archived: !!showArchived } })
-  const tipByRoot = {}
-  for (const r of rows) tipByRoot[rootOf(r)] = r.id
-  return { ...data, rows, tipByRoot }
+  const idsByRoot = {}
+  for (const r of rows) idsByRoot[rootOf(r)] = [...idsOf(r)]
+  return { ...data, rows, idsByRoot }
 }
 
 function useBoard(showArchived = false) {
@@ -335,8 +368,9 @@ function Badge({ sessionId, card, mode, compact }) {
 function RowBadge({ sessionId }) {
   const q = useBoard(false)
   if (!q.data) return null
-  const tip = q.data.tipByRoot?.[sessionId]
-  const card = q.data.cards?.[sessionId] || (tip && q.data.cards?.[tip]) || null
+  const cards = q.data.cards || {}
+  const hit = [sessionId, ...(q.data.idsByRoot?.[sessionId] || [])].find(id => cards[id])
+  const card = hit ? cards[hit] : null
   return h(Badge, { sessionId, card, mode: q.data.settings?.badge_text || 'short', compact: true })
 }
 

@@ -49,7 +49,7 @@ const DATA = {
   meta: { tip1: { project: 'VaxOnVaxOff' }, r2: { project: 'notlar' } },
   archived: [{ id: 'arch', title: 'Arşivli iş', archived: true }],
   settings: { wip_limit_review: 3, stale_minutes: 15, default_grouping: 'none', badge_text: 'short' },
-  tipByRoot: { r1: 'tip1', r2: 'r2' }
+  idsByRoot: { r1: ['tip1', 'r1'], r2: ['r2'] }
 }
 
 test('register: rota, nav, palet, satır rozeti, ayar sayfası, canlı olay', () => {
@@ -124,6 +124,50 @@ test('WIP: incelemede 4 > 3 uyarı', () => {
   const w = sb.wipState(sb.buildItems(DATA), 3)
   assert.deepEqual(w, { n: 4, limit: 3, over: true })
   assert.equal(sb.wipState(sb.buildItems(DATA), 4).over, false)
+})
+
+test('session.list: limit ≤ 200, stored + live birleşir, eski gateway scope reddederse düşer', async () => {
+  const seen = []
+  const original = mock.host.request
+  mock.host.request = async (method, params) => {
+    seen.push(params)
+    if (params.limit > 200) throw new Error('invalid_params')
+    if (params.scope === 'stored') {
+      return { scope: 'stored', sessions: [
+        { session_id: 'tipA', id: 'rootA', title: 'Kayıtlı A', message_count: 3, running: false },
+        { session_id: 'b', id: 'b', title: 'Kayıtlı B', message_count: 1, running: false }
+      ] }
+    }
+    return { scope: 'live', sessions: [{ session_id: 'tipA', id: 'tipA', title: 'Canlı A', message_count: 4, running: true }] }
+  }
+  try {
+    const rows = await sb.listSessions()
+    assert.ok(seen.every(p => p.limit <= 200))
+    assert.deepEqual(rows.map(r => sb.rootOf(r)).sort(), ['b', 'rootA'])
+    const a = rows.find(r => sb.rootOf(r) === 'rootA')
+    assert.equal(a.session_id, 'tipA')
+    assert.equal(a.running, true)
+    assert.deepEqual([...sb.idsOf(a)].sort(), ['rootA', 'tipA'])
+
+    mock.host.request = async (_m, params) => {
+      if (params.scope) throw new Error('invalid params for session.list: scope: Extra inputs are not permitted')
+      return { sessions: [{ id: 'leg', _lineage_root_id: 'legRoot', title: 'Eski gateway' }] }
+    }
+    const legacy = await sb.listSessions()
+    assert.deepEqual(legacy.map(r => sb.rootOf(r)), ['legRoot'])
+
+    mock.host.request = async () => { throw new Error('invalid_params') }
+    await assert.rejects(sb.listSessions(), /invalid_params/)
+  } finally {
+    mock.host.request = original
+  }
+})
+
+test('kart canlı session_id ile de bulunur (kancalar canlı kimlikle yazar)', () => {
+  const data = { rows: [{ session_id: 'live1', id: 'root1', title: 'X' }], cards: { live1: card({ session_id: 'live1' }) }, meta: {} }
+  const [item] = sb.buildItems(data)
+  assert.equal(item.id, 'root1')
+  assert.equal(item.card.session_id, 'live1')
 })
 
 test('Kanban sayfası ve rozet önbellekteki veriyle çizilir', () => {
