@@ -126,6 +126,7 @@ def add_children(path, children, messages=()):
     conn.execute("ALTER TABLE sessions ADD COLUMN parent_session_id TEXT")
     conn.execute("ALTER TABLE sessions ADD COLUMN ended_at REAL")
     conn.execute("ALTER TABLE sessions ADD COLUMN model_config TEXT")
+    conn.execute("ALTER TABLE sessions ADD COLUMN end_reason TEXT")
     conn.execute("CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT)")
     conn.executemany("INSERT INTO sessions (id, parent_session_id, title, started_at, ended_at, model_config) "
                      "VALUES (?,?,?,?,?,?)", children)
@@ -134,17 +135,24 @@ def add_children(path, children, messages=()):
     conn.close()
 
 
+def state_exec(path, sql, args=()):
+    conn = sqlite3.connect(path)
+    conn.execute(sql, args)
+    conn.commit()
+    conn.close()
+
+
 class ApiSubagents(ApiBase):
     def setUp(self):
         super().setUp()
         self.db = str(self.api.state_db_path())
-        delegate = '{"_delegate_from": "x"}'
+        d = lambda parent: '{"_delegate_from": "%s"}' % parent  # noqa: E731
         add_children(self.db, [
-            ("c1", "s1", "Subagent: Testleri yaz", 10.0, 20.0, delegate),
-            ("c2", "s1", "Subagent: İnceleme", 11.0, None, delegate),
-            ("g1", "c1", "Subagent: Torun görev", 12.0, 13.0, delegate),
+            ("c1", "s1", "Subagent: Testleri yaz", 10.0, 20.0, d("s1")),
+            ("c2", "s1", "Subagent: İnceleme", 11.0, None, d("s1")),
+            ("g1", "c1", "Subagent: Torun görev", 12.0, 13.0, d("c1")),
             ("comp", "s1", "Sıkıştırılmış devam", 14.0, None, None),
-            ("c3", "s2", None, 15.0, 16.0, delegate),
+            ("c3", "s2", None, 15.0, 16.0, d("s2")),
         ], [("c1", "assistant", "ilk"), ("c1", "tool", "{}"), ("c1", "assistant", "Son özet " + "x" * 400),
             ("c3", "user", "Kartı olmayan ebeveynin görevi")])
 
@@ -165,9 +173,45 @@ class ApiSubagents(ApiBase):
         self.assertEqual((rows["c2"]["goal"], rows["c2"]["status"]), ("Canlı inceleme", "running"))
 
     def test_running_row_with_ended_session_becomes_unknown(self):
+        state_exec(self.db, "UPDATE sessions SET end_reason = 'ws_orphan_reap' WHERE id = 'c1'")
         self.store.subagent_started("c1", parent_id="s1", goal="Testleri yaz")
         rows = {r["child_session_id"]: r for r in self.post("/board", {"ids": ["s1"]}).json()["subagents"]["s1"]}
         self.assertEqual(rows["c1"]["status"], "unknown")
+
+    def test_closed_child_awaiting_batch_finalize_stays_running(self):
+        from unittest import mock
+        patcher = mock.patch.object(self.api.time, "time", return_value=20.0 + 60)  # bitti, kardeşler sürüyor (1 dk)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        state_exec(self.db, "UPDATE sessions SET end_reason = 'agent_close' WHERE id = 'c1'")
+        self.store.subagent_started("c1", parent_id="s1", goal="Testleri yaz")
+        rows = {r["child_session_id"]: r for r in self.post("/board", {"ids": ["s1"]}).json()["subagents"]["s1"]}
+        self.assertEqual(rows["c1"]["status"], "running")
+
+    def test_closed_child_without_stop_for_long_becomes_unknown(self):
+        state_exec(self.db, "UPDATE sessions SET end_reason = 'agent_close' WHERE id = 'c1'")
+        self.store.subagent_started("c1", parent_id="s1", goal="Testleri yaz")
+        rows = {r["child_session_id"]: r for r in self.post("/board", {"ids": ["s1"]}).json()["subagents"]["s1"]}
+        self.assertEqual(rows["c1"]["status"], "unknown")  # ended_at=20 → çok eski
+
+    def test_compression_continuation_of_child_is_not_a_subagent(self):
+        state_exec(self.db, "UPDATE sessions SET end_reason = 'compression' WHERE id = 'c1'")
+        state_exec(self.db, "INSERT INTO sessions (id, parent_session_id, title, started_at, ended_at, model_config) "
+                            "VALUES ('c1b', 'c1', 'Subagent: Testleri yaz #2', 21.0, NULL, ?)",
+                   ('{"_delegate_from": "s1"}',))
+        state_exec(self.db, "INSERT INTO sessions (id, parent_session_id, title, started_at, ended_at, model_config) "
+                            "VALUES ('g2', 'c1b', 'Subagent: Devamdan torun', 22.0, 23.0, ?)",
+                   ('{"_delegate_from": "c1b"}',))
+        self.store.subagent_started("c1", parent_id="s1", goal="Testleri yaz")
+        rows = {r["child_session_id"]: r for r in self.post("/board", {"ids": ["s1"]}).json()["subagents"]["s1"]}
+        self.assertNotIn("c1b", rows)
+        self.assertEqual(rows["c1"]["status"], "running")
+        self.assertEqual((rows["g2"]["root_id"], rows["g2"]["depth"]), ("s1", 2))
+
+    def test_many_requested_ids_still_backfill(self):
+        ids = [f"x{i}" for i in range(600)] + ["s1"]
+        rows = self.post("/board", {"ids": ids}).json()["subagents"]["s1"]
+        self.assertEqual({r["child_session_id"] for r in rows}, {"c1", "c2", "g1"})
 
     def test_parent_without_card_still_lists_subagents(self):
         data = self.post("/board", {"ids": ["s2"]}).json()

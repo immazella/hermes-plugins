@@ -82,9 +82,10 @@ def _subagents(store, ids: list[str]) -> dict[str, list[dict]]:
             conn = None
         if conn is not None:
             try:
-                backfill.sync_from_state(store, conn, ids)
+                backfill.sync_from_state(store, conn, ids, now=time.time())
             except sqlite3.Error:
-                pass
+                if store.conn.in_transaction:  # yarım kalan yazım ajan sürecinin kancalarını kilitlemesin
+                    store.conn.rollback()
             finally:
                 conn.close()
     return store.subagents_for(ids)

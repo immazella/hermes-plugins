@@ -1,31 +1,35 @@
 """Alt ajanları ``state.db``'den geriye dönük doldurma + takılı ``running`` satırları uzlaştırma.
 
-Saf: bağlantıyı çağıran açar (salt okunur). Var olan (canlı kancalarla yazılmış) satırlara dokunmaz; yalnız
-``running`` kalıp oturumu ``ended_at`` taşıyanları ``unknown`` yapar. Alt ajan oturumu: ``parent_session_id`` dolu
-ve ``model_config`` içinde ``_delegate_from`` ya da başlığı ``Subagent:`` ile başlıyor (sıkıştırma devamları hariç).
+Saf: bağlantıyı çağıran açar (salt okunur ``state.db``). Var olan (canlı kancalarla yazılmış) satırlara dokunmaz.
+
+Bir çocuk oturum (``parent_session_id`` dolu) şöyle sınıflanır:
+- ``model_config._delegate_from`` ebeveyne eşit → alt ajan.
+- ``_delegate_from`` başka bir oturumu gösteriyor → sıkıştırma devamı (devam, model_config'i aynen miras alır).
+- işaret yok + ebeveyn ``end_reason='compression'`` → sıkıştırma devamı (ana oturumun devamı dahil).
+- işaret yok + başlık ``Subagent:`` → eski alt ajan.
+Devamlar alt ajan sayılmaz; ama taranır (onlardan doğan alt ajanlar bulunur) ve ebeveynlerine alias'lanır.
+
+Uzlaştırma: ``running`` satırın (son devam) oturumu bitmişse ``unknown`` olur. ``compression`` ile biten oturum
+devam ettiği için sayılmaz. ``agent_close`` ile kapanan çocuk paralel kardeşleri bitene kadar ``subagent_stop``
+almaz; ona ``FINALIZE_GRACE`` kadar süre tanınır.
 """
 
 from __future__ import annotations
 
+import json
 import sqlite3
-from typing import Iterable
+import time
+from typing import Iterable, Optional
 
 from .store import Store
 
 _PREFIX = "Subagent:"
-_MAX_NODES = 500
+_MAX_CHILDREN = 1000
+FINALIZE_GRACE = 30 * 60  # sn
 
 
 def _columns(conn: sqlite3.Connection) -> set[str]:
     return {row[1] for row in conn.execute("PRAGMA table_info(sessions)")}
-
-
-def _children(conn: sqlite3.Connection, parents: list[str], has_config: bool) -> list[tuple]:
-    marks = ",".join("?" * len(parents))
-    marker = "(title LIKE 'Subagent:%'" + (" OR model_config LIKE '%\"_delegate_from\"%')" if has_config else ")")
-    return conn.execute(
-        f"SELECT id, parent_session_id, title, started_at, ended_at FROM sessions "
-        f"WHERE parent_session_id IN ({marks}) AND {marker}", parents).fetchall()
 
 
 def _first(conn: sqlite3.Connection, sql: str, args: tuple):
@@ -36,7 +40,29 @@ def _first(conn: sqlite3.Connection, sql: str, args: tuple):
     return row[0] if row else None
 
 
-def _goal(conn: sqlite3.Connection, child_id: str, title: str | None) -> str:
+def _delegate_from(model_config: Optional[str]) -> Optional[str]:
+    if not model_config or "_delegate_from" not in model_config:
+        return None
+    try:
+        value = json.loads(model_config).get("_delegate_from")
+    except (ValueError, TypeError, AttributeError):
+        return None
+    return str(value) if value else None
+
+
+def _kind(parent_id: str, title: Optional[str], model_config: Optional[str], parent_end: Optional[str]) -> str:
+    """'subagent' | 'continuation' | 'other'."""
+    delegate = _delegate_from(model_config)
+    if delegate is not None:
+        return "subagent" if delegate == parent_id else "continuation"
+    if parent_end == "compression":
+        return "continuation"
+    if (title or "").startswith(_PREFIX):
+        return "subagent"
+    return "other"
+
+
+def _goal(conn: sqlite3.Connection, child_id: str, title: Optional[str]) -> str:
     if title:
         return title[len(_PREFIX):].strip() if title.startswith(_PREFIX) else title
     text = _first(conn, "SELECT content FROM messages WHERE session_id = ? AND role = 'user' "
@@ -44,27 +70,51 @@ def _goal(conn: sqlite3.Connection, child_id: str, title: str | None) -> str:
     return str(text or "")[:500]
 
 
-def sync_from_state(store: Store, conn: sqlite3.Connection, ids: Iterable[str]) -> None:
+def _is_finished(ended_at, end_reason: Optional[str], now: float) -> bool:
+    if ended_at is None or end_reason == "compression":
+        return False
+    return end_reason != "agent_close" or now - float(ended_at) > FINALIZE_GRACE
+
+
+def sync_from_state(store: Store, conn: sqlite3.Connection, ids: Iterable[str], *,
+                    now: Optional[float] = None) -> None:
     cols = _columns(conn)
-    if "parent_session_id" not in cols:
+    if not {"parent_session_id", "ended_at"} <= cols:
         return
-    has_config, has_ended = "model_config" in cols, "ended_at" in cols
-    if not has_ended:
-        return
+    now = time.time() if now is None else now
+    config_col = "c.model_config" if "model_config" in cols else "NULL"
+    parent_end = "p.end_reason" if "end_reason" in cols else "NULL"
+    child_end = "c.end_reason" if "end_reason" in cols else "NULL"
     frontier = list(dict.fromkeys(i for i in ids if i))
     seen: set[str] = set(frontier)
-    ended: dict[str, bool] = {}
-    while frontier and len(seen) < _MAX_NODES:
-        found = []
+    finished: list[str] = []
+    discovered = 0
+    while frontier and discovered < _MAX_CHILDREN:
+        found: list[tuple] = []
         for start in range(0, len(frontier), 500):
-            found += _children(conn, frontier[start:start + 500], has_config)
+            chunk = frontier[start:start + 500]
+            marks = ",".join("?" * len(chunk))
+            found += conn.execute(
+                f"SELECT c.id, c.parent_session_id, c.title, c.started_at, c.ended_at, {config_col}, {parent_end}, "
+                f"{child_end} FROM sessions c LEFT JOIN sessions p ON p.id = c.parent_session_id "
+                f"WHERE c.parent_session_id IN ({marks})", chunk).fetchall()
         frontier = []
-        for child_id, parent_id, title, started_at, ended_at in found:
+        for child_id, parent_id, title, started_at, ended_at, config, p_end, c_end in found:
             if child_id in seen:
+                continue
+            kind = _kind(parent_id, title, config, p_end)
+            if kind == "other":
                 continue
             seen.add(child_id)
             frontier.append(child_id)
-            ended[child_id] = ended_at is not None
+            discovered += 1
+            if kind == "continuation":
+                store.add_alias(child_id, parent_id)
+                if store.is_subagent(child_id) and _is_finished(ended_at, c_end, now):
+                    finished.append(store.resolve(child_id))
+                continue
+            if _is_finished(ended_at, c_end, now):
+                finished.append(child_id)
             if store.is_subagent(child_id):
                 continue
             summary = _first(conn, "SELECT content FROM messages WHERE session_id = ? AND role = 'assistant' "
@@ -75,4 +125,4 @@ def sync_from_state(store: Store, conn: sqlite3.Connection, ids: Iterable[str]) 
                 "status": "completed" if ended_at is not None else "unknown", "summary": summary,
                 "tool_count": tools or 0, "started_at": started_at, "ended_at": ended_at,
             })
-    store.mark_subagents_unknown([c for c, done in ended.items() if done])
+    store.mark_subagents_unknown(finished)

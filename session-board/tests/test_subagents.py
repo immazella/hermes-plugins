@@ -121,6 +121,45 @@ class StoreSubagents(unittest.TestCase):
         self.store.subagent_started("c1", parent_id="p1", goal="x")
         self.assertEqual(set(self.store.subagents_for(["p1", "p2"])), {"p1"})
 
+    # ── son inceleme düzeltmeleri ──
+    def test_hermes_error_status_counts_as_failed(self):
+        self.store.subagent_started("c1", parent_id="p1", goal="x")
+        self.assertEqual(self.store.subagent_stopped("c1", status="error")["status"], "failed")
+
+    def test_compressed_child_stop_updates_original_row(self):
+        self.store.subagent_started("c1", parent_id="p1", goal="Testleri yaz")
+        self.store.add_alias("c1b", "c1")  # post_compaction
+        self.assertTrue(self.store.is_subagent("c1b"))
+        self.assertTrue(self.store.subagent_tool("c1b", "patch"))
+        self.store.subagent_stopped("c1b", parent_id="p1", status="completed")
+        rows = self.store.subagents_for(["p1"])["p1"]
+        self.assertEqual([(r["child_session_id"], r["status"], r["last_tool"]) for r in rows],
+                         [("c1", "completed", "patch")])
+
+    def test_nested_under_compressed_child_attaches_to_top_root(self):
+        self.store.subagent_started("c1", parent_id="p1", goal="ara")
+        self.store.add_alias("c1b", "c1")
+        row = self.store.subagent_started("g1", parent_id="c1b", goal="torun")
+        self.assertEqual((row["root_id"], row["depth"]), ("p1", 2))
+
+    def test_import_race_leaves_no_open_transaction(self):
+        self.store.subagent_started("c1", parent_id="p1", goal="canlı")
+        original = self.store._subagent_row
+        self.store._subagent_row = lambda cid: None if cid == "c1" else original(cid)  # yarış: kontrol satırı görmedi
+        try:
+            self.assertFalse(self.store.import_subagent({"child_session_id": "c1", "parent_session_id": "p1",
+                                                         "goal": "eski", "status": "completed"}))
+        finally:
+            self.store._subagent_row = original
+        self.assertFalse(self.store.conn.in_transaction)
+        self.assertEqual(self.store.subagents_for(["p1"])["p1"][0]["goal"], "canlı")
+
+    def test_tool_activity_does_not_broadcast(self):
+        self.store.subagent_started("c1", parent_id="p1", goal="x")
+        before = len(self.changes)
+        self.store.subagent_tool("c1", "terminal")
+        self.assertEqual(len(self.changes), before)
+
 
 class HookSubagents(unittest.TestCase):
     def setUp(self):

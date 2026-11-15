@@ -93,6 +93,7 @@ CREATE INDEX IF NOT EXISTS subagents_root ON subagents (root_id);
 """
 
 SUBAGENT_STATUSES = ("running", "completed", "failed", "interrupted", "unknown")
+_STATUS_ALIASES = {"error": "failed", "failure": "failed", "timeout": "failed"}  # Hermes hata girdileri
 SUMMARY_LIMIT = 300
 _SUBAGENT_COLUMNS = (
     "child_session_id", "root_id", "parent_session_id", "subagent_id", "parent_subagent_id", "depth", "goal",
@@ -279,15 +280,16 @@ class Store:
         return dict(zip(_SUBAGENT_COLUMNS, row)) if row else None
 
     def _placement(self, parent_id: str) -> tuple[str, int]:
-        """(root_id, depth): ebeveyn bir alt ajansa onun kökü ve derinliği + 1, değilse lineage kökü."""
-        parent = self._subagent_row(parent_id)
+        """(root_id, depth): ebeveyn bir alt ajansa (sıkıştırılmış olsa da) onun kökü ve derinliği + 1,
+        değilse lineage kökü."""
+        parent = self._subagent_row(parent_id) or self._subagent_row(self.resolve(parent_id))
         if parent:
             return parent["root_id"], int(parent["depth"]) + 1
         return self.resolve(parent_id), 1
 
     def is_subagent(self, session_id: str) -> bool:
         with self.lock:
-            return bool(session_id) and self._subagent_row(session_id) is not None
+            return bool(session_id) and self._subagent_row(self.resolve(session_id)) is not None
 
     def subagent_started(self, child_id: str, *, parent_id: str, subagent_id: Optional[str] = None,
                          parent_subagent_id: Optional[str] = None, role: Optional[str] = None, goal: str = "",
@@ -312,14 +314,16 @@ class Store:
     def subagent_stopped(self, child_id: str, *, parent_id: Optional[str] = None, status: str,
                          summary: Optional[str] = None, duration_ms: Optional[int] = None,
                          tool_count: Optional[int] = None) -> Optional[dict]:
+        status = _STATUS_ALIASES.get(status, status)
         status = status if status in SUBAGENT_STATUSES and status != "running" else "unknown"
         with self.lock:
+            child_id = self.resolve(child_id)  # sıkıştırılan alt ajan yeni kimlikle durur
             if self._subagent_row(child_id) is None:
                 if not parent_id:
                     return None
                 root, depth = self._placement(parent_id)
                 self.conn.execute(
-                    "INSERT INTO subagents (child_session_id, root_id, parent_session_id, depth, goal) "
+                    "INSERT OR IGNORE INTO subagents (child_session_id, root_id, parent_session_id, depth, goal) "
                     "VALUES (?, ?, ?, ?, '')", (child_id, root, parent_id, depth))
             fields: dict[str, Any] = {"status": status, "ended_at": self.now()}
             if summary is not None:
@@ -338,14 +342,14 @@ class Store:
         return row
 
     def subagent_tool(self, child_id: str, tool_name: str) -> bool:
+        """Son aracı yazar; yayın yapmaz (her araçta panoyu yeniletmemek için; masaüstü 5 sn'de bir yoklar)."""
         with self.lock:
-            row = self._subagent_row(child_id) if child_id else None
+            row = self._subagent_row(self.resolve(child_id)) if child_id else None
             if row is None:
                 return False
             self.conn.execute("UPDATE subagents SET last_tool = ?, tool_count = tool_count + 1 "
-                              "WHERE child_session_id = ?", (tool_name, child_id))
+                              "WHERE child_session_id = ?", (tool_name, row["child_session_id"]))
             self.conn.commit()
-        self._changed(row["root_id"])
         return True
 
     def import_subagent(self, row: dict) -> bool:
@@ -355,16 +359,18 @@ class Store:
             return False
         status = row.get("status") if row.get("status") in SUBAGENT_STATUSES else "unknown"
         with self.lock:
-            if self._subagent_row(child_id) is not None:
+            if self._subagent_row(self.resolve(child_id)) is not None:
                 return False
             root, depth = self._placement(parent_id)
-            self.conn.execute(
-                "INSERT INTO subagents (child_session_id, root_id, parent_session_id, depth, goal, role, status, "
+            cur = self.conn.execute(  # OR IGNORE: ajan süreci aynı anda start yazmış olabilir
+                "INSERT OR IGNORE INTO subagents (child_session_id, root_id, parent_session_id, depth, goal, role, status, "
                 "summary, tool_count, started_at, ended_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (child_id, root, parent_id, depth, row.get("goal") or "", row.get("role"), status,
                  (row.get("summary") or "")[:SUMMARY_LIMIT] or None, int(row.get("tool_count") or 0),
                  row.get("started_at"), row.get("ended_at")))
             self.conn.commit()
+        if cur.rowcount != 1:
+            return False
         self._changed(root)
         return True
 
