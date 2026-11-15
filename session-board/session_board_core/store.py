@@ -3,8 +3,9 @@
 The card key is the session's durable lineage root; new ids produced by compaction are linked to the root via
 ``aliases``. Every stage/substate change goes through ``set_state`` (rules live in one place).
 
-Stage / substate / label values are Turkish stored identifiers (see ``rules``); they are data keys, translated only
-in the desktop UI.
+Stage / substate / label values are English identifiers (see ``rules``); they are data keys, translated only in the
+desktop UI. Old Turkish ids are accepted as input aliases (``ids``) and an older database is migrated once on open
+(``migrate``).
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ import threading
 import time
 from typing import Any, Callable, Iterable, Optional
 
-from . import rules
+from . import ids, migrate, rules
 
 DEFAULT_SETTINGS: dict[str, Any] = {
     "wip_limit_review": 3,
@@ -35,8 +36,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     ],
     "default_grouping": "none",
     "badge_text": "short",
-    "badge_activity": True,  # show the live action (e.g. "test yazıyor") on the badge while the agent works
-    "language": "auto",  # UI language: auto (follow the Hermes Desktop locale) | tr | en
+    "badge_activity": True,  # show the live action (e.g. "writing tests") on the badge while the agent works
+    "language": "auto",  # UI language: auto (the computer's system language) | tr | en
 }
 
 _SETTING_CHOICES = {
@@ -62,7 +63,7 @@ _UNSET = object()
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS cards (
     session_id TEXT PRIMARY KEY,
-    stage TEXT NOT NULL DEFAULT 'fikir',
+    stage TEXT NOT NULL DEFAULT 'idea',
     substate TEXT,
     delegation TEXT, risk TEXT, verification TEXT, work_type TEXT,
     acceptance_criteria TEXT,
@@ -131,7 +132,15 @@ class Store:
         self.now = now
         self.on_change = on_change
         self.lock = threading.RLock()
+        self.backup_path: Optional[str] = None
         with self.lock:
+            pending = migrate.user_version(self.conn) < migrate.VERSION
+            if pending and migrate.has_data(self.conn):
+                try:  # copy the untouched v1 database before any schema or data change
+                    self.backup_path = migrate.backup(self.conn)
+                except Exception:  # noqa: BLE001 — no backup, no migration; the old data keeps working
+                    migrate.log.exception("session-board: backup before the v2 migration failed; not migrating")
+                    pending = False
             self.conn.executescript(_SCHEMA)
             for table, wanted in _MIGRATIONS.items():
                 columns = {row[1] for row in self.conn.execute(f"PRAGMA table_info({table})")}
@@ -139,6 +148,8 @@ class Store:
                     if column not in columns:
                         self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {spec}")
             self.conn.commit()
+            if pending:
+                migrate.to_v2(self.conn)
 
     # ── identity ──────────────────────────────────────────────────────────────────────────────
     def resolve(self, session_id: str) -> str:
@@ -190,7 +201,7 @@ class Store:
                 now = self.now()
                 self.conn.execute(
                     "INSERT INTO cards (session_id, stage, substate_changed_at, created_at, updated_at) "
-                    "VALUES (?, 'fikir', ?, ?, ?)", (sid, now, now, now))
+                    "VALUES (?, 'idea', ?, ?, ?)", (sid, now, now, now))
                 self.conn.commit()
                 self._changed(sid)
                 card = self._require(sid)
@@ -239,12 +250,16 @@ class Store:
         return out
 
     def count_stage(self, stage: str) -> int:
+        stage = ids.normalize_stage(stage)
         with self.lock:
             return self.conn.execute("SELECT COUNT(*) FROM cards WHERE stage = ?", (stage,)).fetchone()[0]
 
     # ── central transition ─────────────────────────────────────────────────────────────────────
     def set_state(self, session_id: str, *, stage: Optional[str] = None, substate: Any = _UNSET,
                   actor: str, tests_passed: bool = False) -> tuple[dict, Optional[str]]:
+        stage = ids.normalize_stage(stage)
+        if substate is not _UNSET:
+            substate = ids.normalize_substate(substate)
         with self.lock:
             card = self.ensure(session_id)
             if stage is not None and stage not in rules.STAGES:
@@ -260,12 +275,12 @@ class Store:
 
             fields: dict[str, Any] = {"stage": target, "substate": substate}
             rounds = card["rounds"]
-            if card["stage"] == "incelemede" and target == "duzeltmede":
+            if card["stage"] == "in-review" and target == "fixing":
                 rounds += 1
                 fields["rounds"] = rounds
-            if rounds >= rules.ROUNDS_LIMIT and target == "duzeltmede":
-                # REWRITE_NOTE is stored text the UI maps; do not translate
-                fields.update(stage="fikir", substate=None, needs_rewrite=True, note=rules.REWRITE_NOTE)
+            if rounds >= rules.ROUNDS_LIMIT and target == "fixing":
+                # REWRITE_NOTE is stored text the desktop maps to the active language
+                fields.update(stage="idea", substate=None, needs_rewrite=True, note=rules.REWRITE_NOTE)
             elif actor == "user" and card["needs_rewrite"]:
                 fields.update(needs_rewrite=False, note=None)
             if fields["stage"] != card["stage"] or fields["substate"] != card["substate"]:
@@ -275,7 +290,7 @@ class Store:
     def set_labels(self, session_id: str, changes: dict) -> tuple[dict, Optional[str]]:
         with self.lock:
             card = self.ensure(session_id)
-            changes = {k: v for k, v in changes.items() if v is not _UNSET}
+            changes = ids.normalize_labels({k: v for k, v in changes.items() if v is not _UNSET})
             err = rules.validate_labels(card, changes)
             if err:
                 return card, err
@@ -287,8 +302,8 @@ class Store:
             fields: dict[str, Any] = {"acceptance_criteria": acceptance_criteria, "context_refs": context_refs}
             if card["needs_rewrite"]:
                 fields.update(needs_rewrite=False, rounds=0, note=None)
-            if card["stage"] == "fikir":
-                fields.update(stage="tanimli", substate=None, substate_changed_at=self.now())
+            if card["stage"] == "idea":
+                fields.update(stage="defined", substate=None, substate_changed_at=self.now())
             return self.update(card["session_id"], **fields)
 
     # ── user actions (desktop) ─────────────────────────────────────────────────────────────────

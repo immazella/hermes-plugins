@@ -46,13 +46,13 @@ class Activity(unittest.TestCase):
     def test_edit_sets_activity_files_and_log(self):
         self.d.on_tool_start("s1", "patch", {"path": "/r/tests/a.py", "old_string": "x", "new_string": "y"})
         card = self.store.get("s1")
-        self.assertEqual(card["activity"]["verb"], "test yazıyor")
+        self.assertEqual(card["activity"]["verb"], "writing tests")
         self.assertEqual(card["activity"]["target"], "a.py")
         self.assertTrue(card["activity"]["active"])
         self.assertEqual(card["activity"]["at"], 1000.0)
         turn = self.store.turn("s1")
         self.assertEqual((turn["files"], turn["tool_count"], turn["started_at"]), (["/r/tests/a.py"], 1, 1000.0))
-        self.assertEqual([e["verb"] for e in self.store.activity_log("s1")], ["test yazıyor"])
+        self.assertEqual([e["verb"] for e in self.store.activity_log("s1")], ["writing tests"])
 
     def test_same_file_counted_once(self):
         for _ in range(2):
@@ -90,7 +90,7 @@ class Activity(unittest.TestCase):
             raise RuntimeError("locked")
         self.store.log_activity = boom
         self.d.on_tool_start("s1", "write_file", {"path": "a.py", "content": "x"})
-        self.assertEqual(self.store.get("s1")["substate"], "yaziliyor")
+        self.assertEqual(self.store.get("s1")["substate"], "writing")
 
     def test_todo_result_sets_plan(self):
         self.d.on_tool_end("s1", "todo_list", {"todos": TODOS},
@@ -126,8 +126,8 @@ class Activity(unittest.TestCase):
         self.d.on_tool_start("s1", "read_file", {"path": "a.py"})
         self.store.subagent_started("c1", parent_id="s1", goal="x")
         self.d.on_tool_start("c1", "patch", {"path": "tests/t.py"})
-        self.assertEqual(self.store.get("s1")["activity"]["verb"], "okuyor")
-        self.assertEqual(self.store.subagents_for(["s1"])["s1"][0]["last_tool"], "test yazıyor: t.py")
+        self.assertEqual(self.store.get("s1")["activity"]["verb"], "reading")
+        self.assertEqual(self.store.subagents_for(["s1"])["s1"][0]["last_tool"], "writing tests: t.py")
 
     def test_log_capped_at_50(self):
         for i in range(55):
@@ -159,6 +159,7 @@ class Migration(unittest.TestCase):
         """)
         store = Store(conn)
         card = store.get("old")
+        self.assertEqual(card["stage"], "idea")  # the old Turkish default row is migrated as well
         self.assertIsNone(card["activity"])
         self.assertIsNone(card["plan"])
         self.assertEqual(store.turn("old")["files"], [])
@@ -185,30 +186,30 @@ class Thinking(unittest.TestCase):
     def test_model_call_means_thinking_and_is_not_logged(self):
         self.h["pre_api_request"](session_id="s1", task_id="t", api_call_count=1)
         a = self.store.get("s1")["activity"]
-        self.assertEqual((a["verb"], a["kind"], a["active"]), ("düşünüyor", "think", True))
+        self.assertEqual((a["verb"], a["kind"], a["active"]), ("thinking", "think", True))
         self.assertEqual(self.store.activity_log("s1"), [])
 
     def test_thinking_after_tool(self):
         self.h["pre_tool_call"](session_id="s1", tool_name="read_file", args={"path": "a.py"})
         self.h["pre_api_request"](session_id="s1")
-        self.assertEqual(self.verb(), "düşünüyor")
+        self.assertEqual(self.verb(), "thinking")
         self.assertEqual(len(self.store.activity_log("s1")), 1)  # only the tool row
 
     def test_reasoning_and_text_stream(self):
         self.h["on_stream_delta"](session_id="s1", kind="reasoning", delta="hmm")
-        self.assertEqual(self.verb(), "düşünüyor")
+        self.assertEqual(self.verb(), "thinking")
         self.h["on_stream_delta"](session_id="s1", kind="text", delta="Merhaba")
-        self.assertEqual(self.verb(), "yanıt yazıyor")
+        self.assertEqual(self.verb(), "replying")
         self.h["pre_api_request"](session_id="s1")  # new model call: the stream flag is reset
         self.h["on_stream_delta"](session_id="s1", kind="text", delta="Tekrar")
-        self.assertEqual(self.verb(), "yanıt yazıyor")
+        self.assertEqual(self.verb(), "replying")
 
     def test_subagent_thinking_goes_to_row(self):
         self.h["pre_tool_call"](session_id="s1", tool_name="read_file", args={"path": "a.py"})
         self.store.subagent_started("c1", parent_id="s1", goal="x")
         self.h["pre_api_request"](session_id="c1")
-        self.assertEqual(self.verb(), "okuyor")
-        self.assertEqual(self.store.subagents_for(["s1"])["s1"][0]["last_tool"], "düşünüyor")
+        self.assertEqual(self.verb(), "reading")
+        self.assertEqual(self.store.subagents_for(["s1"])["s1"][0]["last_tool"], "thinking")
 
     def test_loop_stopped_deactivates_and_freezes_turn(self):
         self.h["pre_api_request"](session_id="s1")

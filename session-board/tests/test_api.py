@@ -67,7 +67,7 @@ class ApiBase(unittest.TestCase):
 class Api(ApiBase):
     def test_board_returns_cards_meta_and_settings(self):
         self.store.ensure("s1")
-        self.store.set_labels("s1", {"risk": "dusuk"})
+        self.store.set_labels("s1", {"risk": "low"})
         r = self.post("/board", {"ids": ["s1", "s2"]})
         self.assertEqual(r.status_code, 200)
         data = r.json()
@@ -89,27 +89,27 @@ class Api(ApiBase):
 
     def test_stage_drop_passes(self):
         self.store.ensure("s1")
-        r = self.post("/cards/s1/stage", {"stage": "incelemede"})
+        r = self.post("/cards/s1/stage", {"stage": "in-review"})
         self.assertEqual(r.status_code, 200)
-        self.assertEqual(r.json()["card"]["stage"], "incelemede")
+        self.assertEqual(r.json()["card"]["stage"], "in-review")
         self.assertTrue(self.store.get("s1")["manual_override"])
 
     def test_stage_drop_rejected_with_reason(self):
         self.store.ensure("s1")
-        self.store.set_labels("s1", {"risk": "yuksek"})
-        self.store.set_state("s1", substate="yaziliyor", actor="auto")
-        r = self.post("/cards/s1/stage", {"stage": "bitti"})
+        self.store.set_labels("s1", {"risk": "high"})
+        self.store.set_state("s1", substate="writing", actor="auto")
+        r = self.post("/cards/s1/stage", {"stage": "done"})
         self.assertEqual(r.status_code, 409)
-        self.assertIn("incelemede", r.json()["detail"])
+        self.assertIn("in-review", r.json()["detail"])
 
     def test_substate_and_labels(self):
-        r = self.post("/cards/s2/substate", {"substate": "duzeltme-istendi"})
-        self.assertEqual(r.json()["card"]["stage"], "incelemede")
-        r = self.post("/cards/s2/labels", {"delegation": "otonom", "risk": "yuksek"})
+        r = self.post("/cards/s2/substate", {"substate": "changes-requested"})
+        self.assertEqual(r.json()["card"]["stage"], "in-review")
+        r = self.post("/cards/s2/labels", {"delegation": "autonomous", "risk": "high"})
         self.assertEqual(r.status_code, 409)
-        r = self.post("/cards/s2/labels", {"work_type": "veri", "risk": None})
+        r = self.post("/cards/s2/labels", {"work_type": "data", "risk": None})
         self.assertEqual(r.status_code, 200)
-        self.assertEqual(r.json()["card"]["work_type"], "veri")
+        self.assertEqual(r.json()["card"]["work_type"], "data")
 
     def test_settings_roundtrip_and_validation(self):
         r = self.client.put("/api/plugins/session-board/settings", json={"wip_limit_review": 4})
@@ -131,6 +131,37 @@ class Api(ApiBase):
         self.assertIn("language", r.json()["detail"])
         self.assertEqual(self.client.get(url).json()["settings"]["language"], "en")
 
+    def test_system_language_on_board_and_settings(self):
+        locale_detect = self.api.core("locale_detect")
+        original = locale_detect.system_language
+        locale_detect.system_language = lambda: "tr"
+        self.addCleanup(setattr, locale_detect, "system_language", original)
+        url = "/api/plugins/session-board/settings"
+        self.assertEqual(self.post("/board", {"ids": []}).json()["system_language"], "tr")
+        got = self.client.get(url).json()
+        self.assertEqual((got["system_language"], got["settings"]["language"]), ("tr", "auto"))
+        self.assertEqual(self.client.put(url, json={"language": "en"}).json()["system_language"], "tr")
+        self.assertNotIn("system_language", got["settings"])  # top level only, never a stored setting
+
+    def test_turkish_aliases_are_normalized(self):
+        r = self.post("/cards/s1/stage", {"stage": "incelemede"})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual((r.json()["card"]["stage"], r.json()["card"]["substate"]), ("in-review", "written-not-reviewed"))
+        r = self.post("/cards/s1/substate", {"substate": "duzeltme-istendi"})
+        self.assertEqual(r.json()["card"]["substate"], "changes-requested")
+        r = self.post("/cards/s1/labels", {"delegation": "yz-destekli", "risk": "orta", "verification": "goz",
+                                           "work_type": "arastirma"})
+        self.assertEqual(r.status_code, 200)
+        card = r.json()["card"]
+        self.assertEqual((card["delegation"], card["risk"], card["verification"], card["work_type"]),
+                         ("ai-assisted", "medium", "visual", "research"))
+        self.assertEqual(self.store.get("s1")["risk"], "medium")
+        r = self.post("/cards/s1/labels", {"delegation": "otonom", "risk": "yuksek"})
+        self.assertEqual(r.status_code, 409)
+        self.assertEqual(r.json()["detail"], "delegation 'autonomous' is not allowed while risk is 'high'")
+        counts = self.post("/board", {"ids": ["s1"]}).json()["counts"]
+        self.assertEqual(set(counts), {"idea", "defined", "with-ai", "in-review", "fixing", "done"})
+
     def test_badge_activity_setting_is_bool(self):
         get = lambda: self.client.get("/api/plugins/session-board/settings").json()["settings"]  # noqa: E731
         self.assertIs(get()["badge_activity"], True)
@@ -141,41 +172,41 @@ class Api(ApiBase):
 
     def test_board_card_has_activity_plan_turn_and_log(self):
         self.store.ensure("s1")
-        self.store.update("s1", activity={"kind": "edit", "verb": "test yazıyor", "target": "a.py", "active": True,
+        self.store.update("s1", activity={"kind": "edit", "verb": "writing tests", "target": "a.py", "active": True,
                                           "at": 5.0}, plan=[{"id": "1", "content": "x", "status": "pending"}])
         self.store.set_turn("s1", files=["a.py"], tool_count=2, started_at=1.0)
         for i in range(10):
-            self.store.log_activity("s1", {"kind": "read", "verb": "okuyor", "target": f"f{i}.py", "at": float(i)})
+            self.store.log_activity("s1", {"kind": "read", "verb": "reading", "target": f"f{i}.py", "at": float(i)})
         card = self.post("/board", {"ids": ["s1"]}).json()["cards"]["s1"]
-        self.assertEqual(card["activity"]["verb"], "test yazıyor")
+        self.assertEqual(card["activity"]["verb"], "writing tests")
         self.assertEqual(card["plan"][0]["status"], "pending")
         self.assertEqual((card["turn"]["file_count"], card["turn"]["tool_count"], card["turn"]["started_at"]),
                          (1, 2, 1.0))
         self.assertNotIn("files", card["turn"])  # full paths never reach the front end
         self.assertNotIn("log", card)  # a group summary instead of a flat list
         okuma = card["groups"]["groups"][0]
-        self.assertEqual((card["groups"]["total"], okuma["group"], okuma["count"]), (10, "Okuma", 10))
+        self.assertEqual((card["groups"]["total"], okuma["group"], okuma["count"]), (10, "read", 10))
         self.assertEqual([i["text"] for i in okuma["items"]], [f"f{i}.py" for i in range(9, -1, -1)])  # full history (scrollable)
 
     def test_board_think_rows_get_reasoning_snippet(self):
         self.store.ensure("s1")
         self.store.add_alias("s1-alias", "s1")
         for at, ms in ((100.0, 3000), (108.0, 2000), (200.0, 5000), (300.0, 1000)):
-            self.store.log_activity("s1", {"kind": "think", "verb": "düşündü", "target": "", "at": at, "ms": ms,
-                                           "group": "Düşünme"})
+            self.store.log_activity("s1", {"kind": "think", "verb": "thought", "target": "", "at": at, "ms": ms,
+                                           "group": "thinking"})
         g = self.post("/board", {"ids": ["s1"]}).json()["cards"]["s1"]["groups"]
         texts = [i["text"] for i in g["groups"][0]["items"]]
         self.assertEqual(texts[3], "Checking whether the tooltip can stay open.")
-        self.assertEqual(texts[2], "düşündü")  # the message has no reasoning text
+        self.assertEqual(texts[2], "thought")  # the message has no reasoning text
         self.assertNotIn("abc123", texts[1])
         self.assertTrue(texts[1].startswith("Working out the API"), texts[1])
-        self.assertEqual(texts[0], "düşündü")  # no matching message
+        self.assertEqual(texts[0], "thought")  # no matching message
 
     def test_board_groups_cover_last_50(self):
         self.store.ensure("s1")
         for i in range(60):
-            self.store.log_activity("s1", {"kind": "edit", "verb": "kod yazıyor", "target": f"f{i}.py", "at": float(i),
-                                           "group": "Kod", "added": 1, "removed": 0, "ok": True, "ms": 5})
+            self.store.log_activity("s1", {"kind": "edit", "verb": "writing code", "target": f"f{i}.py", "at": float(i),
+                                           "group": "code", "added": 1, "removed": 0, "ok": True, "ms": 5})
         g = self.post("/board", {"ids": ["s1"]}).json()["cards"]["s1"]["groups"]
         self.assertEqual((g["total"], g["groups"][0]["added"], g["failed"]), (50, 50, 0))
 

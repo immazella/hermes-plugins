@@ -56,9 +56,9 @@ class Register(unittest.TestCase):
 
     def test_tool_handler_uses_session_id_kwarg(self):
         _, _, handler = self.ctx.tools["session_classify"]
-        out = json.loads(handler({"delegation": "ben", "risk": "dusuk", "verification": "goz"}, session_id="s9"))
+        out = json.loads(handler({"delegation": "human", "risk": "low", "verification": "visual"}, session_id="s9"))
         self.assertTrue(out["ok"])
-        self.assertEqual(self.pkg.runtime.get_store().get("s9")["delegation"], "ben")
+        self.assertEqual(self.pkg.runtime.get_store().get("s9")["delegation"], "human")
 
     def test_hooks_registered_and_match_manifest(self):
         from ruamel.yaml import YAML  # available in the hermes environment
@@ -75,6 +75,10 @@ class Register(unittest.TestCase):
         self.assertIn("first reply", text.lower())
         self.assertLessEqual(len(text), 600)
         self.assertIn("todo_list", text)
+        for new in ("'high'", "'autonomous'", "'awaiting-info'"):
+            self.assertIn(new, text)
+        for old in ("yuksek", "otonom", "bilgi-bekliyor"):
+            self.assertNotIn(old, text)
 
 
 if __name__ == "__main__":

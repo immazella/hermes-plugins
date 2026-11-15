@@ -23,66 +23,66 @@ def g(tool, vault=(), **args):
 class GroupTable(unittest.TestCase):
     def test_every_group(self):
         cases = [
-            (("read_file",), {"path": "/r/a.py"}, "Okuma"),
-            (("search_files",), {"pattern": "def x"}, "Okuma"),
-            (("terminal",), {"command": "ls -la src"}, "Okuma"),
-            (("terminal",), {"command": "find . -name '*.py'"}, "Okuma"),
-            (("patch",), {"path": "/r/app/x.py", "old_string": "a", "new_string": "b"}, "Kod"),
-            (("write_file",), {"path": "/r/web/x.css", "content": "a"}, "Kod"),
-            (("write_file",), {"path": "/r/pyproject.toml", "content": "a"}, "Kod"),
-            (("patch",), {"path": "/r/tests/test_a.py", "old_string": "a", "new_string": "b"}, "Sınama"),
-            (("write_file",), {"path": "/r/README.md", "content": "a"}, "Belge"),
-            (("write_file",), {"path": "/r/docs/superpowers/plans/p.md", "content": "a"}, "Belge"),
-            (("terminal",), {"command": "python -m unittest discover"}, "Test"),
-            (("terminal",), {"command": "node --import ./tests/desktop/register.mjs --test tests/a.test.mjs"}, "Test"),
-            (("terminal",), {"command": "git status --short"}, "Git"),
-            (("terminal",), {"command": "git log --oneline"}, "Git"),
-            (("terminal",), {"command": "git diff HEAD"}, "Git"),
-            (("terminal",), {"command": "git commit -m x"}, "Commit"),
-            (("terminal",), {"command": "git push origin main"}, "Commit"),
-            (("terminal",), {"command": "git checkout -b feat/x"}, "Commit"),
-            (("terminal",), {"command": "npm run build"}, "Derleme"),
-            (("terminal",), {"command": "pip install requests"}, "Derleme"),
-            (("terminal",), {"command": "uvicorn app:main"}, "Derleme"),
-            (("execute_code",), {"code": "print(1)"}, "Çalıştırma"),
-            (("terminal",), {"command": "cat a.txt"}, "Çalıştırma"),
-            (("terminal",), {"command": "rm -rf build"}, "Çalıştırma"),
-            (("terminal",), {"command": "node shoot.mjs"}, "Çalıştırma"),
-            (("web_search",), {"query": "x"}, "Web"),
-            (("web_extract",), {"urls": ["https://a.com/x"]}, "Web"),
-            (("browser_exec",), {"code": "x"}, "Web"),
-            (("vision_analyze",), {"image_url": "/a.png"}, "Görsel"),
-            (("todo_list",), {"todos": []}, "Plan"),
-            (("skill_view",), {"name": "x"}, "Plan"),
-            (("session_set_substate",), {"substate": "yaziliyor"}, "Plan"),
-            (("session_classify",), {"risk": "orta"}, "Plan"),
-            (("clarify",), {"questions": []}, "Soru"),
-            (("delegate_task",), {"tasks": []}, "Ajan"),
-            (("memory",), {"action": "add"}, "Hafıza"),
-            (("context_notes",), {"operations": []}, "Hafıza"),
-            (("skill_manage",), {"operations": [{"name": "session-board-ops"}]}, "Hafıza"),
-            (("terminal",), {"command": "cd ~/Documents/cr7 && python3 beyin.py sync"}, "Hafıza"),
-            (("frobnicate",), {}, "Diğer"),
+            (("read_file",), {"path": "/r/a.py"}, "read"),
+            (("search_files",), {"pattern": "def x"}, "read"),
+            (("terminal",), {"command": "ls -la src"}, "read"),
+            (("terminal",), {"command": "find . -name '*.py'"}, "read"),
+            (("patch",), {"path": "/r/app/x.py", "old_string": "a", "new_string": "b"}, "code"),
+            (("write_file",), {"path": "/r/web/x.css", "content": "a"}, "code"),
+            (("write_file",), {"path": "/r/pyproject.toml", "content": "a"}, "code"),
+            (("patch",), {"path": "/r/tests/test_a.py", "old_string": "a", "new_string": "b"}, "specs"),
+            (("write_file",), {"path": "/r/README.md", "content": "a"}, "docs"),
+            (("write_file",), {"path": "/r/docs/superpowers/plans/p.md", "content": "a"}, "docs"),
+            (("terminal",), {"command": "python -m unittest discover"}, "test"),
+            (("terminal",), {"command": "node --import ./tests/desktop/register.mjs --test tests/a.test.mjs"}, "test"),
+            (("terminal",), {"command": "git status --short"}, "git"),
+            (("terminal",), {"command": "git log --oneline"}, "git"),
+            (("terminal",), {"command": "git diff HEAD"}, "git"),
+            (("terminal",), {"command": "git commit -m x"}, "commit"),
+            (("terminal",), {"command": "git push origin main"}, "commit"),
+            (("terminal",), {"command": "git checkout -b feat/x"}, "commit"),
+            (("terminal",), {"command": "npm run build"}, "build"),
+            (("terminal",), {"command": "pip install requests"}, "build"),
+            (("terminal",), {"command": "uvicorn app:main"}, "build"),
+            (("execute_code",), {"code": "print(1)"}, "run"),
+            (("terminal",), {"command": "cat a.txt"}, "run"),
+            (("terminal",), {"command": "rm -rf build"}, "run"),
+            (("terminal",), {"command": "node shoot.mjs"}, "run"),
+            (("web_search",), {"query": "x"}, "web"),
+            (("web_extract",), {"urls": ["https://a.com/x"]}, "web"),
+            (("browser_exec",), {"code": "x"}, "web"),
+            (("vision_analyze",), {"image_url": "/a.png"}, "image"),
+            (("todo_list",), {"todos": []}, "plan"),
+            (("skill_view",), {"name": "x"}, "plan"),
+            (("session_set_substate",), {"substate": "writing"}, "plan"),
+            (("session_classify",), {"risk": "medium"}, "plan"),
+            (("clarify",), {"questions": []}, "ask"),
+            (("delegate_task",), {"tasks": []}, "agent"),
+            (("memory",), {"action": "add"}, "memory"),
+            (("context_notes",), {"operations": []}, "memory"),
+            (("skill_manage",), {"operations": [{"name": "session-board-ops"}]}, "memory"),
+            (("terminal",), {"command": "cd ~/Documents/cr7 && python3 beyin.py sync"}, "memory"),
+            (("frobnicate",), {}, "other"),
         ]
         for (tool,), args, want in cases:
             self.assertEqual(g(tool, **args), want, (tool, args))
 
     def test_vault_writes_are_memory(self):
         vault = ("/Users/u/Documents/cr7",)
-        self.assertEqual(g("write_file", vault, path="/Users/u/Documents/cr7/Log/2026-11-15.md", content="x"), "Hafıza")
-        self.assertEqual(g("patch", vault, path="/Users/u/Documents/cr7x/a.md", old_string="a", new_string="b"), "Belge")
+        self.assertEqual(g("write_file", vault, path="/Users/u/Documents/cr7/Log/2026-11-15.md", content="x"), "memory")
+        self.assertEqual(g("patch", vault, path="/Users/u/Documents/cr7x/a.md", old_string="a", new_string="b"), "docs")
 
     def test_model_states(self):
-        self.assertEqual(act.group_for({"kind": "think", "verb": "düşündü"}), "Düşünme")
-        self.assertEqual(act.group_for({"kind": "reply", "verb": "yanıt yazdı"}), "Düşünme")
+        self.assertEqual(act.group_for({"kind": "think", "verb": "thought"}), "thinking")
+        self.assertEqual(act.group_for({"kind": "reply", "verb": "replied"}), "thinking")
 
     def test_old_rows_without_args_still_grouped(self):
-        self.assertEqual(act.group_for({"kind": "edit", "verb": "test yazıyor", "target": "a.py"}), "Sınama")
-        self.assertEqual(act.group_for({"kind": "git", "verb": "git push", "target": "git push"}), "Commit")
-        self.assertEqual(act.group_for({"kind": "read", "verb": "görsel inceliyor", "target": ""}), "Görsel")
-        self.assertEqual(act.group_for({"kind": "tool", "verb": "araç: session_set_substate", "target": ""}), "Plan")
-        self.assertEqual(act.group_for({"kind": "tool", "verb": "araç: skill_manage", "target": ""}), "Hafıza")
-        self.assertEqual(act.group_for({}), "Diğer")
+        self.assertEqual(act.group_for({"kind": "edit", "verb": "writing tests", "target": "a.py"}), "specs")
+        self.assertEqual(act.group_for({"kind": "git", "verb": "git push", "target": "git push"}), "commit")
+        self.assertEqual(act.group_for({"kind": "read", "verb": "viewing image", "target": ""}), "image")
+        self.assertEqual(act.group_for({"kind": "tool", "verb": "tool: session_set_substate", "target": ""}), "plan")
+        self.assertEqual(act.group_for({"kind": "tool", "verb": "tool: skill_manage", "target": ""}), "memory")
+        self.assertEqual(act.group_for({}), "other")
 
     def test_group_names_single_word(self):
         for name in act.GROUPS:
@@ -92,12 +92,15 @@ class GroupTable(unittest.TestCase):
 
 class NewVerbs(unittest.TestCase):
     def test_board_memory_and_page_tools(self):
-        self.assertEqual(act.describe("session_set_substate", {"substate": "onay-bekliyor"}, TESTS),
-                         {"kind": "board", "verb": "pano güncelliyor", "target": "onay-bekliyor"})
+        self.assertEqual(act.describe("session_set_substate", {"substate": "awaiting-approval"}, TESTS),
+                         {"kind": "board", "verb": "updating board", "target": "awaiting-approval"})
+        # an old Turkish substate argument is logged with its English id
+        self.assertEqual(act.describe("session_set_substate", {"substate": "onay-bekliyor"}, TESTS)["target"],
+                         "awaiting-approval")
         self.assertEqual(act.describe("skill_manage", {"operations": [{"name": "session-board-ops", "action": "patch"}]},
-                                      TESTS), {"kind": "memory", "verb": "skill güncelliyor", "target": "session-board-ops"})
-        self.assertEqual(act.describe("memory", {"action": "add"}, TESTS)["verb"], "hafıza yazıyor")
-        self.assertEqual(act.describe("web_extract", {"urls": ["https://a.com/x"]}, TESTS)["verb"], "sayfa okuyor")
+                                      TESTS), {"kind": "memory", "verb": "updating skill", "target": "session-board-ops"})
+        self.assertEqual(act.describe("memory", {"action": "add"}, TESTS)["verb"], "writing memory")
+        self.assertEqual(act.describe("web_extract", {"urls": ["https://a.com/x"]}, TESTS)["verb"], "reading page")
 
 
 class Heredoc(unittest.TestCase):
@@ -107,7 +110,7 @@ class Heredoc(unittest.TestCase):
         self.assertEqual(info["target"], "node a.mjs")
         cmd2 = "cd v && cat >> Log/x.md <<EOF\n- Test ve; diğer satır\nEOF\ntail -2 Log/x.md"
         info2 = act.describe("terminal", {"command": cmd2}, TESTS)
-        self.assertNotIn("Test", info2["target"])
+        self.assertNotIn("test", info2["target"])
         self.assertEqual(info2["target"], "cat >>")  # the trailing tail is a filter: the real work is appending
 
     def test_test_pattern_inside_heredoc_is_ignored(self):
@@ -150,17 +153,17 @@ def e(at, kind, verb, target="", **kw):
 class Summarize(unittest.TestCase):
     def test_groups_newest_first_with_items_and_stats(self):
         entries = [
-            e(100, "read", "okuyor", "a.py", grp="Okuma", ms=5, ok=True),
-            e(110, "edit", "kod yazıyor", "a.py", grp="Kod", ms=40, ok=True, added=12, removed=9),
-            e(120, "test", "test koşuyor", "python -m unittest", grp="Test", ms=4100, ok=False,
+            e(100, "read", "reading", "a.py", grp="read", ms=5, ok=True),
+            e(110, "edit", "writing code", "a.py", grp="code", ms=40, ok=True, added=12, removed=9),
+            e(120, "test", "running tests", "python -m unittest", grp="test", ms=4100, ok=False,
               result={"passed": 18, "total": 21, "ok": False}),
-            e(130, "edit", "kod yazıyor", "b.py", grp="Kod", ms=30, ok=False),
-            e(140, "think", "düşündü", grp="Düşünme", ms=18000),
+            e(130, "edit", "writing code", "b.py", grp="code", ms=30, ok=False),
+            e(140, "think", "thought", grp="thinking", ms=18000),
         ]
         s = act.summarize(entries)
         self.assertEqual(s["total"], 5)
         self.assertEqual(s["failed"], 2)
-        self.assertEqual([x["group"] for x in s["groups"]], ["Düşünme", "Kod", "Test", "Okuma"])
+        self.assertEqual([x["group"] for x in s["groups"]], ["thinking", "code", "test", "read"])
         kod = s["groups"][1]
         self.assertEqual((kod["count"], kod["failed"], kod["added"], kod["removed"]), (2, 1, 12, 9))
         self.assertEqual([i["text"] for i in kod["items"]], ["b.py", "a.py"])
@@ -170,7 +173,7 @@ class Summarize(unittest.TestCase):
         self.assertEqual(s["span"], 58)  # 100 → 140 + 18 s
 
     def test_limits_and_hidden_groups(self):
-        names = ["Okuma", "Kod", "Sınama", "Belge", "Git", "Commit", "Web", "Plan"]
+        names = ["read", "code", "specs", "docs", "git", "commit", "web", "plan"]
         entries = [e(i, "x", "v", f"t{i}", grp=names[i % len(names)]) for i in range(40)]
         s = act.summarize(entries, max_groups=6, max_items=3)
         self.assertEqual(len(s["groups"]), 6)
@@ -178,15 +181,15 @@ class Summarize(unittest.TestCase):
         self.assertEqual(sum(h["count"] for h in s["hidden"]) + sum(x["count"] for x in s["groups"]), 40)
 
     def test_old_rows_and_search_text(self):
-        s = act.summarize([e(1, "read", "arıyor", "def x"), e(2, "git", "git status", "git status")])
+        s = act.summarize([e(1, "read", "searching", "def x"), e(2, "git", "git status", "git status")])
         texts = {x["group"]: x["items"][0]["text"] for x in s["groups"]}
-        self.assertEqual(texts, {"Okuma": "arama: def x", "Git": "git status"})
-        board = act.summarize([e(1, "board", "pano güncelliyor", "yaziliyor"), e(2, "board", "pano güncelliyor", "")])
-        self.assertEqual([i["text"] for i in board["groups"][0]["items"]], ["pano güncelliyor", "pano: yaziliyor"])
+        self.assertEqual(texts, {"read": "search: def x", "git": "git status"})
+        board = act.summarize([e(1, "board", "updating board", "writing"), e(2, "board", "updating board", "")])
+        self.assertEqual([i["text"] for i in board["groups"][0]["items"]], ["updating board", "board: writing"])
         self.assertEqual(s["failed"], 0)
 
     def test_tests_last_three_and_more(self):
-        entries = [e(i, "test", "test koşuyor", "pytest", grp="Test", result={"passed": i, "total": 5, "ok": True})
+        entries = [e(i, "test", "running tests", "pytest", grp="test", result={"passed": i, "total": 5, "ok": True})
                    for i in range(5)]
         s = act.summarize(entries)
         self.assertEqual([t["passed"] for t in s["tests"]], [4, 3, 2])
@@ -194,19 +197,19 @@ class Summarize(unittest.TestCase):
 
     def test_timeline_newest_first_across_groups(self):
         entries = [
-            e(100, "read", "okuyor", "a.py", grp="Okuma"),
-            e(110, "edit", "kod yazıyor", "a.py", grp="Kod", ok=False, added=3, removed=1),
-            e(120, "think", "düşündü", grp="Düşünme", ms=3000),
-            e(130, "edit", "kod yazıyor", "b.py", grp="Kod", added=2),
+            e(100, "read", "reading", "a.py", grp="read"),
+            e(110, "edit", "writing code", "a.py", grp="code", ok=False, added=3, removed=1),
+            e(120, "think", "thought", grp="thinking", ms=3000),
+            e(130, "edit", "writing code", "b.py", grp="code", added=2),
         ]
         s = act.summarize(entries)
         self.assertEqual([(i["at"], i["group"], i["text"]) for i in s["timeline"]],
-                         [(130, "Kod", "b.py"), (120, "Düşünme", "düşündü"), (110, "Kod", "a.py"),
-                          (100, "Okuma", "a.py")])
+                         [(130, "code", "b.py"), (120, "thinking", "thought"), (110, "code", "a.py"),
+                          (100, "read", "a.py")])
         self.assertIsNone(s["timeline"][2]["added"], "a failed edit carries no line delta")
 
     def test_timeline_limit_and_same_time_keeps_log_order(self):
-        entries = [e(i // 2, "x", "v", f"t{i}", grp="Okuma") for i in range(8)]
+        entries = [e(i // 2, "x", "v", f"t{i}", grp="read") for i in range(8)]
         s = act.summarize(entries, max_items=3)
         self.assertEqual([i["text"] for i in s["timeline"]], ["t7", "t6", "t5"])
 
@@ -233,7 +236,7 @@ class ReviewFixes(unittest.TestCase):
         info = self.t('git commit -m "Fix login\n\nCustomer ACME Corp reported"')
         self.assertEqual((info["kind"], info["verb"]), ("git", "git commit"))
         self.assertNotIn("ACME", info["target"])
-        self.assertEqual(act.group_for(info), "Commit")
+        self.assertEqual(act.group_for(info), "commit")
 
     def test_continued_node_test_detected(self):
         self.assertEqual(self.t("node --import x \\\n  --test t.mjs")["kind"], "test")
@@ -261,7 +264,7 @@ class ReviewFixes(unittest.TestCase):
             info = self.t(cmd)
             self.assertEqual(info["verb"], verb, cmd)
             self.assertNotIn("/repo", info["target"])
-        self.assertEqual(act.group_for(self.t("git -C /repo status")), "Git")
+        self.assertEqual(act.group_for(self.t("git -C /repo status")), "git")
 
     def test_outcome_known_exit_code_beats_background_markers(self):
         self.assertFalse(act.outcome(None, {"session_id": "p1", "exit_code": 1}))
@@ -272,20 +275,20 @@ class ReviewFixes(unittest.TestCase):
         home = os.path.expanduser("~")
         info = act.describe("write_file", {"path": "~/Documents/cr7/x.md", "content": "a"}, TESTS)
         self.assertEqual(act.group_for(info, "write_file", {"path": "~/Documents/cr7/x.md"}, (f"{home}/Documents/cr7",)),
-                         "Hafıza")
+                         "memory")
         self.assertEqual(act.group_for(info, "write_file", {"path": f"{home}/Documents/cr7/x.md"}, ("~/Documents/cr7/",)),
-                         "Hafıza")
+                         "memory")
 
     def test_summarize_failed_from_result_and_failed_delta_ignored(self):
         s = act.summarize([
-            e(1, "test", "test koşuyor", "pytest", result={"passed": 3, "total": 4, "ok": False}),
-            e(2, "edit", "kod yazıyor", "a.py", grp="Kod", ok=False, added=120, removed=1),
-            e(3, "edit", "kod yazıyor", "a.py", grp="Kod", ok=True, added=2, removed=1),
+            e(1, "test", "running tests", "pytest", result={"passed": 3, "total": 4, "ok": False}),
+            e(2, "edit", "writing code", "a.py", grp="code", ok=False, added=120, removed=1),
+            e(3, "edit", "writing code", "a.py", grp="code", ok=True, added=2, removed=1),
         ])
         self.assertEqual(s["failed"], 2)
-        test_group = next(g for g in s["groups"] if g["group"] == "Test")
+        test_group = next(g for g in s["groups"] if g["group"] == "test")
         self.assertEqual((test_group["failed"], test_group["items"][0]["ok"]), (1, False))
-        kod = next(g for g in s["groups"] if g["group"] == "Kod")
+        kod = next(g for g in s["groups"] if g["group"] == "code")
         self.assertEqual((kod["added"], kod["removed"]), (2, 1))
         self.assertEqual(kod["items"][1]["added"], None)
 
@@ -316,12 +319,12 @@ class ThoughtSnippet(unittest.TestCase):
         self.assertEqual(act.thought_snippet(None), "")
 
     def test_summarize_think_text_uses_snippet(self):
-        s = act.summarize([e(1, "think", "düşündü", "Checking the hover card", grp="Düşünme", ms=3000),
-                           e(5, "think", "düşündü", "", grp="Düşünme", ms=2000)])
-        self.assertEqual([i["text"] for i in s["groups"][0]["items"]], ["düşündü", "Checking the hover card"])
+        s = act.summarize([e(1, "think", "thought", "Checking the hover card", grp="thinking", ms=3000),
+                           e(5, "think", "thought", "", grp="thinking", ms=2000)])
+        self.assertEqual([i["text"] for i in s["groups"][0]["items"]], ["thought", "Checking the hover card"])
 
     def test_summarize_defaults_show_everything(self):
-        names = ["Okuma", "Kod", "Sınama", "Belge", "Git", "Commit", "Web", "Plan"]
+        names = ["read", "code", "specs", "docs", "git", "commit", "web", "plan"]
         entries = [e(i, "x", "v", f"t{i}", grp=names[i % len(names)]) for i in range(40)]
         s = act.summarize(entries)
         self.assertEqual((len(s["groups"]), s["hidden"]), (8, []))
@@ -332,7 +335,7 @@ class DockerBuild(unittest.TestCase):
     def test_docker_build_is_build_group(self):
         for cmd in ("docker build -t app .", "docker compose build", "podman build ."):
             info = act.describe("terminal", {"command": cmd}, TESTS)
-            self.assertEqual(act.group_for(info), "Derleme", cmd)
+            self.assertEqual(act.group_for(info), "build", cmd)
 
 
 class SnippetUnderscore(unittest.TestCase):

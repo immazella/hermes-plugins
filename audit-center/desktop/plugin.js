@@ -57,8 +57,9 @@ export const MESSAGES = {
     'header.refresh': 'Yenile',
     'header.refreshing': 'Yenileniyor...',
     'lang.label': 'Dil',
-    'lang.title': 'Arayüz dili (Otomatik, Hermes Desktop dilini izler)',
+    'lang.title': 'Arayüz dili (Otomatik, bilgisayarın sistem dilini izler)',
     'lang.auto': 'Otomatik',
+    'lang.autoTitle': 'Bilgisayarın sistem dilini izler',
 
     'filters.label': 'Filtreler:',
     'filters.days7': 'Son 7 Gün',
@@ -269,8 +270,9 @@ export const MESSAGES = {
     'header.refresh': 'Refresh',
     'header.refreshing': 'Refreshing...',
     'lang.label': 'Language',
-    'lang.title': 'Interface language (Auto follows the Hermes Desktop language)',
+    'lang.title': "Interface language (Auto follows the computer's system language)",
     'lang.auto': 'Auto',
+    'lang.autoTitle': "Follows the computer's system language",
 
     'filters.label': 'Filters:',
     'filters.days7': 'Last 7 days',
@@ -471,10 +473,56 @@ export const MESSAGES = {
   },
 };
 
-/** 'auto' | 'tr' | 'en' + app locale → 'tr' | 'en'. Auto picks Turkish only for a tr* locale. */
-export function resolveLang(pref, appLocale) {
+/** A backend-reported system language → 'tr' | 'en', or null when absent/unusable (older backend). */
+export function normalizeSystemLang(value) {
+  const text = String(value || '').trim().toLowerCase();
+  if (text.startsWith('tr')) return 'tr';
+  if (text.startsWith('en')) return 'en';
+  return null;
+}
+
+/**
+ * Effective UI language. `pref` 'tr' | 'en' wins; Auto follows the computer's system language
+ * reported by the backend (`meta.system_lang` / `GET /locale`); without it (older backend) the app
+ * locale decides (callers pass `useI18n().locale`, else navigator.language): tr* → 'tr', else 'en'.
+ */
+export function resolveLang(pref, systemLang, appLocale) {
   if (pref === 'tr' || pref === 'en') return pref;
+  const system = normalizeSystemLang(systemLang);
+  if (system) return system;
   return String(appLocale || '').toLowerCase().startsWith('tr') ? 'tr' : 'en';
+}
+
+/**
+ * Per-registration memory of the backend's system language, shared by the page and the
+ * registration-time labels. `legacyBackend` is set once a snapshot arrives without `system_lang`.
+ */
+export function createSystemLangStore() {
+  const listeners = new Set();
+  const store = {
+    value: null,
+    legacyBackend: false,
+    get: () => store.value,
+    set(next) {
+      const lang = normalizeSystemLang(next);
+      if (!lang) return;
+      store.legacyBackend = false;
+      if (lang === store.value) return;
+      store.value = lang;
+      for (const listener of Array.from(listeners)) {
+        try {
+          listener(lang);
+        } catch (_e) {
+          // A failing listener must not break the others.
+        }
+      }
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+  return store;
 }
 
 export function normalizeLangPref(value) {
@@ -679,7 +727,7 @@ async function fetchPluginJson(ctx, subPath) {
 
 // ── Page ───────────────────────────────────────────────────────────────────────────────────
 
-function createAuditCenterComponent(ctx, onLanguagePrefChange) {
+function createAuditCenterComponent(ctx, onLanguagePrefChange, systemLangStore = createSystemLangStore()) {
   return function AuditCenterPage() {
     const [activeTab, setActiveTab] = useState('costs');
     const [days, setDays] = useState(30);
@@ -701,9 +749,8 @@ function createAuditCenterComponent(ctx, onLanguagePrefChange) {
     const [langPref, setLangPref] = useState(() => readLanguagePref(ctx));
 
     const appLocale = useAppLocale();
-    const lang = resolveLang(langPref, appLocale);
-    const tr = (key, vars) => t(lang, key, vars);
-    const fmtInt = (val) => formatInt(val, lang);
+    // Language used when the backend does not report a system language (older backend).
+    const fallbackLang = resolveLang('auto', null, appLocale);
 
     const changeLangPref = (value) => {
       const next = normalizeLangPref(value);
@@ -717,18 +764,21 @@ function createAuditCenterComponent(ctx, onLanguagePrefChange) {
     const activeProfile = rawProfile || focusedProfile || 'default';
     const epoch = useGatewayActivationEpoch ? useGatewayActivationEpoch() : gatewayActivationEpoch();
 
-    const buildQueryString = useCallback(() => {
+    // `requestLang` null → no `lang` parameter: the backend answers in the system language.
+    const buildQueryString = useCallback((requestLang) => {
       const params = new URLSearchParams();
       params.set('days', String(days));
       params.set('limit', '150');
-      params.set('lang', lang);
+      if (requestLang) params.set('lang', requestLang);
       if (sourceFilter) params.set('source', sourceFilter);
       if (modelFilter) params.set('model', modelFilter);
       if (toolFilter) params.set('tool_name', toolFilter);
       if (costStatusFilter) params.set('cost_status', costStatusFilter);
       if (outcomeFilter) params.set('outcome', outcomeFilter);
       return params.toString();
-    }, [days, lang, sourceFilter, modelFilter, toolFilter, costStatusFilter, outcomeFilter]);
+    }, [days, sourceFilter, modelFilter, toolFilter, costStatusFilter, outcomeFilter]);
+
+    const explicitLang = langPref === 'tr' || langPref === 'en' ? langPref : null;
 
     const snapshotQuery = useQuery({
       queryKey: [
@@ -736,7 +786,9 @@ function createAuditCenterComponent(ctx, onLanguagePrefChange) {
         activeProfile,
         epoch,
         days,
-        lang,
+        // Auto is keyed by the preference: the language comes back with the snapshot itself, so
+        // learning the system language never triggers a second load.
+        explicitLang || 'auto',
         sourceFilter,
         modelFilter,
         toolFilter,
@@ -744,11 +796,38 @@ function createAuditCenterComponent(ctx, onLanguagePrefChange) {
         outcomeFilter,
       ],
       queryFn: async () => {
-        const qs = buildQueryString();
-        return await fetchPluginJson(ctx, `/snapshot?${qs}`);
+        if (explicitLang) return await fetchPluginJson(ctx, `/snapshot?${buildQueryString(explicitLang)}`);
+        // Auto: an older backend (known to lack system_lang) is asked in the fallback language
+        // directly; otherwise send no `lang` and let the backend use the system language.
+        const first = await fetchPluginJson(
+          ctx,
+          `/snapshot?${buildQueryString(systemLangStore.legacyBackend ? fallbackLang : null)}`
+        );
+        const reported = normalizeSystemLang(first?.meta?.system_lang);
+        if (reported) {
+          systemLangStore.set(reported);
+          return first;
+        }
+        systemLangStore.legacyBackend = true;
+        const servedLang = first?.meta?.lang;
+        if (servedLang && servedLang !== fallbackLang) {
+          // Older backend: it defaulted to Turkish; ask again so report text matches the UI.
+          return await fetchPluginJson(ctx, `/snapshot?${buildQueryString(fallbackLang)}`);
+        }
+        return first;
       },
       refetchInterval: 30000,
     });
+
+    // UI language: preference → system language (from this snapshot, or GET /locale at registration)
+    // → app locale. While the first snapshot loads, the app locale is used without an extra spinner.
+    const lang = resolveLang(
+      langPref,
+      normalizeSystemLang(snapshotQuery.data?.meta?.system_lang) || systemLangStore.get(),
+      appLocale
+    );
+    const tr = (key, vars) => t(lang, key, vars);
+    const fmtInt = (val) => formatInt(val, lang);
 
     const handleChooseFolder = async () => {
       if (!ctx?.files?.requestFolder) return;
@@ -833,8 +912,8 @@ function createAuditCenterComponent(ctx, onLanguagePrefChange) {
           return;
         }
 
-        // buildQueryString() already carries `lang`, so the generated report text matches the UI.
-        const params = new URLSearchParams(buildQueryString());
+        // Send the resolved UI language, so the generated report text matches the UI.
+        const params = new URLSearchParams(buildQueryString(lang));
         params.set('format', format);
         params.set('section', exportSection);
 
@@ -1790,7 +1869,7 @@ function createAuditCenterComponent(ctx, onLanguagePrefChange) {
                       onChange: (e) => changeLangPref(e.target?.value),
                       style: selectStyle,
                       children: [
-                        jsx('option', { value: 'auto', children: tr('lang.auto') }, 'auto'),
+                        jsx('option', { value: 'auto', title: tr('lang.autoTitle'), children: tr('lang.auto') }, 'auto'),
                         jsx('option', { value: 'tr', children: LANGUAGE_NAMES.tr }, 'tr'),
                         jsx('option', { value: 'en', children: LANGUAGE_NAMES.en }, 'en'),
                       ],
@@ -1999,9 +2078,13 @@ export default {
       // Older host without plugin i18n: registration labels use navigator.language.
     }
 
-    const registrationLang = () => resolveLang(readLanguagePref(ctx), registrationAppLocale(ctx));
+    const systemLangStore = createSystemLangStore();
+    const registrationLang = () =>
+      resolveLang(readLanguagePref(ctx), systemLangStore.get(), registrationAppLocale(ctx));
 
     let disposeLabels = null;
+    // Language the sidebar/palette labels were last registered in.
+    let labelLang = null;
     const relabel = () => {
       // Only possible when the host hands back disposers; otherwise labels keep their first language.
       if (typeof disposeLabels !== 'function') return;
@@ -2010,7 +2093,7 @@ export default {
       registerLabels();
     };
 
-    const AuditCenterPage = createAuditCenterComponent(ctx, relabel);
+    const AuditCenterPage = createAuditCenterComponent(ctx, relabel, systemLangStore);
 
     const navContribution = (lang) => ({
       area: SIDEBAR_NAV_AREA,
@@ -2042,6 +2125,7 @@ export default {
 
     function registerLabels() {
       const lang = registrationLang();
+      labelLang = lang;
       if (typeof ctx?.registerMany === 'function') {
         const dispose = ctx.registerMany([navContribution(lang), paletteContribution(lang)]);
         disposeLabels = typeof dispose === 'function' ? dispose : null;
@@ -2097,5 +2181,17 @@ export default {
     } catch (_e) {
       // Older host: no locale-change events.
     }
+
+    // Auto follows the computer's system language. Ask the backend once, without blocking
+    // registration; labels registered with the app locale are relabelled if it differs.
+    if (labelLang == null) labelLang = initialLang;
+    systemLangStore.subscribe(() => {
+      const next = registrationLang();
+      if (next === labelLang) return;
+      relabel();
+    });
+    fetchPluginJson(ctx, '/locale')
+      .then((res) => systemLangStore.set(res?.system_language))
+      .catch(() => undefined); // Older backend without /locale: the app locale stays in use.
   },
 };

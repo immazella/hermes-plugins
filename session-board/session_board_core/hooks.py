@@ -72,7 +72,7 @@ def make_hooks(get_deriver: Callable[[], Deriver],
 
     @safe
     def pre_tool_call(d, kw):
-        if foreign(kw):  # background memory/skill review: logged in the Hafıza (memory) group, substate untouched
+        if foreign(kw):  # background memory/skill review: logged in the memory group, substate untouched
             d.on_review_tool_start(sid(kw), kw.get("tool_name") or "", kw.get("args") or {},
                                    tool_call_id=kw.get("tool_call_id"))
             return

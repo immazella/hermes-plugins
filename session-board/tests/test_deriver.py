@@ -33,7 +33,7 @@ class ReadOnly(unittest.TestCase):
         d.on_tool_start("s1", "read_file", {"path": "a.py"})
         d.on_tool_start("s1", "search_files", {"pattern": "x"})
         card = store.get("s1")
-        self.assertEqual((card["stage"], card["substate"]), ("yapay-zekada", "okunuyor"))
+        self.assertEqual((card["stage"], card["substate"]), ("with-ai", "reading"))
 
     def test_model_and_last_tool_recorded(self):
         store, d = setup(self)
@@ -46,13 +46,13 @@ class ReadNotWritten(unittest.TestCase):
         store, d = setup(self)
         d.on_tool_start("s1", "read_file", {"path": "a.py"})
         d.on_text("s1")
-        self.assertEqual(store.get("s1")["substate"], "okundu-yazilmadi")
+        self.assertEqual(store.get("s1")["substate"], "read-not-written")
 
     def test_text_after_a_write_keeps_writing(self):
         store, d = setup(self)
         d.on_tool_start("s1", "write_file", {"path": "a.py"})
         d.on_text("s1")
-        self.assertEqual(store.get("s1")["substate"], "yaziliyor")
+        self.assertEqual(store.get("s1")["substate"], "writing")
 
 
 class Writing(unittest.TestCase):
@@ -61,13 +61,13 @@ class Writing(unittest.TestCase):
             store, d = setup(self)
             d.on_tool_start("s1", "read_file", {"path": "a"})
             d.on_tool_start("s1", tool, args)
-            self.assertEqual(store.get("s1")["substate"], "yaziliyor", tool)
+            self.assertEqual(store.get("s1")["substate"], "writing", tool)
 
     def test_read_after_write_stays_writing(self):
         store, d = setup(self)
         d.on_tool_start("s1", "patch", {"path": "a"})
         d.on_tool_start("s1", "read_file", {"path": "a"})
-        self.assertEqual(store.get("s1")["substate"], "yaziliyor")
+        self.assertEqual(store.get("s1")["substate"], "writing")
 
 
 class WrittenNotTested(unittest.TestCase):
@@ -76,7 +76,7 @@ class WrittenNotTested(unittest.TestCase):
         d.on_tool_start("s1", "write_file", {"path": "a"})
         d.on_turn_end("s1")
         card = store.get("s1")
-        self.assertEqual((card["stage"], card["substate"]), ("yapay-zekada", "yazildi-test-edilmedi"))
+        self.assertEqual((card["stage"], card["substate"]), ("with-ai", "written-not-tested"))
 
 
 class Waiting(unittest.TestCase):
@@ -85,31 +85,31 @@ class Waiting(unittest.TestCase):
         d.on_tool_start("s1", "terminal", {"command": "rm -rf build"})
         d.on_human_input("s1", "approval", "r1")
         card = store.get("s1")
-        self.assertEqual((card["stage"], card["substate"]), ("yapay-zekada", "onay-bekliyor"))
+        self.assertEqual((card["stage"], card["substate"]), ("with-ai", "awaiting-approval"))
         d.on_human_input_resolved("", "r1")
-        self.assertEqual(store.get("s1")["substate"], "yaziliyor")
+        self.assertEqual(store.get("s1")["substate"], "writing")
 
     def test_clarify_means_info_waiting(self):
         store, d = setup(self)
         d.on_human_input("s1", "clarify", "r2")
-        self.assertEqual(store.get("s1")["substate"], "bilgi-bekliyor")
+        self.assertEqual(store.get("s1")["substate"], "awaiting-info")
 
     def test_api_auth_error_means_access_waiting_and_survives_turn_end(self):
         store, d = setup(self)
         d.on_api_error("s1", 401)
         d.on_turn_end("s1")
-        self.assertEqual(store.get("s1")["substate"], "erisim-bekliyor")
+        self.assertEqual(store.get("s1")["substate"], "awaiting-access")
 
     def test_tool_permission_error_means_access_waiting(self):
         store, d = setup(self)
         d.on_tool_start("s1", "terminal", {"command": "cat /etc/x"})
         d.on_tool_end("s1", "terminal", {"command": "cat /etc/x"}, ok(1, "cat: Permission denied"))
-        self.assertEqual(store.get("s1")["substate"], "erisim-bekliyor")
+        self.assertEqual(store.get("s1")["substate"], "awaiting-access")
 
     def test_server_error_is_not_access_waiting(self):
         store, d = setup(self)
         d.on_api_error("s1", 500)
-        self.assertEqual(store.get("s1")["substate"], "okunuyor")
+        self.assertEqual(store.get("s1")["substate"], "reading")
 
 
 class TurnEndReview(unittest.TestCase):
@@ -119,32 +119,32 @@ class TurnEndReview(unittest.TestCase):
         d.on_text("s1")
         d.on_turn_end("s1")
         card = store.get("s1")
-        self.assertEqual((card["stage"], card["substate"]), ("incelemede", "yazildi-incelenmedi"))
+        self.assertEqual((card["stage"], card["substate"]), ("in-review", "written-not-reviewed"))
 
     def test_failed_tests_go_to_review(self):
-        store, d = setup(self, risk="dusuk", verification="test", delegation="otonom")
+        store, d = setup(self, risk="low", verification="test", delegation="autonomous")
         d.on_tool_start("s1", "terminal", {"command": "python -m pytest"})
         d.on_tool_end("s1", "terminal", {"command": "python -m pytest"}, ok(1, "1 failed"))
         d.on_turn_end("s1")
-        self.assertEqual(store.get("s1")["stage"], "incelemede")
+        self.assertEqual(store.get("s1")["stage"], "in-review")
 
 
 class AutoDone(unittest.TestCase):
     def test_low_risk_passing_tests_go_straight_to_done(self):
-        store, d = setup(self, risk="dusuk", verification="test", delegation="otonom")
+        store, d = setup(self, risk="low", verification="test", delegation="autonomous")
         d.on_tool_start("s1", "patch", {"path": "a"})
         d.on_tool_start("s1", "terminal", {"command": "npm test"})
         d.on_tool_end("s1", "terminal", {"command": "npm test"}, ok(0, "all passed"))
         d.on_turn_end("s1")
         card = store.get("s1")
-        self.assertEqual((card["stage"], card["substate"]), ("bitti", "onaylandi"))
+        self.assertEqual((card["stage"], card["substate"]), ("done", "approved"))
 
     def test_medium_risk_passing_tests_still_need_review(self):
-        store, d = setup(self, risk="orta", verification="test", delegation="otonom")
+        store, d = setup(self, risk="medium", verification="test", delegation="autonomous")
         d.on_tool_start("s1", "terminal", {"command": "pytest -q"})
         d.on_tool_end("s1", "terminal", {"command": "pytest -q"}, ok(0))
         d.on_turn_end("s1")
-        self.assertEqual(store.get("s1")["stage"], "incelemede")
+        self.assertEqual(store.get("s1")["stage"], "in-review")
 
 
 class Correction(unittest.TestCase):
@@ -154,7 +154,7 @@ class Correction(unittest.TestCase):
         d.on_turn_end("s1")
         d.on_user_message("s1", model="claude")
         card = store.get("s1")
-        self.assertEqual((card["stage"], card["substate"], card["rounds"]), ("duzeltmede", "okunuyor", 1))
+        self.assertEqual((card["stage"], card["substate"], card["rounds"]), ("fixing", "reading", 1))
 
     def test_third_correction_returns_to_idea_and_locks(self):
         store, d = setup(self)
@@ -163,26 +163,26 @@ class Correction(unittest.TestCase):
             d.on_turn_end("s1")
             d.on_user_message("s1", model="claude")
         card = store.get("s1")
-        self.assertEqual(card["stage"], "fikir")
+        self.assertEqual(card["stage"], "idea")
         self.assertTrue(card["needs_rewrite"])
         d.on_tool_start("s1", "write_file", {"path": "a"})
         d.on_turn_end("s1")
-        self.assertEqual(store.get("s1")["stage"], "fikir")
+        self.assertEqual(store.get("s1")["stage"], "idea")
 
 
 class ManualOverride(unittest.TestCase):
     def test_override_blocks_derivation_until_next_user_message(self):
         store, d = setup(self)
-        store.user_set_stage("s1", "tanimli")
+        store.user_set_stage("s1", "defined")
         d.on_tool_start("s1", "write_file", {"path": "a"})
         d.on_turn_end("s1")
         card = store.get("s1")
-        self.assertEqual(card["stage"], "tanimli")
+        self.assertEqual(card["stage"], "defined")
         self.assertTrue(card["manual_override"])
         d.on_user_message("s1", model="claude")
         card = store.get("s1")
         self.assertFalse(card["manual_override"])
-        self.assertEqual(card["stage"], "yapay-zekada")
+        self.assertEqual(card["stage"], "with-ai")
 
 
 class Identity(unittest.TestCase):
@@ -197,21 +197,21 @@ class Identity(unittest.TestCase):
         d.on_compaction("s1", "s1b")
         d.on_user_message("s1b", parent_session_id="s1", model="claude")
         d.on_tool_start("s1b", "write_file", {"path": "a"})
-        self.assertEqual(store.get("s1")["substate"], "yaziliyor")
+        self.assertEqual(store.get("s1")["substate"], "writing")
         self.assertIsNone(store.conn.execute("SELECT 1 FROM cards WHERE session_id='s1b'").fetchone())
 
     def test_unknown_tool_is_ignored(self):
         store, d = setup(self)
         d.on_tool_start("s1", "todo", {})
-        self.assertEqual(store.get("s1")["substate"], "okunuyor")
+        self.assertEqual(store.get("s1")["substate"], "reading")
 
     def test_custom_tool_lists_from_settings(self):
         store, d = setup(self)
         store.set_settings({"write_tools": ["my_writer"], "read_tools": ["my_reader"]})
         d.on_tool_start("s1", "write_file", {"path": "a"})
-        self.assertEqual(store.get("s1")["substate"], "okunuyor")
+        self.assertEqual(store.get("s1")["substate"], "reading")
         d.on_tool_start("s1", "my_writer", {})
-        self.assertEqual(store.get("s1")["substate"], "yaziliyor")
+        self.assertEqual(store.get("s1")["substate"], "writing")
 
 
 class ClassificationReminder(unittest.TestCase):
@@ -226,7 +226,7 @@ class ClassificationReminder(unittest.TestCase):
         store = Store(self._conn())
         d = Deriver(store)
         d.on_user_message("s1", model="m")
-        store.set_labels("s1", {"delegation": "ben", "risk": "dusuk", "verification": "goz"})
+        store.set_labels("s1", {"delegation": "human", "risk": "low", "verification": "visual"})
         store.define("s1", "kriter", [])
         self.assertIsNone(d.on_user_message("s1", model="m"))
 
@@ -234,7 +234,7 @@ class ClassificationReminder(unittest.TestCase):
         store = Store(self._conn())
         d = Deriver(store)
         d.on_user_message("s1", model="m")
-        store.set_labels("s1", {"delegation": "ben", "risk": "dusuk", "verification": "goz"})
+        store.set_labels("s1", {"delegation": "human", "risk": "low", "verification": "visual"})
         text = d.on_user_message("s1", model="m")
         self.assertIn("session_define", text)
         self.assertNotIn("session_classify(", text)

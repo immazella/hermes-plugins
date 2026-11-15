@@ -26,10 +26,11 @@ Read-only audit dashboard for a Hermes profile. It is a Hermes Desktop page with
 
 The page header has a compact **Language** selector: **Auto / Türkçe / English**.
 
-- **Auto** (the default) follows the Hermes Desktop app language: Turkish when the app locale starts with `tr`, English for every other locale. The app locale comes from the SDK's `useI18n().locale`; on older desktops without it the plugin falls back to `navigator.language`.
-- **Türkçe** / **English** pin the language regardless of the app locale.
+- **Auto** (the default) follows the **computer's system language**, detected by the backend (macOS: the first entry of *System Settings → General → Language & Region → Preferred Languages*). Turkish when it starts with `tr`, English for every other language. The page learns it from the snapshot it already loads (`meta.system_lang`) and the sidebar/palette labels from `GET /locale`, so there is no extra loading step.
+- With an older backend that does not report the system language, Auto falls back to the Hermes Desktop app language (`useI18n().locale`, then `navigator.language`, then English).
+- **Türkçe** / **English** pin the language regardless of the system language.
 - The choice is stored per plugin in `ctx.storage` under the key `language` (`auto` | `tr` | `en`). Hosts without `ctx.storage` fall back to `localStorage` (`hermes.audit-center.language`); if storage is blocked the choice still applies until the page reloads.
-- The sidebar entry and palette command are labelled in the same language and are re-registered when the language or the app locale changes.
+- The sidebar entry and palette command are labelled in the same language and are re-registered when the language, the reported system language or the app locale changes.
 - Numbers, dollar amounts and dates follow the language (`2.500` / `$0,0180` in Turkish, `2,500` / `$0.0180` in English).
 - Data is never translated: session ids, model and provider names, tool names, sources and other values read from `state.db` are shown as stored. Stable identifiers (cost statuses, outcomes, approval kinds) are translated only for display.
 
@@ -101,7 +102,7 @@ Each tool call gets a row with time, session, source, tool, effect disposition (
 
 ## REST API
 
-Mounted at `/api/plugins/audit-center`. Everything is `GET` and read-only. Every route also accepts `lang`.
+Mounted at `/api/plugins/audit-center`. Everything is `GET` and read-only. Every data route also accepts `lang`.
 
 | Path | Query | Returns |
 |---|---|---|
@@ -110,12 +111,14 @@ Mounted at `/api/plugins/audit-center`. Everything is `GET` and read-only. Every
 | `/operations` | `days`, `source`, `model`, `tool_name`, `outcome`, `limit`, `offset`, `lang` | Operations section |
 | `/approvals` | `days`, `source`, `model`, `limit`, `lang` | Policy snapshot, approval events, evidence gaps |
 | `/export` | `format` (`json` / `csv`), `section` (`all` / `costs` / `operations` / `approvals`), filters, `lang` | `{format, section, filename, mime_type, record_count, coverage, content}` |
+| `/locale` | — | `{"system_language": "tr" \| "en"}`: the computer's system language |
 
 **`lang`** (`tr` | `en`, optional) selects the language of generated text: notices, policy status, evidence-gap descriptions, the export's coverage notes and error details.
 
-- Without `lang` (or with an unrecognised value) the backend uses `tr`, so existing clients get exactly the Turkish text they got before. Values are matched by prefix (`en-US` → `en`, `tr-TR` → `tr`).
-- Text is returned under language-neutral keys: `meta.time_semantics_notice`, `operations.side_effect_notice`, `operations.items[].verification_notice`, `policy_snapshot.status_text`, `evidence_gaps.<key>.status_text` / `.detail`, and in exports `coverage.cost_provenance_note` / `.pdf_export_status`. `meta.lang` echoes the language used.
-- The legacy Turkish keys (`*_tr`, e.g. `time_semantics_notice_tr`, `status_tr`, `detail_tr`) are still returned, unchanged, whenever the language is `tr`. With `lang=en` they are left out so English output contains no Turkish text.
+- Without `lang` (or with an unrecognised value) the backend uses the **computer's system language**. Values are matched by prefix (`en-US` → `en`, `tr-TR` → `tr`).
+- System language detection (once per backend process, 2 s timeout, never fails): macOS `defaults read -g AppleLanguages` (first entry) → `defaults read -g AppleLocale` → `LC_ALL` / `LC_MESSAGES` / `LANG` (ignoring `C`, `POSIX`, `C.UTF-8`) → Python's `locale.getlocale()`; `tr*` → `tr`, anything else → `en`. Restart the gateway after changing the system language.
+- Text is returned under language-neutral keys: `meta.time_semantics_notice`, `operations.side_effect_notice`, `operations.items[].verification_notice`, `policy_snapshot.status_text`, `evidence_gaps.<key>.status_text` / `.detail`, and in exports `coverage.cost_provenance_note` / `.pdf_export_status`. `meta.lang` echoes the language used; `meta.system_lang` reports the detected system language.
+- The legacy Turkish keys (`*_tr`, e.g. `time_semantics_notice_tr`, `status_tr`, `detail_tr`) are still returned, unchanged, whenever the effective language is `tr` (explicit `lang=tr`, or no `lang` on a Turkish system). With English they are left out so English output contains no Turkish text. Clients that relied on the old Turkish default should send `lang=tr`.
 - JSON keys, enum values (`actual`, `estimated`, `included`, `unknown`, `result_returned`, `smart_auto`, …), CSV column names and data from `state.db` never change with the language.
 - If `state.db` exists but cannot be opened or queried (locked, corrupt), every route answers **HTTP 503** with a localized `detail` instead of a bare 500.
 
@@ -139,7 +142,7 @@ The plugin is per profile. If you use several Hermes profiles, install and enabl
 | Menu entry missing | Desktop half still off: Rescan and turn on the switch. |
 | Policy shows `unavailable` | The config could not be read. Deliberately, nothing is guessed. |
 | Costs show "Unknown" ("Bilinmiyor") | The provider/model has no price data. The plugin will not invent a number. |
-| UI in the wrong language | Pick **Türkçe** or **English** in the header's Language selector; **Auto** follows the desktop app language. |
+| UI in the wrong language | Pick **Türkçe** or **English** in the header's Language selector. **Auto** follows the computer's system language (first preferred language on macOS); after changing it, restart the gateway. |
 
 ## Tests
 
@@ -147,8 +150,8 @@ Needs a hermes-agent source checkout (default `~/.hermes/hermes-agent`, override
 
 ```bash
 cd audit-center
-~/.hermes/hermes-agent/.hermes/bin/hermes --run-module unittest discover -s tests   # 14 tests
-node --check desktop/plugin.js && node --test tests/test_desktop_plugin.mjs         # 15 tests
+~/.hermes/hermes-agent/.hermes/bin/hermes --run-module unittest discover -s tests   # 18 tests
+node --check desktop/plugin.js && node --test tests/test_desktop_plugin.mjs         # 21 tests
 hermes plugins validate .
 ```
 
@@ -165,9 +168,10 @@ The backend tests cover:
 - the FastAPI routes
 - mixed billing modes and cost conflicts
 - fail-closed sanitizer, and the absence of a stub router
-- `lang`: the default keeps the legacy Turkish text, `lang=en` gives English notices, reports and error details, CSV headers and enum values stay identical, and an unreadable `state.db` gives a localized HTTP 503
+- `lang`: without it the system language is used (Turkish system → the legacy Turkish text, English system → English), `lang=en` gives English notices, reports and error details, CSV headers and enum values stay identical, and an unreadable `state.db` gives a localized HTTP 503
+- system language detection order, C/POSIX skipping, failures and timeouts, per-process caching, `meta.system_lang` and `GET /locale`
 
-The desktop test checks `desktop/plugin.js` statically against the real Desktop SDK sources (exports, icon names, CSS variables). It then renders the component tree in a Node `vm` with a mock SDK and checks: Turkish/English catalog coverage, the `resolveLang` table, rendering in both languages (no Turkish-only letters in the English render outside fixture data), Auto via `useI18n` and `navigator.language`, persistence in `ctx.storage` / `localStorage`, and that snapshot and export requests carry `lang`. It does not replace checking the live Electron window.
+The desktop test checks `desktop/plugin.js` statically against the real Desktop SDK sources (exports, icon names, CSS variables). It then renders the component tree in a Node `vm` with a mock SDK and checks: Turkish/English catalog coverage, the `resolveLang` table, rendering in both languages (no Turkish-only letters in the English render outside fixture data), Auto following the backend's system language over the app locale (and falling back to `useI18n` / `navigator.language` on an older backend, including re-asking an old backend in the fallback language), the non-blocking `GET /locale` relabel, persistence in `ctx.storage` / `localStorage`, and that snapshot and export requests carry `lang`. It does not replace checking the live Electron window.
 
 ## Limits
 

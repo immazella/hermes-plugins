@@ -433,6 +433,9 @@ function transformForVm(code) {
  * options.appLocale: value of useI18n().locale (undefined → host without useI18n)
  * options.storage:   initial ctx.storage contents (Map-like object) or null for "no ctx.storage"
  * options.localStorage / options.navigatorLanguage / options.i18nProbe: host environment
+ * options.systemLang: system language reported by the backend ('tr' | 'en'): snapshots carry
+ *                    `meta.system_lang` and `GET /locale` answers. Undefined → an older backend
+ *                    (no `system_lang`, no `/locale`, Turkish when the request has no `lang`).
  */
 function loadPlugin(options = {}) {
   const env = {
@@ -479,6 +482,19 @@ function loadPlugin(options = {}) {
     },
   };
 
+  const newBackend = typeof options.systemLang === 'string';
+  /** Snapshot as the mock backend would answer a request with `requestLang` (null = no `lang`). */
+  const snapshotFor = (requestLang) => {
+    const meta = { ...mockSnapshot.meta };
+    if (newBackend) {
+      meta.lang = requestLang || options.systemLang;
+      meta.system_lang = options.systemLang;
+    } else {
+      meta.lang = requestLang || 'tr';
+    }
+    return { ...mockSnapshot, meta };
+  };
+
   const realIconsMap = {};
   for (const iconName of actualIconExports) realIconsMap[iconName] = `${iconName}Icon`;
 
@@ -510,7 +526,7 @@ function loadPlugin(options = {}) {
     useQuery(opts) {
       env.queryCalls.push(opts);
       return {
-        data: mockSnapshot,
+        data: newBackend ? snapshotFor(null) : mockSnapshot,
         isLoading: false,
         isError: false,
         error: null,
@@ -563,6 +579,14 @@ function loadPlugin(options = {}) {
       env.restCalls.push(subPath);
       if (subPath.startsWith('/export')) {
         return { filename: 'hermes-audit-work-all.csv', content: 'record_type,id\ncost_session,sess_1\n' };
+      }
+      if (subPath === '/locale') {
+        if (!newBackend) throw new Error('404 Not Found');
+        return { system_language: options.systemLang };
+      }
+      if (subPath.startsWith('/snapshot')) {
+        const query = subPath.includes('?') ? subPath.slice(subPath.indexOf('?') + 1) : '';
+        return snapshotFor(new URLSearchParams(query).get('lang'));
       }
       return mockSnapshot;
     },
@@ -733,27 +757,36 @@ test('catalog: placeholders match between languages and English has no Turkish l
   }
 });
 
-test('resolveLang: explicit preference wins, auto follows a tr* app locale, everything else is English', () => {
+test('resolveLang(pref, systemLang, appLocale): preference, then system language, then app locale', () => {
   const { resolveLang } = loadPlugin().exports;
   const table = [
-    ['tr', 'en-US', 'tr'],
-    ['en', 'tr-TR', 'en'],
-    ['auto', 'tr', 'tr'],
-    ['auto', 'tr-TR', 'tr'],
-    ['auto', 'TR', 'tr'],
-    ['auto', 'en', 'en'],
-    ['auto', 'en-GB', 'en'],
-    ['auto', 'de-DE', 'en'],
-    ['auto', 'zh-CN', 'en'],
-    ['auto', '', 'en'],
-    ['auto', undefined, 'en'],
-    ['auto', null, 'en'],
-    [undefined, 'tr-TR', 'tr'],
-    ['garbage', 'tr-TR', 'tr'],
-    ['garbage', 'en-US', 'en'],
+    // An explicit preference wins over everything.
+    ['tr', 'en', 'en-US', 'tr'],
+    ['en', 'tr', 'tr-TR', 'en'],
+    // Auto follows the system language reported by the backend, over the app locale.
+    ['auto', 'tr', 'en-US', 'tr'],
+    ['auto', 'en', 'tr-TR', 'en'],
+    ['auto', 'TR', 'en', 'tr'],
+    ['auto', 'tr-TR', 'en', 'tr'],
+    ['auto', 'en-GB', 'tr', 'en'],
+    // No (usable) system language (older backend) → app locale; tr* is Turkish, anything else English.
+    ['auto', undefined, 'tr-TR', 'tr'],
+    ['auto', null, 'tr', 'tr'],
+    ['auto', '', 'TR', 'tr'],
+    ['auto', 'de', 'tr-TR', 'tr'],
+    ['auto', null, 'en-GB', 'en'],
+    ['auto', null, 'de-DE', 'en'],
+    ['auto', null, 'zh-CN', 'en'],
+    ['auto', null, '', 'en'],
+    ['auto', undefined, undefined, 'en'],
+    ['auto', null, null, 'en'],
+    // A missing or invalid preference behaves as Auto.
+    [undefined, 'tr', 'en-US', 'tr'],
+    ['garbage', 'en', 'tr-TR', 'en'],
+    ['garbage', null, 'tr-TR', 'tr'],
   ];
-  for (const [pref, locale, expected] of table) {
-    assert.equal(resolveLang(pref, locale), expected, `resolveLang(${pref}, ${locale})`);
+  for (const [pref, system, locale, expected] of table) {
+    assert.equal(resolveLang(pref, system, locale), expected, `resolveLang(${pref}, ${system}, ${locale})`);
   }
 });
 
@@ -861,7 +894,7 @@ test('English render has no Turkish-only letters outside fixture data, on every 
   }
 });
 
-test('Auto follows useI18n().locale', () => {
+test('Auto on an older backend (no system_lang) follows useI18n().locale', () => {
   const trText = collectText(loadPlugin({ storage: {}, appLocale: 'tr' }).render('costs')).join(' ');
   assert.ok(trText.includes('Maliyetler'));
   const enText = collectText(loadPlugin({ storage: {}, appLocale: 'en' }).render('costs')).join(' ');
@@ -870,11 +903,99 @@ test('Auto follows useI18n().locale', () => {
   assert.ok(deText.includes('Costs'), 'a non-Turkish app locale falls back to English');
 });
 
-test('Auto falls back to navigator.language on hosts without useI18n', () => {
+test('Auto on an older backend falls back to navigator.language on hosts without useI18n', () => {
   const trText = collectText(loadPlugin({ storage: {}, navigatorLanguage: 'tr-TR' }).render('costs')).join(' ');
   assert.ok(trText.includes('Maliyetler'));
   const bare = collectText(loadPlugin({ storage: {} }).render('costs')).join(' ');
   assert.ok(bare.includes('Costs'), 'no locale information at all → English');
+});
+
+test('Auto follows the computer\'s system language from the backend over the app locale', () => {
+  const trText = collectText(loadPlugin({ storage: {}, appLocale: 'en', systemLang: 'tr' }).render('costs')).join(' ');
+  assert.ok(trText.includes('Maliyetler'), 'system tr + app en → Turkish');
+  const enText = collectText(loadPlugin({ storage: {}, appLocale: 'tr', systemLang: 'en' }).render('costs')).join(' ');
+  assert.ok(enText.includes('Costs') && !enText.includes('Maliyetler'), 'system en + app tr → English');
+  // An explicit choice still wins over the system language.
+  const pinned = collectText(loadPlugin({ storage: { language: 'en' }, systemLang: 'tr' }).render('costs')).join(' ');
+  assert.ok(pinned.includes('Costs') && !pinned.includes('Maliyetler'));
+});
+
+test('the Auto option says it follows the computer\'s system language', () => {
+  for (const [lang, phrase] of [['en', /system language/], ['tr', /sistem dili/]]) {
+    const app = loadPlugin({ storage: { language: lang } });
+    const select = findNode(app.render('costs'), (n) => n.props?.['data-testid'] === 'audit-center-language');
+    const auto = Array.from(select.props.children).find((o) => o.props.value === 'auto');
+    assert.match(auto.props.title, phrase, `${lang}: Auto option title`);
+    assert.equal(auto.props.title, app.exports.t(lang, 'lang.autoTitle'));
+    assert.match(app.exports.t(lang, 'lang.title'), phrase, `${lang}: selector title`);
+  }
+});
+
+test('Auto snapshot request leaves lang to the backend and uses meta.system_lang; export sends it', async () => {
+  const app = loadPlugin({ storage: {}, appLocale: 'en', systemLang: 'tr' });
+  const tree = app.render('reports');
+  const query = app.env.queryCalls.at(-1);
+  assert.ok(query.queryKey.includes('auto'), 'Auto queries are keyed by the preference, not a guessed language');
+  const before = app.env.restCalls.length;
+  const result = await query.queryFn();
+  const snapshotCalls = app.env.restCalls.slice(before).filter((p) => p.startsWith('/snapshot'));
+  assert.equal(snapshotCalls.length, 1, 'one request, no extra round trip');
+  assert.doesNotMatch(snapshotCalls[0], /\blang=/, 'no lang: the backend uses the system language');
+  assert.equal(result.meta.lang, 'tr');
+
+  await buttonWithText(tree, 'CSV Olarak Dışa Aktar').props.onClick();
+  const exportCall = app.env.restCalls.find((p) => p.startsWith('/export'));
+  assert.match(exportCall, /\blang=tr\b/, 'export text matches the resolved UI language');
+});
+
+test('Auto on an older backend without system_lang re-asks in the app-locale language once', async () => {
+  const app = loadPlugin({ storage: {}, appLocale: 'en' });
+  app.render('costs');
+  const query = app.env.queryCalls.at(-1);
+  const snapshotCallsSince = (env, start) => env.restCalls.slice(start).filter((p) => p.startsWith('/snapshot'));
+  let before = app.env.restCalls.length;
+  const first = await query.queryFn();
+  let calls = snapshotCallsSince(app.env, before);
+  assert.equal(calls.length, 2, calls.join(' | '));
+  assert.doesNotMatch(calls[0], /\blang=/);
+  assert.match(calls[1], /\blang=en\b/);
+  assert.equal(first.meta.lang, 'en', 'the report text matches the English UI');
+  // Later refreshes ask for the fallback language directly.
+  before = app.env.restCalls.length;
+  await query.queryFn();
+  calls = snapshotCallsSince(app.env, before);
+  assert.equal(calls.length, 1);
+  assert.match(calls[0], /\blang=en\b/);
+
+  // When the old default (Turkish) already matches the app locale, one request is enough.
+  const trApp = loadPlugin({ storage: {}, appLocale: 'tr' });
+  trApp.render('costs');
+  before = trApp.env.restCalls.length;
+  const trResult = await trApp.env.queryCalls.at(-1).queryFn();
+  assert.equal(snapshotCallsSince(trApp.env, before).length, 1);
+  assert.equal(trResult.meta.lang, 'tr');
+});
+
+test('registration asks GET /locale without blocking and relabels Auto entries to the system language', async () => {
+  const app = loadPlugin({ storage: {}, i18nProbe: 'en', systemLang: 'tr' });
+  // Registered synchronously with the app locale first...
+  assert.equal(app.routeContrib.data.title, 'Audit Center');
+  assert.ok(app.env.restCalls.includes('/locale'));
+  await new Promise((resolve) => setImmediate(resolve));
+  // ...then relabelled once the backend reports the system language.
+  assert.ok(app.env.disposed.includes('audit-center.nav'));
+  assert.equal(app.latest('sidebar.nav').data.label, 'Denetim Merkezi');
+
+  // An explicit preference is not relabelled.
+  const pinned = loadPlugin({ storage: { language: 'en' }, i18nProbe: 'en', systemLang: 'tr' });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(pinned.latest('sidebar.nav').data.label, 'Audit Center');
+  assert.ok(!pinned.env.disposed.includes('audit-center.nav'));
+
+  // An older backend without /locale: the error is swallowed and the app-locale labels stay.
+  const old = loadPlugin({ storage: {}, i18nProbe: 'tr' });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(old.latest('sidebar.nav').data.label, 'Denetim Merkezi');
 });
 
 test('the language selector persists to ctx.storage and re-renders in the new language', () => {

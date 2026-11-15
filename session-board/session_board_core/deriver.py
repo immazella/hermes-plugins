@@ -19,11 +19,11 @@ from . import rules
 from .store import Store
 
 _PLAN_DONE = ("completed", "cancelled")
-# Stored activity verbs / group ids: stored identifier / UI maps this text; do not translate.
-_THINK = {"kind": "think", "verb": "düşünüyor", "target": "", "group": "Düşünme"}
-_REPLY = {"kind": "reply", "verb": "yanıt yazıyor", "target": "", "group": "Düşünme"}
-_MODEL_DONE = {"think": "düşündü", "reply": "yanıt yazdı"}
-_REVIEW = {"kind": "review", "verb": "hafıza inceliyor", "target": "", "group": "Hafıza"}
+# Stored activity verbs / group ids (English identifiers; the desktop maps them to the active language).
+_THINK = {"kind": "think", "verb": "thinking", "target": "", "group": "thinking"}
+_REPLY = {"kind": "reply", "verb": "replying", "target": "", "group": "thinking"}
+_MODEL_DONE = {"think": "thought", "reply": "replied"}
+_REVIEW = {"kind": "review", "verb": "reviewing memory", "target": "", "group": "memory"}
 _MODEL_MIN_MS = 500  # shorter thinking/reply spans do not clutter the log
 _MERGE_GAP_S = 2.0   # two thinking/reply spans of the same kind closer than this become one row
 _VAULT_ENV = ("BEYIN_VAULT", "OBSIDIAN_VAULT_PATH")
@@ -123,10 +123,10 @@ class Deriver:
                 card = self.store.update(sid, **fields)
             if card["needs_rewrite"]:
                 return True
-            if card["stage"] == "incelemede":
-                self._set(card, stage="duzeltmede", substate="okunuyor")
+            if card["stage"] == "in-review":
+                self._set(card, stage="fixing", substate="reading")
             else:
-                self._set(card, substate="okunuyor")
+                self._set(card, substate="reading")
             return True
 
     # ── tools ─────────────────────────────────────────────────────────────────────────────────
@@ -232,7 +232,7 @@ class Deriver:
             return
         self.store.update(card["session_id"], activity={**info, "active": True, "at": self.store.now()})
 
-    # ── background memory/skill review (Hafıza group; never touches substate or turn counters) ─────────
+    # ── background memory/skill review (memory group; never touches substate or turn counters) ──────────
     def _review_card(self, session_id: str) -> Optional[dict]:
         if not session_id or self.store.is_subagent(session_id):
             return None
@@ -262,7 +262,7 @@ class Deriver:
             info = self._describe(tool_name, args)
             target = act.label(info, "long")
             self._display(lambda: self.store.update(sid, activity={**_REVIEW, "target": target, "active": True, "at": now}))
-            row_id = self.store.log_activity(sid, {**info, "group": "Hafıza", "at": now})
+            row_id = self.store.log_activity(sid, {**info, "group": "memory", "at": now})
             if tool_call_id:
                 self._calls[tool_call_id] = (row_id, now, sid)
             else:
@@ -294,14 +294,14 @@ class Deriver:
             if started is None:
                 return
             now = self.store.now()
-            # "hafıza incelemesi" is a stored verb / UI maps this text; do not translate
-            self.store.log_activity(sid, {"kind": "review", "verb": "hafıza incelemesi", "target": "", "at": started,
-                                          "group": "Hafıza", "ms": int(round((now - started) * 1000))})
+            # "memory review" is a stored verb the desktop maps to the active language
+            self.store.log_activity(sid, {"kind": "review", "verb": "memory review", "target": "", "at": started,
+                                          "group": "memory", "ms": int(round((now - started) * 1000))})
             current = card.get("activity") or {}
             if current.get("kind") == "review" and current.get("active"):
                 self.store.update(sid, activity={**current, "active": False, "target": ""})
 
-    # ── thinking / reply durations (Düşünme group) ────────────────────────────────────────────────
+    # ── thinking / reply durations (thinking group) ───────────────────────────────────────────────
     def _model_begin(self, session_id: str, kind: str) -> None:
         card = self.store.get(session_id) if session_id else None
         if card is None:
@@ -332,7 +332,7 @@ class Deriver:
                 self.store.update_log(last["id"], ms=int(round((now - float(last["at"])) * 1000)))
                 return
         self.store.log_activity(sid, {"kind": current["kind"], "verb": _MODEL_DONE[current["kind"]], "target": "",
-                                      "at": current["start"], "group": "Düşünme", "ms": int(round(ms))})
+                                      "at": current["start"], "group": "thinking", "ms": int(round(ms))})
 
     def on_thinking(self, session_id: str) -> None:
         """A model call starts (pre_api_request): new stream, thinking."""
@@ -394,11 +394,11 @@ class Deriver:
             turn = self.store.turn(sid)
             if is_write:
                 self.store.set_turn(sid, saw_write=True, saw_test=turn["saw_test"] or self._is_test(tool_name, args or {}))
-                self._set(card, substate="yaziliyor")
+                self._set(card, substate="writing")
             else:
                 self.store.set_turn(sid, saw_read=True)
                 if not turn["saw_write"]:
-                    self._set(card, substate="okunuyor")
+                    self._set(card, substate="reading")
 
     def on_tool_end(self, session_id: str, tool_name: str, args: Optional[dict], result: Any,
                     status: Optional[str] = None, error_message: Optional[str] = None,
@@ -421,7 +421,7 @@ class Deriver:
             if failed:
                 text = " ".join(str(x) for x in (error_message, parsed.get("error"), parsed.get("output")) if x)
                 if self._looks_like_access_error(text):
-                    self._set(card, substate="erisim-bekliyor")
+                    self._set(card, substate="awaiting-access")
 
     def on_text(self, session_id: str) -> None:
         with self._lock:
@@ -434,12 +434,12 @@ class Deriver:
             card = self._card(sid)
             if card is None:
                 return
-            if card["substate"] == "okunuyor" and not self.store.turn(sid)["saw_write"]:
-                self._set(card, substate="okundu-yazilmadi")
+            if card["substate"] == "reading" and not self.store.turn(sid)["saw_write"]:
+                self._set(card, substate="read-not-written")
 
     # ── waiting ───────────────────────────────────────────────────────────────────────────────
     def on_human_input(self, session_id: str, kind: str, request_id: str) -> None:
-        waiting = {"approval": "onay-bekliyor", "sudo": "onay-bekliyor", "clarify": "bilgi-bekliyor"}.get(kind)
+        waiting = {"approval": "awaiting-approval", "sudo": "awaiting-approval", "clarify": "awaiting-info"}.get(kind)
         with self._lock:
             card = self._card(session_id)
             if card is None or waiting is None:
@@ -467,7 +467,7 @@ class Deriver:
             self.store.set_turn(sid, waiting=pending)
             if pending or card["substate"] not in rules.WAITING_SUBSTATES:
                 return
-            self._set(card, substate=prev if prev not in rules.WAITING_SUBSTATES else "okunuyor")
+            self._set(card, substate=prev if prev not in rules.WAITING_SUBSTATES else "reading")
 
     def on_api_error(self, session_id: str, status_code: Any) -> None:
         try:
@@ -479,7 +479,7 @@ class Deriver:
         with self._lock:
             card = self._card(session_id)
             if card is not None:
-                self._set(card, substate="erisim-bekliyor")
+                self._set(card, substate="awaiting-access")
 
     # ── turn end ──────────────────────────────────────────────────────────────────────────────
     def on_turn_end(self, session_id: str) -> None:
@@ -495,15 +495,15 @@ class Deriver:
                 return
             sid = card["session_id"]
             self._texting.difference_update((session_id, sid))
-            if card["substate"] in ("erisim-bekliyor", "bilgi-bekliyor"):
+            if card["substate"] in ("awaiting-access", "awaiting-info"):
                 return
             turn = self.store.turn(sid)
             if turn["saw_write"] and not turn["saw_test"]:
-                self._set(card, substate="yazildi-test-edilmedi")
+                self._set(card, substate="written-not-tested")
             elif turn["saw_test"] and turn["tests_passed"] and rules.auto_done_allowed(card, True):
-                self.store.set_state(sid, stage="bitti", substate="onaylandi", actor="auto", tests_passed=True)
+                self.store.set_state(sid, stage="done", substate="approved", actor="auto", tests_passed=True)
             else:
-                self._set(card, substate="yazildi-incelenmedi")
+                self._set(card, substate="written-not-reviewed")
 
     # ── subagents (never touch the parent card's stage)──────────────────────────────────────────
     def on_subagent_start(self, *, parent_session_id: Optional[str], child_session_id: Optional[str],

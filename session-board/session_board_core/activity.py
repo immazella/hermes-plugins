@@ -1,11 +1,11 @@
-"""Tool call → readable activity ("test yazıyor: test_api.py"), test output → result. Pure; no Hermes dependency.
+"""Tool call → readable activity ("writing tests: test_api.py"), test output → result. Pure; no Hermes dependency.
 
 Privacy: at most the first two (meaningful) words of a command and only the base name of a file are kept; words
 containing ``=`` or token/key/secret/password/bearer/authorization are never written.
 
-Stored identifiers: the ``verb`` strings produced here (e.g. "test yazıyor", "okuyor", "araç: <name>"), the
-``kind`` values and the group ids in ``GROUPS`` are persisted in ``data.db`` and mapped to the active language by
-the desktop UI. They are Turkish data keys — do not translate them.
+Identifiers: the ``verb`` strings produced here (e.g. "writing tests", "reading", "tool: <name>"), the ``kind``
+values and the group ids in ``GROUPS`` are English data keys persisted in ``data.db`` and mapped to the active
+language by the desktop UI. Older Turkish values are migrated once (``migrate``); see ``ids`` for the tables.
 """
 
 from __future__ import annotations
@@ -16,6 +16,8 @@ import posixpath
 import re
 from typing import Any, Optional
 from urllib.parse import urlparse
+
+from . import ids
 
 TARGET_LIMIT = 40
 
@@ -69,26 +71,26 @@ def _name(path: Any) -> str:
 
 
 def edit_verb(path: str) -> str:
-    """File path → stored edit verb (stored identifier / UI maps this text; do not translate)."""
+    """File path → stored edit verb (an identifier; the desktop maps it to the active language)."""
     p = "/" + str(path or "").replace("\\", "/").lstrip("/").lower()
     name = posixpath.basename(p)
     ext = name.rsplit(".", 1)[-1] if "." in name.lstrip(".") else ""
     if (any(seg in p for seg in ("/tests/", "/test/", "/__tests__/")) or name.startswith("test_")
             or re.search(r"_test\.[a-z0-9]+$", name) or re.search(r"\.(test|spec)\.[a-z0-9]+$", name)):
-        return "test yazıyor"
+        return "writing tests"
     if "/docs/" in p and "/plans/" in p:
-        return "plan yazıyor"
+        return "writing plan"
     if ("/docs/" in p and "/specs/" in p) or ("design" in name and ext in _DOC_EXT):
-        return "tasarım yazıyor"
+        return "writing design"
     if ext in _DOC_EXT or name.startswith("readme"):
-        return "doküman yazıyor"
+        return "writing docs"
     if ext in _CONFIG_EXT or name.startswith(".env") or name in ("dockerfile", "makefile", ".gitignore"):
-        return "ayar yazıyor"
+        return "writing config"
     if ext in _UI_EXT:
-        return "arayüz yazıyor"
+        return "writing UI"
     if ext in _CODE_EXT:
-        return "kod yazıyor"
-    return "dosya yazıyor"
+        return "writing code"
+    return "writing file"
 
 
 def _heredoc_delim(text: str, i: int) -> tuple[Optional[str], int]:
@@ -243,11 +245,11 @@ def _git_verb(segment: str) -> Optional[str]:
 
 
 def _command(command: str, test_patterns: list[str]) -> dict:
-    # verbs below are stored identifiers / UI maps this text; do not translate
+    # verbs below are stored identifiers; the desktop maps them to the active language
     segments = _segments(command) or [str(command or "").strip()]
     for seg in segments:
         if any(re.search(p, _mask_quotes(seg)) for p in test_patterns):
-            return {"kind": "test", "verb": "test koşuyor", "target": _head(seg)}
+            return {"kind": "test", "verb": "running tests", "target": _head(seg)}
     # trailing pipe filters (| head, | grep …) and sleep must not hide the real work
     real = [x for x in segments if (x.split() or [""])[0] not in _FILTERS]
     seg = (real or segments)[-1]
@@ -255,59 +257,60 @@ def _command(command: str, test_patterns: list[str]) -> dict:
     verb = _git_verb(seg)
     if verb:
         return {"kind": "git", "verb": verb, "target": verb}
-    for kind, pattern, verb in (("build", _BUILD, "derliyor"), ("install", _INSTALL, "kuruyor"),
-                                ("start", _START, "başlatıyor")):
+    for kind, pattern, verb in (("build", _BUILD, "building"), ("install", _INSTALL, "installing"),
+                                ("start", _START, "starting")):
         if pattern.search(_mask_quotes(seg)):
             return {"kind": kind, "verb": verb, "target": head}
-    return {"kind": "command", "verb": "komut", "target": head}
+    return {"kind": "command", "verb": "command", "target": head}
 
 
 def describe(tool_name: str, args: Optional[dict], test_patterns: list[str]) -> dict:
-    """Tool call → {kind, verb, target}. ``kind``/``verb`` are stored identifiers / UI maps this text; do not translate."""
+    """Tool call → {kind, verb, target}. ``kind``/``verb`` are stored identifiers the desktop maps to its language."""
     args = args if isinstance(args, dict) else {}
     tool = tool_name or ""
     if tool in ("patch", "write_file"):
         path = args.get("path") or args.get("file_path") or ""
         return {"kind": "edit", "verb": edit_verb(path), "target": _name(path)}
     if tool == "read_file":
-        return {"kind": "read", "verb": "okuyor", "target": _name(args.get("path"))}
+        return {"kind": "read", "verb": "reading", "target": _name(args.get("path"))}
     if tool == "search_files":
-        return {"kind": "read", "verb": "arıyor", "target": sanitize(args.get("pattern"))}
+        return {"kind": "read", "verb": "searching", "target": sanitize(args.get("pattern"))}
     if tool == "terminal":
         return _command(str(args.get("command") or ""), test_patterns)
     if tool == "execute_code":
-        return {"kind": "code", "verb": "kod çalıştırıyor", "target": ""}
+        return {"kind": "code", "verb": "running code", "target": ""}
     if tool == "web_search":
-        return {"kind": "web", "verb": "araştırıyor", "target": sanitize(args.get("query"))}
+        return {"kind": "web", "verb": "researching", "target": sanitize(args.get("query"))}
     if tool == "web_extract":
         urls = args.get("urls") or []
         host = (urlparse(str(urls[0])).hostname or "") if urls else ""
-        return {"kind": "web", "verb": "sayfa okuyor", "target": host}
+        return {"kind": "web", "verb": "reading page", "target": host}
     if tool.startswith("browser"):
-        return {"kind": "browser", "verb": "tarayıcıda", "target": ""}
+        return {"kind": "browser", "verb": "in browser", "target": ""}
     if tool == "delegate_task":
-        return {"kind": "delegate", "verb": "alt ajan başlatıyor", "target": ""}
+        return {"kind": "delegate", "verb": "starting subagent", "target": ""}
     if tool == "clarify":
-        return {"kind": "ask", "verb": "soru soruyor", "target": ""}
+        return {"kind": "ask", "verb": "asking", "target": ""}
     if tool == "skill_view":
-        return {"kind": "skill", "verb": "skill okuyor", "target": sanitize(args.get("name"))}
+        return {"kind": "skill", "verb": "reading skill", "target": sanitize(args.get("name"))}
     if tool == "todo_list":
-        return {"kind": "plan", "verb": "plan güncelliyor", "target": ""}
+        return {"kind": "plan", "verb": "updating plan", "target": ""}
     if tool == "vision_analyze":
-        return {"kind": "read", "verb": "görsel inceliyor", "target": ""}
+        return {"kind": "read", "verb": "viewing image", "target": ""}
     if tool.startswith("session_"):
-        return {"kind": "board", "verb": "pano güncelliyor", "target": sanitize(args.get("substate") or "")}
+        substate = ids.normalize_substate(args.get("substate") or "")  # an old Turkish id is logged in English
+        return {"kind": "board", "verb": "updating board", "target": sanitize(substate)}
     if tool == "skill_manage":
         ops = args.get("operations") or []
         name = ops[0].get("name") if ops and isinstance(ops[0], dict) else args.get("name")
-        return {"kind": "memory", "verb": "skill güncelliyor", "target": sanitize(name or "")}
+        return {"kind": "memory", "verb": "updating skill", "target": sanitize(name or "")}
     if tool in ("memory", "context_notes"):
-        return {"kind": "memory", "verb": "hafıza yazıyor", "target": ""}
+        return {"kind": "memory", "verb": "writing memory", "target": ""}
     if tool == "tool_call":
         calls = args.get("calls") or []
         if calls and isinstance(calls[0], dict):
             return describe(str(calls[0].get("name") or ""), calls[0].get("arguments") or {}, test_patterns)
-    return {"kind": "tool", "verb": f"araç: {tool}", "target": ""}
+    return {"kind": "tool", "verb": f"tool: {tool}", "target": ""}
 
 
 def _ints(pattern: str, text: str) -> int:
@@ -365,11 +368,10 @@ def label(activity: Optional[dict], mode: str = "short") -> str:
 
 
 # ── action groups (badge tooltip) ─────────────────────────────────────────────────────────────
-# Group ids are stored identifiers (activity_log.grp) / UI maps this text; do not translate.
-# Okuma=Reading, Kod=Code, Sınama=Tests (writing), Test=Test runs, Belge=Docs, Git, Commit, Derleme=Build,
-# Çalıştırma=Run, Web, Görsel=Images, Düşünme=Thinking, Plan, Soru=Questions, Ajan=Agents, Hafıza=Memory, Diğer=Other.
-GROUPS = ("Okuma", "Kod", "Sınama", "Test", "Belge", "Git", "Commit", "Derleme", "Çalıştırma", "Web", "Görsel",
-          "Düşünme", "Plan", "Soru", "Ajan", "Hafıza", "Diğer")
+# Group ids are stored identifiers (activity_log.grp); the desktop maps them to the active language.
+# specs = writing tests, test = running tests, image = looking at images, agent = subagents.
+GROUPS = ("read", "code", "specs", "test", "docs", "git", "commit", "build", "run", "web", "image",
+          "thinking", "plan", "ask", "agent", "memory", "other")
 _GIT_LOOK = {"status", "log", "diff", "show", "branch", "blame", "remote", "config", "describe", "shortlog",
              "reflog", "ls-files", "rev-parse", "grep", "check-ignore", "worktree"}
 _LISTING = {"ls", "find", "tree", "fd", "rg", "pwd", "du", "stat"}
@@ -399,49 +401,49 @@ def group_for(info: Optional[dict], tool_name: str = "", args: Optional[dict] = 
     target = str(info.get("target") or "")
     args = args or {}
     if kind in ("think", "reply"):
-        return "Düşünme"
+        return "thinking"
     if kind == "review":
-        return "Hafıza"
+        return "memory"
     if kind == "edit":
         if _under(args.get("path") or args.get("file_path") or "", vault_roots):
-            return "Hafıza"
-        if verb == "test yazıyor":
-            return "Sınama"
-        if verb in ("doküman yazıyor", "tasarım yazıyor", "plan yazıyor"):
-            return "Belge"
-        return "Kod"
+            return "memory"
+        if verb == "writing tests":
+            return "specs"
+        if verb in ("writing docs", "writing design", "writing plan"):
+            return "docs"
+        return "code"
     if kind == "read":
-        return "Görsel" if verb == "görsel inceliyor" else "Okuma"
+        return "image" if verb == "viewing image" else "read"
     if kind == "test":
-        return "Test"
+        return "test"
     if kind == "git":
         sub = verb.split()[1] if len(verb.split()) > 1 else ""
-        return "Git" if sub in _GIT_LOOK else "Commit"
+        return "git" if sub in _GIT_LOOK else "commit"
     if kind in ("build", "install", "start"):
-        return "Derleme"
+        return "build"
     if kind == "command":
         if "beyin.py" in target or "beyin.py" in str(args.get("command") or ""):
-            return "Hafıza"
-        return "Okuma" if target.split()[:1] and target.split()[0] in _LISTING else "Çalıştırma"
+            return "memory"
+        return "read" if target.split()[:1] and target.split()[0] in _LISTING else "run"
     if kind == "code":
-        return "Çalıştırma"
+        return "run"
     if kind in ("web", "browser"):
-        return "Web"
+        return "web"
     if kind in ("plan", "skill", "board"):
-        return "Plan"
+        return "plan"
     if kind == "ask":
-        return "Soru"
+        return "ask"
     if kind == "delegate":
-        return "Ajan"
+        return "agent"
     if kind == "memory":
-        return "Hafıza"
-    if kind == "tool":  # old rows: "araç: <name>"
+        return "memory"
+    if kind == "tool":  # "tool: <name>"
         name = verb.split(":", 1)[-1].strip() if ":" in verb else tool_name
         if name.startswith(_BOARD_TOOLS_PREFIX):
-            return "Plan"
+            return "plan"
         if name in _MEMORY_TOOLS:
-            return "Hafıza"
-    return "Diğer"
+            return "memory"
+    return "other"
 
 
 def line_delta(tool_name: str, args: Optional[dict]) -> Optional[tuple[int, int]]:
@@ -493,13 +495,13 @@ def outcome(status: Optional[str], parsed: Optional[dict]) -> Optional[bool]:
 
 
 def _item_text(e: dict) -> str:
-    # 'arama: ' / 'pano: ' prefixes are stored-format text the UI maps; do not translate
+    # 'search: ' / 'board: ' prefixes are a fixed format the desktop maps to the active language
     verb = str(e.get("verb") or "")
     target = str(e.get("target") or "")
-    if verb == "arıyor":
-        return f"arama: {target}" if target else verb
+    if verb == "searching":
+        return f"search: {target}" if target else verb
     if e.get("kind") == "board":
-        return f"pano: {target}" if target else verb
+        return f"board: {target}" if target else verb
     if e.get("kind") == "think" and target:  # short thinking snippet (from state.db, added by /board)
         return target
     if e.get("kind") in ("think", "reply", "git", "review"):

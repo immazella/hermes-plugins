@@ -6,7 +6,7 @@ Source: the user's specification (session = unit; badge + Kanban page) + the dec
 - Backend `dashboard/plugin_api.py` + `dashboard/manifest.json` (Hermes only mounts what is under `dashboard/`;
   `web_server_dashboard.py::_safe_plugin_api_relpath`).
 - Route `/session-board`, sidebar label `Kanban` (the built-in Kanban plugin uses `/kanban`).
-- Turn end with writes + no tests → `yapay-zekada|duzeltmede / yazildi-test-edilmedi`; the card only moves to review
+- Turn end with writes + no tests → `with-ai|fixing / written-not-tested`; the card only moves to review
   once tests run, or by hand.
 - The user restarts the gateway by hand.
 
@@ -35,21 +35,21 @@ Source: the user's specification (session = unit; badge + Kanban page) + the dec
 - A card is only opened by `pre_llm_call` and only while `parent_session_id` is empty (subagent sessions open no
   card; they are listed under the parent card — see `docs/superpowers/specs/2026-11-15-subagents-design.md`).
 - Unclassified = `delegation/risk/verification` empty. The badge shows a faded "unclassified"; the derived state is
-  visible in the tooltip. Sessions without a card sit in the `fikir` column on the board, unclassified.
-- Turn start (user message): stage active (`yapay-zekada`, or `duzeltmede` when fixing), substate `okunuyor`.
-- The `incelemede → duzeltmede` transition (derived or manual) does `rounds += 1`. `rounds >= 3` → `fikir` +
-  `needs_rewrite` ("kriter yeniden yazılmalı", criteria must be rewritten); `session_define` or a manual change
+  visible in the tooltip. Sessions without a card sit in the `idea` column on the board, unclassified.
+- Turn start (user message): stage active (`with-ai`, or `fixing` in a correction round), substate `reading`.
+- The `in-review → fixing` transition (derived or manual) does `rounds += 1`. `rounds >= 3` → `idea` +
+  `needs_rewrite` ("acceptance criteria must be rewritten"); `session_define` or a manual change
   lifts the lock.
-- `okundu-yazilmadi`: the first text stream after reading (`on_stream_delta kind=text` / `on_interim_message`),
+- `read-not-written`: the first text stream after reading (`on_stream_delta kind=text` / `on_interim_message`),
   while nothing has been written yet.
-- `bilgi-bekliyor`: `clarify` (`on_human_input_request kind=clarify`) or the agent tool. No question-mark heuristic
+- `awaiting-info`: `clarify` (`on_human_input_request kind=clarify`) or the agent tool. No question-mark heuristic
   on the text.
-- `onay-bekliyor`: `on_human_input_request kind=approval|sudo`; returns to the previous substate once resolved.
-- `erisim-bekliyor`: `api_request_error` 401/403 or an auth/key pattern in a tool result; the next tool call
+- `awaiting-approval`: `on_human_input_request kind=approval|sudo`; returns to the previous substate once resolved.
+- `awaiting-access`: `api_request_error` 401/403 or an auth/key pattern in a tool result; the next tool call
   overrides it, the waiting state is kept at turn end.
 - Test = a list of command patterns (configurable); `exit_code == 0` → passed.
-- Manual `bitti` (drag / menu) = user approval. The agent tool may set `onaylandi` only when the automatic condition
-  holds (risk dusuk + verification test + tests passed in this turn).
+- Manual `done` (drag / menu) = user approval. The agent tool may set `approved` only when the automatic condition
+  holds (risk low + verification test + tests passed in this turn).
 - The WIP limit does not reject; it turns the column header to the warning colour (when exceeded: count > limit).
 - Settings live in the SQLite `settings` table; the desktop settings page writes them via `ctx.rest`.
 - Archived sessions: `session.list` already excludes them; with "Show archived" on, archived sessions that have a

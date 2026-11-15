@@ -8,7 +8,8 @@ Covers all required verification areas from TASK.md:
 5. Filters (`days`, `source`, `model`, `tool_name`, `cost_status`, `outcome`, `limit`, `offset`) and truthful time-selection semantics metadata.
 6. Profile isolation (`HERMES_HOME` / `set_hermes_home_override` switches profile cleanly with no cross-profile caching).
 7. Export allowlist (no raw prompts, arguments, outputs, secrets, emails, or filesystem paths) and CSV formula injection protection.
-8. Language (`lang`): the default keeps the legacy Turkish text, `lang=en` gives English report/notice/error text,
+8. Language (`lang`): a request without `lang` uses the computer's system language (`system_language()`, pinned in
+   these tests), `lang=tr` keeps the legacy Turkish text, `lang=en` gives English report/notice/error text,
    and JSON keys, enum values and CSV column keys never change.
 """
 
@@ -144,7 +145,12 @@ class AuditCenterBackendTests(unittest.TestCase):
             os.environ["HERMES_HOME"] = self._orig_hermes_home
         self._tmpdir.cleanup()
 
-    def _import_plugin_api(self):
+    def _import_plugin_api(self, system_lang: "str | None" = "tr"):
+        """Load a fresh copy of `plugin_api.py`.
+
+        `system_lang` pins the detected system language (`system_language()`) so results do not depend on
+        the machine running the tests; pass None to keep the real detector.
+        """
         import importlib.util
 
         plugin_api_path = (
@@ -154,6 +160,8 @@ class AuditCenterBackendTests(unittest.TestCase):
         assert spec is not None and spec.loader is not None
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
+        if system_lang is not None:
+            mod.system_language = lambda refresh=False: system_lang
         return mod
 
     def test_1_cost_and_token_aggregation_no_double_count_and_reasoning_separate(self) -> None:
@@ -1240,13 +1248,14 @@ class AuditCenterBackendTests(unittest.TestCase):
             )
             conn.commit()
 
-    def test_11_default_language_keeps_legacy_turkish_text(self) -> None:
-        """Without `lang` the legacy `*_tr` fields carry the same Turkish text as before."""
+    def test_11_default_language_on_a_turkish_system_keeps_legacy_turkish_text(self) -> None:
+        """System language tr: without `lang` the legacy `*_tr` fields carry the same Turkish text as before."""
         self._seed_ascii_fixture()
-        api = self._import_plugin_api()
+        api = self._import_plugin_api(system_lang="tr")
         snap = api.build_audit_snapshot(days=0)
 
         self.assertEqual(snap["meta"]["lang"], "tr")
+        self.assertEqual(snap["meta"]["system_lang"], "tr")
         self.assertEqual(snap["meta"]["time_semantics_notice_tr"], api.TIME_SEMANTICS_NOTICE_TR)
         self.assertEqual(snap["meta"]["time_semantics_notice"], api.TIME_SEMANTICS_NOTICE_TR)
         self.assertEqual(snap["operations"]["side_effect_notice_tr"], api.SIDE_EFFECT_NOTICE_TR)
@@ -1266,7 +1275,8 @@ class AuditCenterBackendTests(unittest.TestCase):
         self.assertEqual(coverage["lang"], "tr")
         self.assertTrue(coverage["cost_provenance_note_tr"].startswith("actual_cost_usd sağlayıcı"))
         self.assertTrue(coverage["pdf_export_status_tr"].startswith("PDF dışa aktarma"))
-        # Explicit `lang=tr` (and unrecognised values) give exactly the default output.
+        # Explicit `lang=tr` (and unrecognised values, which fall back to the system language) give exactly
+        # the default output.
         def without_clock(doc):
             doc = json.loads(json.dumps(doc))
             doc["meta"].pop("generated_at", None)
@@ -1283,7 +1293,7 @@ class AuditCenterBackendTests(unittest.TestCase):
         api = self._import_plugin_api()
         turkish = re.compile("[ğüşıöçİĞÜŞÖÇ]")
 
-        snap_tr = api.build_audit_snapshot(days=0)
+        snap_tr = api.build_audit_snapshot(days=0, lang="tr")
         snap_en = api.build_audit_snapshot(days=0, lang="en")
         self.assertEqual(snap_en["meta"]["lang"], "en")
         self.assertTrue(snap_en["meta"]["time_semantics_notice"].startswith("The date range filter"))
@@ -1308,7 +1318,7 @@ class AuditCenterBackendTests(unittest.TestCase):
 
         # CSV headers are machine column keys: identical in every language.
         for section in ("all", "costs", "operations", "approvals"):
-            csv_tr = api.build_export_payload(export_format="csv", section=section, days=0)
+            csv_tr = api.build_export_payload(export_format="csv", section=section, days=0, lang="tr")
             csv_en = api.build_export_payload(export_format="csv", section=section, days=0, lang="en")
             header_tr = next(csv.reader(io.StringIO(csv_tr["content"])), [])
             header_en = next(csv.reader(io.StringIO(csv_en["content"])), [])
@@ -1318,7 +1328,10 @@ class AuditCenterBackendTests(unittest.TestCase):
         self.assertEqual(next(csv.reader(io.StringIO(csv_tr["content"])))[0], "operation_id")
 
     def test_13_routes_accept_lang_and_localize_error_details(self) -> None:
-        """Routes take `?lang=`; an unreadable state.db gives HTTP 503 with a localized detail."""
+        """Routes take `?lang=`; an unreadable state.db gives HTTP 503 with a localized detail.
+
+        The system language is pinned to Turkish, so requests without `lang` answer in Turkish.
+        """
         try:
             from fastapi import FastAPI
             from fastapi.testclient import TestClient
@@ -1355,14 +1368,181 @@ class AuditCenterBackendTests(unittest.TestCase):
             )
 
     def test_14_text_catalogs_have_matching_keys(self) -> None:
-        """Every generated-text key exists in both languages; normalize_lang maps inputs to tr|en."""
-        api = self._import_plugin_api()
-        self.assertEqual(set(api._TEXTS["tr"]), set(api._TEXTS["en"]))
-        for lang, expected in (
-            (None, "tr"), ("", "tr"), ("tr", "tr"), ("tr-TR", "tr"), ("en", "en"),
-            ("EN", "en"), ("en_US", "en"), ("de", "tr"), (123, "tr"),
-        ):
-            self.assertEqual(api.normalize_lang(lang), expected, lang)
+        """Every generated-text key exists in both languages; normalize_lang maps inputs to tr|en.
+
+        A missing or unrecognised value resolves to the system language.
+        """
+        for system in ("tr", "en"):
+            api = self._import_plugin_api(system_lang=system)
+            self.assertEqual(set(api._TEXTS["tr"]), set(api._TEXTS["en"]))
+            for lang, expected in (
+                (None, system), ("", system), ("tr", "tr"), ("tr-TR", "tr"), ("en", "en"),
+                ("EN", "en"), ("en_US", "en"), ("de", system), (123, system),
+            ):
+                self.assertEqual(api.normalize_lang(lang), expected, (system, lang))
+
+    def test_15_default_language_on_an_english_system_is_english(self) -> None:
+        """System language en: a request without `lang` gets English text and no `*_tr` keys."""
+        try:
+            from fastapi import FastAPI
+            from fastapi.testclient import TestClient
+        except ImportError:
+            self.skipTest("FastAPI TestClient not available in this interpreter")
+        import re
+
+        self._seed_ascii_fixture()
+        api = self._import_plugin_api(system_lang="en")
+        turkish = re.compile("[ğüşıöçİĞÜŞÖÇ]")
+
+        snap = api.build_audit_snapshot(days=0)
+        self.assertEqual(snap["meta"]["lang"], "en")
+        self.assertEqual(snap["meta"]["system_lang"], "en")
+        self.assertTrue(snap["meta"]["time_semantics_notice"].startswith("The date range filter"))
+        self.assertNotIn("time_semantics_notice_tr", snap["meta"])
+        self.assertNotIn("side_effect_notice_tr", snap["operations"])
+        self.assertNotIn("status_tr", snap["approvals"]["evidence_gaps"]["actor_identity"])
+        self.assertIsNone(turkish.search(json.dumps(snap, ensure_ascii=False)))
+        coverage = json.loads(api.build_export_payload(export_format="json", days=0)["content"])[
+            "coverage_and_limitations"
+        ]
+        self.assertEqual(coverage["lang"], "en")
+        self.assertNotIn("cost_provenance_note_tr", coverage)
+
+        # Explicit `lang=tr` still gives Turkish (with the legacy keys); system_lang still reports en.
+        snap_tr = api.build_audit_snapshot(days=0, lang="tr")
+        self.assertEqual(snap_tr["meta"]["lang"], "tr")
+        self.assertEqual(snap_tr["meta"]["system_lang"], "en")
+        self.assertEqual(snap_tr["meta"]["time_semantics_notice_tr"], api.TIME_SEMANTICS_NOTICE_TR)
+
+        # CSV for a given lang is byte-identical whichever way the lang was chosen.
+        for section in ("all", "costs", "operations", "approvals"):
+            implicit = api.build_export_payload(export_format="csv", section=section, days=0)["content"]
+            explicit = api.build_export_payload(export_format="csv", section=section, days=0, lang="en")["content"]
+            self.assertEqual(implicit, explicit, section)
+
+        app = FastAPI()
+        app.include_router(api.router, prefix="/api/plugins/audit-center")
+        client = TestClient(app)
+        base = "/api/plugins/audit-center"
+        resp = client.get(f"{base}/snapshot?days=0")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["meta"]["lang"], "en")
+        self.assertEqual(resp.json()["meta"]["system_lang"], "en")
+        resp = client.get(f"{base}/locale")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json(), {"system_language": "en"})
+
+        (self.profile_dir / "state.db").write_bytes(b"this is not an sqlite database" * 64)
+        resp = client.get(f"{base}/snapshot?days=0")
+        self.assertEqual(resp.status_code, 503)
+        self.assertEqual(resp.json()["detail"], api._TEXTS["en"]["error_db_unreadable"])
+
+    def test_16_detect_system_language_sources_and_order(self) -> None:
+        """macOS AppleLanguages → AppleLocale → LC_ALL/LC_MESSAGES/LANG (no C/POSIX) → locale.getlocale()."""
+        import subprocess
+
+        api = self._import_plugin_api(system_lang=None)
+        no_locale = lambda: (None, None)  # noqa: E731
+
+        def runner_for(outputs):
+            calls = []
+
+            def runner(args, timeout):
+                calls.append((tuple(args), timeout))
+                value = outputs.get(args[-1])
+                if isinstance(value, BaseException):
+                    raise value
+                if value is None:
+                    raise subprocess.CalledProcessError(1, args)
+                return value
+
+            return runner, calls
+
+        def detect(outputs, environ=None, getlocale=no_locale, platform="darwin"):
+            runner, calls = runner_for(outputs)
+            lang = api.detect_system_language(
+                runner=runner, environ=environ or {}, getlocale=getlocale, platform=platform
+            )
+            return lang, calls
+
+        # First AppleLanguages entry wins (quoted and unquoted plist output).
+        lang, calls = detect({"AppleLanguages": '(\n    "tr-TR",\n    "en-US"\n)\n', "AppleLocale": "en_US"})
+        self.assertEqual(lang, "tr")
+        self.assertEqual(calls, [(("defaults", "read", "-g", "AppleLanguages"), 2)])
+        self.assertEqual(detect({"AppleLanguages": '(\n    "en-TR",\n    "tr-TR"\n)'})[0], "en")
+        self.assertEqual(detect({"AppleLanguages": "(\n    tr,\n    en\n)"})[0], "tr")
+        self.assertEqual(detect({"AppleLanguages": '(\n    "de-DE"\n)'})[0], "en")
+        # Missing/empty AppleLanguages → AppleLocale.
+        self.assertEqual(detect({"AppleLocale": "tr_TR\n"})[0], "tr")
+        self.assertEqual(detect({"AppleLanguages": "(\n)\n", "AppleLocale": "tr_TR"})[0], "tr")
+        self.assertEqual(detect({"AppleLocale": "en_TR"})[0], "en")
+        # `defaults` failing, timing out or missing → environment variables, skipping C/POSIX values.
+        failures = {
+            "AppleLanguages": subprocess.TimeoutExpired(["defaults"], 2),
+            "AppleLocale": FileNotFoundError("defaults"),
+        }
+        self.assertEqual(detect(failures, environ={"LANG": "tr_TR.UTF-8"})[0], "tr")
+        self.assertEqual(
+            detect(failures, environ={"LC_ALL": "C", "LC_MESSAGES": "POSIX", "LANG": "tr_TR.UTF-8"})[0], "tr"
+        )
+        self.assertEqual(detect(failures, environ={"LC_ALL": "C.UTF-8", "LANG": "en_US.UTF-8"})[0], "en")
+        self.assertEqual(detect(failures, environ={"LC_ALL": "en_US.UTF-8", "LANG": "tr_TR.UTF-8"})[0], "en")
+        self.assertEqual(detect(failures, environ={"LC_MESSAGES": "tr_TR", "LANG": "en_US"})[0], "tr")
+        # Nothing usable in the environment → Python's locale.
+        self.assertEqual(
+            detect(failures, environ={"LANG": "C"}, getlocale=lambda: ("tr_TR", "UTF-8"))[0], "tr"
+        )
+        self.assertEqual(detect({}, getlocale=lambda: ("en_US", "UTF-8"))[0], "en")
+        # No information at all, or getlocale raising → English; never raises.
+        self.assertEqual(detect({})[0], "en")
+
+        def broken_getlocale():
+            raise ValueError("unknown locale")
+
+        self.assertEqual(detect({}, environ={"LANG": "POSIX"}, getlocale=broken_getlocale)[0], "en")
+        self.assertEqual(detect({"AppleLanguages": RuntimeError("boom")}, environ={"LANG": "tr"})[0], "tr")
+        # Not macOS: `defaults` is never run.
+        lang, calls = detect({"AppleLanguages": '("tr-TR")'}, environ={"LANG": "en_US.UTF-8"}, platform="linux")
+        self.assertEqual((lang, calls), ("en", []))
+
+    def test_17_system_language_is_cached_per_process(self) -> None:
+        """`system_language()` detects once, `refresh=True` detects again, and a failing detector gives en."""
+        api = self._import_plugin_api(system_lang=None)
+        with unittest.mock.patch.object(api, "detect_system_language", return_value="tr") as detector:
+            self.assertEqual(api.system_language(), "tr")
+            self.assertEqual(api.system_language(), "tr")
+            self.assertEqual(detector.call_count, 1)
+            detector.return_value = "en"
+            self.assertEqual(api.system_language(refresh=True), "en")
+            self.assertEqual(api.system_language(), "en")
+            self.assertEqual(detector.call_count, 2)
+        with unittest.mock.patch.object(api, "detect_system_language", side_effect=RuntimeError("x")):
+            self.assertEqual(api.system_language(refresh=True), "en")
+        # The real detector on this machine answers tr or en.
+        self.assertIn(api.system_language(refresh=True), ("tr", "en"))
+
+    def test_18_snapshot_meta_and_locale_route_report_the_system_language(self) -> None:
+        """Every snapshot (also an empty one) carries `meta.system_lang`; `GET /locale` returns it."""
+        try:
+            from fastapi import FastAPI
+            from fastapi.testclient import TestClient
+        except ImportError:
+            self.skipTest("FastAPI TestClient not available in this interpreter")
+
+        api = self._import_plugin_api(system_lang="tr")
+        empty = api.build_audit_snapshot(days=0, lang="en")  # no state.db yet
+        self.assertFalse(empty["meta"]["db_exists"])
+        self.assertEqual((empty["meta"]["lang"], empty["meta"]["system_lang"]), ("en", "tr"))
+
+        app = FastAPI()
+        app.include_router(api.router, prefix="/api/plugins/audit-center")
+        client = TestClient(app)
+        resp = client.get("/api/plugins/audit-center/locale")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json(), {"system_language": "tr"})
+        for route in ("costs", "operations", "approvals"):
+            meta = client.get(f"/api/plugins/audit-center/{route}?days=0").json()["meta"]
+            self.assertEqual((meta["lang"], meta["system_lang"]), ("tr", "tr"), route)
 
 
 if __name__ == "__main__":

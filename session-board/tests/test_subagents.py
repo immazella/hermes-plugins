@@ -198,12 +198,12 @@ class HookSubagents(unittest.TestCase):
 
     def test_child_tool_call_updates_row_not_parent_card(self):
         self.hooks["pre_llm_call"](session_id="p1")
-        self.store.update("p1", stage="incelemede", substate="yazildi-incelenmedi")
+        self.store.update("p1", stage="in-review", substate="written-not-reviewed")
         self.start()
         self.hooks["pre_tool_call"](session_id="c1", tool_name="terminal", args={"command": "ls"})
         self.assertIsNone(self.store.get("c1"))
-        self.assertEqual(self.store.get("p1")["substate"], "yazildi-incelenmedi")
-        self.assertEqual(self.store.subagents_for(["p1"])["p1"][0]["last_tool"], "komut: ls")
+        self.assertEqual(self.store.get("p1")["substate"], "written-not-reviewed")
+        self.assertEqual(self.store.subagents_for(["p1"])["p1"][0]["last_tool"], "command: ls")
 
 
 if __name__ == "__main__":

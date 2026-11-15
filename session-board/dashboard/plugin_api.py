@@ -4,8 +4,13 @@ The single source of truth is the SQLite database shared with the agent side
 (``plugin-data/session-board/data.db``). Session content is never touched; ``state.db`` is opened read-only for
 metadata only (title, model, folder, archived flag).
 
+Identifiers (stage / substate / labels) are English; request bodies may still carry the old Turkish ids, which are
+normalized (``session_board_core.ids``). Responses are always English.
+
 Settings (``GET/PUT /settings``, also returned by ``/board``) include ``language`` (``auto|tr|en``) for the desktop
-UI. Error ``detail`` strings are passed through verbatim; the desktop maps known rule rejections to its language.
+UI. ``/board`` and ``GET/PUT /settings`` also carry a top-level ``system_language`` (``tr|en``, the computer's
+system language) that the desktop uses when ``language`` is ``auto``. Error ``detail`` strings are canonical English;
+the desktop maps known rule rejections to its language.
 """
 
 from __future__ import annotations
@@ -42,6 +47,7 @@ rules = core("rules")
 runtime = core("runtime")
 backfill = core("backfill")
 activity = core("activity")
+locale_detect = core("locale_detect")
 router = APIRouter()
 
 
@@ -183,7 +189,8 @@ async def board(body: dict = Body(default={})) -> dict[str, Any]:
     meta = _session_meta(sorted(set(ids) | {a["id"] for a in archived}))
     return {"cards": cards, "meta": meta, "archived": archived, "settings": settings,
             "subagents": _subagents(store, ids),
-            "counts": {stage: store.count_stage(stage) for stage in rules.STAGES}, "now": now}
+            "counts": {stage: store.count_stage(stage) for stage in rules.STAGES}, "now": now,
+            "system_language": locale_detect.system_language()}
 
 
 @router.post("/cards/{session_id}/stage")
@@ -204,7 +211,7 @@ async def set_labels(session_id: str, body: dict = Body(...)) -> dict:
 
 @router.get("/settings")
 async def get_settings() -> dict:
-    return {"settings": runtime.get_store().settings()}
+    return {"settings": runtime.get_store().settings(), "system_language": locale_detect.system_language()}
 
 
 @router.put("/settings")
@@ -212,4 +219,4 @@ async def put_settings(body: dict = Body(...)) -> dict:
     settings, err = runtime.get_store().set_settings(body)
     if err:
         raise HTTPException(status_code=422, detail=err)
-    return {"settings": settings}
+    return {"settings": settings, "system_language": locale_detect.system_language()}

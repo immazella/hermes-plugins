@@ -1,4 +1,4 @@
-"""activity: araç + argüman → fiil/hedef; test çıktısı ayrıştırma; gizli bilgi maskeleme."""
+"""activity: tool + arguments → verb/target; test output parsing; secret masking."""
 
 import os
 import sys
@@ -19,14 +19,14 @@ def d(tool, **args):
 class EditVerb(unittest.TestCase):
     def test_table(self):
         cases = {
-            "tests/test_api.py": "test yazıyor", "pkg/foo_test.py": "test yazıyor", "src/a.test.ts": "test yazıyor",
-            "src/b.spec.js": "test yazıyor", "web/__tests__/c.js": "test yazıyor", "test_x.py": "test yazıyor",
-            "docs/superpowers/plans/p.md": "plan yazıyor", "docs/x/specs/d.md": "tasarım yazıyor",
-            "notes/ui-design.md": "tasarım yazıyor", "README.md": "doküman yazıyor", "a/notes.txt": "doküman yazıyor",
-            "conf/a.yaml": "ayar yazıyor", ".env.local": "ayar yazıyor", "Dockerfile": "ayar yazıyor",
-            "pyproject.toml": "ayar yazıyor", "web/x.css": "arayüz yazıyor", "web/i.svg": "arayüz yazıyor",
-            "app/x.py": "kod yazıyor", "desktop/plugin.js": "kod yazıyor", "a/b.tsx": "kod yazıyor",
-            "data/x.bin": "dosya yazıyor",
+            "tests/test_api.py": "writing tests", "pkg/foo_test.py": "writing tests", "src/a.test.ts": "writing tests",
+            "src/b.spec.js": "writing tests", "web/__tests__/c.js": "writing tests", "test_x.py": "writing tests",
+            "docs/superpowers/plans/p.md": "writing plan", "docs/x/specs/d.md": "writing design",
+            "notes/ui-design.md": "writing design", "README.md": "writing docs", "a/notes.txt": "writing docs",
+            "conf/a.yaml": "writing config", ".env.local": "writing config", "Dockerfile": "writing config",
+            "pyproject.toml": "writing config", "web/x.css": "writing UI", "web/i.svg": "writing UI",
+            "app/x.py": "writing code", "desktop/plugin.js": "writing code", "a/b.tsx": "writing code",
+            "data/x.bin": "writing file",
         }
         for path, verb in cases.items():
             self.assertEqual(act.edit_verb(path), verb, path)
@@ -35,22 +35,22 @@ class EditVerb(unittest.TestCase):
 class Describe(unittest.TestCase):
     def test_edit_tools_use_basename_target(self):
         self.assertEqual(d("patch", path="/Users/x/repo/tests/test_api.py", old_string="a", new_string="b"),
-                         {"kind": "edit", "verb": "test yazıyor", "target": "test_api.py"})
-        self.assertEqual(d("write_file", path="docs/README.md", content="x")["verb"], "doküman yazıyor")
+                         {"kind": "edit", "verb": "writing tests", "target": "test_api.py"})
+        self.assertEqual(d("write_file", path="docs/README.md", content="x")["verb"], "writing docs")
 
     def test_read_and_search(self):
-        self.assertEqual(d("read_file", path="/a/b/store.py"), {"kind": "read", "verb": "okuyor", "target": "store.py"})
-        self.assertEqual(d("search_files", pattern="def subagent"), {"kind": "read", "verb": "arıyor",
+        self.assertEqual(d("read_file", path="/a/b/store.py"), {"kind": "read", "verb": "reading", "target": "store.py"})
+        self.assertEqual(d("search_files", pattern="def subagent"), {"kind": "read", "verb": "searching",
                                                                      "target": "def subagent"})
 
     def test_terminal_commands(self):
-        self.assertEqual(d("terminal", command="cd x && python -m unittest discover -s tests")["verb"], "test koşuyor")
+        self.assertEqual(d("terminal", command="cd x && python -m unittest discover -s tests")["verb"], "running tests")
         self.assertEqual(d("terminal", command="git commit -m 'feat: x'"),
                          {"kind": "git", "verb": "git commit", "target": "git commit"})
-        self.assertEqual(d("terminal", command="npm run build")["verb"], "derliyor")
-        self.assertEqual(d("terminal", command="pip install requests")["verb"], "kuruyor")
-        self.assertEqual(d("terminal", command="uvicorn app:main --port 8000")["verb"], "başlatıyor")
-        self.assertEqual(d("terminal", command="ls -la /tmp"), {"kind": "command", "verb": "komut", "target": "ls -la"})
+        self.assertEqual(d("terminal", command="npm run build")["verb"], "building")
+        self.assertEqual(d("terminal", command="pip install requests")["verb"], "installing")
+        self.assertEqual(d("terminal", command="uvicorn app:main --port 8000")["verb"], "starting")
+        self.assertEqual(d("terminal", command="ls -la /tmp"), {"kind": "command", "verb": "command", "target": "ls -la"})
 
     def test_secrets_never_reach_target(self):
         for cmd in ("API_KEY=abc123 npm test", "curl -H 'Authorization: Bearer abc' https://x",
@@ -62,18 +62,18 @@ class Describe(unittest.TestCase):
     def test_other_tools(self):
         q = "GLiNER Türkçe model karşılaştırması ve lisans durumu 2026"
         out = d("web_search", query=q)
-        self.assertEqual((out["kind"], out["verb"]), ("web", "araştırıyor"))
+        self.assertEqual((out["kind"], out["verb"]), ("web", "researching"))
         self.assertLessEqual(len(out["target"]), 40)
         self.assertEqual(d("web_extract", urls=["https://docs.python.org/3/library/sqlite3.html"])["target"],
                          "docs.python.org")
-        self.assertEqual(d("execute_code", code="print(1)")["verb"], "kod çalıştırıyor")
-        self.assertEqual(d("delegate_task", tasks=[{"goal": "x"}])["verb"], "alt ajan başlatıyor")
-        self.assertEqual(d("clarify", questions=[])["verb"], "soru soruyor")
+        self.assertEqual(d("execute_code", code="print(1)")["verb"], "running code")
+        self.assertEqual(d("delegate_task", tasks=[{"goal": "x"}])["verb"], "starting subagent")
+        self.assertEqual(d("clarify", questions=[])["verb"], "asking")
         self.assertEqual(d("skill_view", name="superpowers:brainstorming"),
-                         {"kind": "skill", "verb": "skill okuyor", "target": "superpowers:brainstorming"})
-        self.assertEqual(d("todo_list", todos=[])["verb"], "plan güncelliyor")
-        self.assertEqual(d("browser_exec", code="x")["verb"], "tarayıcıda")
-        self.assertEqual(d("frobnicate"), {"kind": "tool", "verb": "araç: frobnicate", "target": ""})
+                         {"kind": "skill", "verb": "reading skill", "target": "superpowers:brainstorming"})
+        self.assertEqual(d("todo_list", todos=[])["verb"], "updating plan")
+        self.assertEqual(d("browser_exec", code="x")["verb"], "in browser")
+        self.assertEqual(d("frobnicate"), {"kind": "tool", "verb": "tool: frobnicate", "target": ""})
 
 
 class ReviewFixes(unittest.TestCase):
@@ -131,16 +131,16 @@ class ParseTests(unittest.TestCase):
 
 class Label(unittest.TestCase):
     def test_short_long(self):
-        a = {"kind": "edit", "verb": "test yazıyor", "target": "test_api.py"}
-        self.assertEqual(act.label(a, "short"), "test yazıyor")
-        self.assertEqual(act.label(a, "long"), "test yazıyor: test_api.py")
-        self.assertEqual(act.label({"kind": "ask", "verb": "soru soruyor", "target": ""}, "long"), "soru soruyor")
+        a = {"kind": "edit", "verb": "writing tests", "target": "test_api.py"}
+        self.assertEqual(act.label(a, "short"), "writing tests")
+        self.assertEqual(act.label(a, "long"), "writing tests: test_api.py")
+        self.assertEqual(act.label({"kind": "ask", "verb": "asking", "target": ""}, "long"), "asking")
 
     def test_finished_test_shows_result(self):
-        a = {"kind": "test", "verb": "test koşuyor", "target": "python -m", "result": {"passed": 5, "total": 6, "ok": False}}
-        self.assertEqual(act.label(a, "short"), "test koşuyor 5/6 ✗")
+        a = {"kind": "test", "verb": "running tests", "target": "python -m", "result": {"passed": 5, "total": 6, "ok": False}}
+        self.assertEqual(act.label(a, "short"), "running tests 5/6 ✗")
         a["result"] = {"passed": None, "total": None, "ok": True}
-        self.assertEqual(act.label(a, "short"), "test koşuyor ✓")
+        self.assertEqual(act.label(a, "short"), "running tests ✓")
 
 
 if __name__ == "__main__":

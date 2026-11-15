@@ -6,36 +6,35 @@ Approved visual draft: `~/hermes-plugins/tools/preview/session-board/badge-panel
 - The Kanban board stays the same. Details only in the badge's hover tooltip: a grouped view instead of the flat
   "Recent actions" list.
 - Every action keeps its time + file/target; plus duration, ✓/✗, line delta (+n −m).
-- Group names are one word; 16 groups (stored ids, English in brackets): Okuma (Reading), Kod (Code), Sınama (writing
-  tests), Test (test runs), Belge (Docs), Git, Commit, Derleme (Build), Çalıştırma (Run), Web, Görsel (Images),
-  Düşünme (Thinking), Plan, Soru (Questions), Ajan (Agents), Hafıza (Memory) (+ Diğer, Other). Remote/Shell/Search/UI/
-  Config are not separate groups.
+- Group names are one word; 16 groups (stored ids): read, code, specs (writing tests), test (test runs), docs, git,
+  commit, build, run, web, image, thinking, plan, ask (questions), agent (subagents), memory (+ other).
+  Remote/Shell/Search/UI/Config are not separate groups.
 - Every group has its own colour; ✗ is always red; waiting states (approval?/info?/access?) come first, in their own
   colour.
 - While the model works the badge colour is the colour of the live action's group.
-- Pills for Test and Ajan in the tooltip: `● test · 21/21`, `● ajan · 1/3 ⟳2`.
-- Düşünme group: "düşündü / yanıt yazdı" (thought / wrote a reply) + duration; consecutive ones form one row.
+- Pills for test and agent in the tooltip: `● test · 21/21`, `● agent · 1/3 ⟳2`.
+- thinking group: "thought / replied" (thought / wrote a reply) + duration; consecutive ones form one row.
 
 ## Mapping (activity.group)
 | Group | Source |
 |---|---|
-| Okuma | read_file, search_files, ls/find/tree/rg commands |
-| Kod | code / UI / config / other file writes |
-| Sınama | test file writes |
-| Belge | doc / design / plan document writes |
-| Test | test commands |
-| Git | git status/log/diff/show/branch/blame/remote/config… |
-| Commit | git add/commit/merge/checkout/switch/stash/push/pull/fetch/clone/rebase/reset/tag/restore… |
-| Derleme | build, install, server start |
-| Çalıştırma | execute_code, other shell commands (cat/head/grep/rm/mv/node…) |
-| Web | web_search, web_extract, browser_* |
-| Görsel | vision_analyze |
-| Düşünme | model thinking, reply writing |
-| Plan | todo_list, skill_view, session_* tools |
-| Soru | clarify |
-| Ajan | delegate_task |
-| Hafıza | memory, context_notes, skill_manage, file writes under the vault, beyin.py |
-| Diğer | the rest (by tool name) |
+| read | read_file, search_files, ls/find/tree/rg commands |
+| code | code / UI / config / other file writes |
+| specs | test file writes |
+| docs | doc / design / plan document writes |
+| test | test commands |
+| git | git status/log/diff/show/branch/blame/remote/config… |
+| commit | git add/commit/merge/checkout/switch/stash/push/pull/fetch/clone/rebase/reset/tag/restore… |
+| build | build, install, server start |
+| run | execute_code, other shell commands (cat/head/grep/rm/mv/node…) |
+| web | web_search, web_extract, browser_* |
+| image | vision_analyze |
+| thinking | model thinking, reply writing |
+| plan | todo_list, skill_view, session_* tools |
+| ask | clarify |
+| agent | delegate_task |
+| memory | memory, context_notes, skill_manage, file writes under the vault, beyin.py |
+| other | the rest (by tool name) |
 
 ## Data
 - New `activity_log` columns: `grp`, `ms`, `ok`, `added`, `removed`. Limit 20 → 50.

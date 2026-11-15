@@ -11,12 +11,12 @@ Kanban on the `/session-board` route.
 **Spec:** `docs/design.md` + the user's specification.
 
 ## Global Constraints
-- Stages: `fikir, tanimli, yapay-zekada, incelemede, duzeltmede, bitti`.
-- Substates: active `okunuyor, okundu-yazilmadi, yaziliyor, yazildi-test-edilmedi`; waiting `onay-bekliyor,
-  bilgi-bekliyor, erisim-bekliyor`; review `yazildi-incelenmedi, duzeltme-istendi`; done `onaylandi`.
-- Labels: delegation `ben|yz-destekli|yz-yapar-ben-onaylarim|otonom`; risk `dusuk|orta|yuksek`;
-  verification `test|goz|kaynak|uzman`; work_type `kod|arastirma|veri|yazi|tasarim`.
-- Defaults: WIP(incelemede)=3, staleness threshold=15 min, grouping=none, badge=short.
+- Stages: `idea, defined, with-ai, in-review, fixing, done`.
+- Substates: active `reading, read-not-written, writing, written-not-tested`; waiting `awaiting-approval,
+  awaiting-info, awaiting-access`; review `written-not-reviewed, changes-requested`; done `approved`.
+- Labels: delegation `human|ai-assisted|ai-does-human-approves|autonomous`; risk `low|medium|high`;
+  verification `test|visual|sources|expert`; work_type `code|research|data|writing|design`.
+- Defaults: WIP(in-review)=3, staleness threshold=15 min, grouping=none, badge=short.
 - Core Hermes files do not change; JS only imports `@hermes/plugin-sdk`, `react`, `react/jsx-runtime`;
   no hard-coded colours (`var(--ui-*)`).
 - Tests use stdlib `unittest` (no pytest in the venv).
@@ -26,7 +26,7 @@ Kanban on the `/session-board` route.
 2. Subagent sessions must not open cards.
 3. While manual_override is on no hook may overwrite the card; the next user message must lift the lock.
 4. When an approval/information wait is resolved, the previous substate must come back.
-5. Rule rejection → 409 + a Turkish reason; the desktop must show it on the card.
+5. Rule rejection → 409 + a reason; the desktop must show it on the card.
 
 ---
 
@@ -36,9 +36,9 @@ Produces: `STAGES, SUBSTATES, ACTIVE_SUBSTATES, WAITING_SUBSTATES, LABEL_VALUES,
 validate_labels(card:dict, changes:dict)->str|None` (error text or None),
 `validate_transition(card, to_stage, *, actor:'user'|'agent'|'auto', tests_passed=False)->str|None`,
 `stage_for_substate(card, substate)->str`, `is_stale(card, now, minutes)->bool`, `is_classified(card)->bool`.
-Tests (each rule passes + is rejected): yuksek+otonom rejected / orta+otonom passes; with yuksek, bitti from outside
-incelemede rejected / from review passes; automatic bitti dusuk+test+passed passes / orta rejected / tests did not
-pass rejected; the agent cannot set bitti / the user can; stale 16 min true / 14 min false / other substate false.
+Tests (each rule passes + is rejected): high+autonomous rejected / medium+autonomous passes; with high, done from outside
+in-review rejected / from review passes; automatic done low+test+passed passes / medium rejected / tests did not
+pass rejected; the agent cannot set done / the user can; stale 16 min true / 14 min false / other substate false.
 
 ### Task 2: store.py — SQLite store
 Files: `session_board_core/store.py`, `tests/test_store.py`
@@ -46,7 +46,7 @@ Produces: `Store(conn, now=time.time, on_change=None)`; `get(sid)`, `ensure(sid)
 `resolve(sid)`, `add_alias(new, old)`, `turn(sid)`/`set_turn(sid, **f)`/`reset_turn(sid)`,
 `settings()`/`set_settings(dict)`, `apply_user_stage/substate/labels(sid, ...)->(card, error)`,
 `count_stage(stage)`, `all_cards()`. When the substate changes `update` writes `substate_changed_at`; the
-`rounds>=3` rule and the `incelemede→duzeltmede` rounds increment are applied in one place (`_transition`).
+`rounds>=3` rule and the `in-review→fixing` rounds increment are applied in one place (`_transition`).
 
 ### Task 3: deriver.py — automatic derivation
 Files: `session_board_core/deriver.py`, `tests/test_deriver.py`

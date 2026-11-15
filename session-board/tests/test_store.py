@@ -31,7 +31,7 @@ class Persistence(unittest.TestCase):
     def test_ensure_creates_unclassified_idea_card(self):
         store, _, changes = make_store(self)
         card = store.ensure("s1")
-        self.assertEqual(card["stage"], "fikir")
+        self.assertEqual(card["stage"], "idea")
         self.assertIsNone(card["substate"])
         self.assertEqual(card["rounds"], 0)
         self.assertFalse(card["manual_override"])
@@ -63,45 +63,45 @@ class Transitions(unittest.TestCase):
         store, clock, _ = make_store(self)
         store.ensure("s1")
         clock.t = 2000.0
-        card, err = store.set_state("s1", substate="okunuyor", actor="auto")
+        card, err = store.set_state("s1", substate="reading", actor="auto")
         self.assertIsNone(err)
-        self.assertEqual(card["stage"], "yapay-zekada")
+        self.assertEqual(card["stage"], "with-ai")
         self.assertEqual(card["substate_changed_at"], 2000.0)
 
     def test_rejected_transition_leaves_card(self):
         store, _, _ = make_store(self)
         store.ensure("s1")
-        store.set_labels("s1", {"risk": "yuksek"})
-        store.set_state("s1", substate="yaziliyor", actor="auto")
-        card, err = store.set_state("s1", stage="bitti", actor="user")
+        store.set_labels("s1", {"risk": "high"})
+        store.set_state("s1", substate="writing", actor="auto")
+        card, err = store.set_state("s1", stage="done", actor="user")
         self.assertIsNotNone(err)
-        self.assertEqual(card["stage"], "yapay-zekada")
+        self.assertEqual(card["stage"], "with-ai")
 
     def test_review_to_fix_increments_rounds(self):
         store, _, _ = make_store(self)
         store.ensure("s1")
-        store.set_state("s1", substate="yazildi-incelenmedi", actor="auto")
-        card, _ = store.set_state("s1", stage="duzeltmede", substate="okunuyor", actor="auto")
+        store.set_state("s1", substate="written-not-reviewed", actor="auto")
+        card, _ = store.set_state("s1", stage="fixing", substate="reading", actor="auto")
         self.assertEqual(card["rounds"], 1)
 
     def test_third_round_sends_card_back_to_idea(self):
         store, _, _ = make_store(self)
         store.ensure("s1")
         for _ in range(3):
-            store.set_state("s1", substate="yazildi-incelenmedi", actor="auto")
-            card, _ = store.set_state("s1", stage="duzeltmede", substate="okunuyor", actor="auto")
-        self.assertEqual(card["stage"], "fikir")
+            store.set_state("s1", substate="written-not-reviewed", actor="auto")
+            card, _ = store.set_state("s1", stage="fixing", substate="reading", actor="auto")
+        self.assertEqual(card["stage"], "idea")
         self.assertIsNone(card["substate"])
         self.assertTrue(card["needs_rewrite"])
-        self.assertEqual(card["note"], "kriter yeniden yazılmalı")
+        self.assertEqual(card["note"], "acceptance criteria must be rewritten")
 
     def test_two_rounds_stay_in_fix(self):
         store, _, _ = make_store(self)
         store.ensure("s1")
         for _ in range(2):
-            store.set_state("s1", substate="yazildi-incelenmedi", actor="auto")
-            card, _ = store.set_state("s1", stage="duzeltmede", substate="okunuyor", actor="auto")
-        self.assertEqual(card["stage"], "duzeltmede")
+            store.set_state("s1", substate="written-not-reviewed", actor="auto")
+            card, _ = store.set_state("s1", stage="fixing", substate="reading", actor="auto")
+        self.assertEqual(card["stage"], "fixing")
         self.assertFalse(card["needs_rewrite"])
 
     def test_define_clears_rewrite_and_moves_idea_to_defined(self):
@@ -109,7 +109,7 @@ class Transitions(unittest.TestCase):
         store.ensure("s1")
         store.update("s1", needs_rewrite=True, rounds=3)
         card = store.define("s1", "Yeni kriter", [])
-        self.assertEqual(card["stage"], "tanimli")
+        self.assertEqual(card["stage"], "defined")
         self.assertFalse(card["needs_rewrite"])
         self.assertEqual(card["rounds"], 0)
 
@@ -118,17 +118,42 @@ class UserActions(unittest.TestCase):
     def test_user_stage_sets_manual_override_and_default_substate(self):
         store, _, _ = make_store(self)
         store.ensure("s1")
-        card, err = store.user_set_stage("s1", "incelemede")
+        card, err = store.user_set_stage("s1", "in-review")
         self.assertIsNone(err)
         self.assertTrue(card["manual_override"])
-        self.assertEqual(card["substate"], "yazildi-incelenmedi")
+        self.assertEqual(card["substate"], "written-not-reviewed")
 
     def test_user_labels_rejects_autonomous_high_risk(self):
         store, _, _ = make_store(self)
         store.ensure("s1")
-        card, err = store.user_set_labels("s1", {"delegation": "otonom", "risk": "yuksek"})
+        card, err = store.user_set_labels("s1", {"delegation": "autonomous", "risk": "high"})
         self.assertIsNotNone(err)
         self.assertIsNone(card["delegation"])
+
+
+class TurkishAliases(unittest.TestCase):
+    def test_set_state_and_labels_store_english(self):
+        store, _clock, _ = make_store(self)
+        card, err = store.set_state("s1", substate="yaziliyor", actor="auto")
+        self.assertIsNone(err)
+        self.assertEqual((card["stage"], card["substate"]), ("with-ai", "writing"))
+        card, err = store.user_set_stage("s1", "incelemede")
+        self.assertEqual((card["stage"], card["substate"]), ("in-review", "written-not-reviewed"))
+        card, err = store.set_labels("s1", {"delegation": "ben", "risk": "dusuk", "verification": "uzman",
+                                            "work_type": "yazi"})
+        self.assertIsNone(err)
+        self.assertEqual((card["delegation"], card["risk"], card["verification"], card["work_type"]),
+                         ("human", "low", "expert", "writing"))
+        card, err = store.user_set_substate("s1", "erisim-bekliyor")
+        self.assertEqual(card["substate"], "awaiting-access")
+        self.assertEqual(store.count_stage("incelemede"), store.count_stage("in-review"))
+
+    def test_unknown_values_still_rejected_in_english(self):
+        store, _clock, _ = make_store(self)
+        self.assertEqual(store.set_state("s1", stage="nope", actor="user")[1], "unknown stage: nope")
+        self.assertEqual(store.set_state("s1", substate="nope", actor="user")[1], "unknown substate: nope")
+        err = store.set_labels("s1", {"risk": "goz"})[1]
+        self.assertEqual(err, "invalid value for risk: goz (valid: low, medium, high)")
 
 
 class Settings(unittest.TestCase):

@@ -14,7 +14,7 @@ the session badge in the sidebar. Today the badge only shows one of 10 fixed sub
   report is an extra tool call.
 
 ## Format (user decision 2026-11-15: no emoji)
-Activities are plain text: `test yazıyor: test_api.py` (writing tests: test_api.py), `test koşuyor 119/119 ✓`
+Activities are plain text: `writing tests: test_api.py` (writing tests: test_api.py), `running tests 119/119 ✓`
 (running tests 119/119 ✓). Only single-character typographic marks remain for plan steps (●◐○✕) and test/subagent
 results (✓ ✗ ⟳ ?); `‖` replaces ⏸ for subagents.
 
@@ -38,21 +38,21 @@ This turn: 4 files · 119/119 ✓ · 18 tools · 12 min
 Edits (patch, write_file) are turned into a verb by file path; the first match wins:
 | Path | Badge (stored verb → English) |
 |---|---|
-| `tests/`, `test_*.py`, `*_test.py`, `*.test.*`, `*.spec.*`, `__tests__/` | test yazıyor (writing tests) |
-| `docs/**/plans/**` | plan yazıyor (writing a plan) |
-| `docs/**/specs/**`, `*design*.md` | tasarım yazıyor (writing a design) |
-| `*.md`, `*.txt`, `*.rst`, `README*` | doküman yazıyor (writing docs) |
-| `*.json`, `*.yaml`, `*.yml`, `*.toml`, `*.ini`, `*.cfg`, `.env*`, `Dockerfile` | ayar yazıyor (writing config) |
-| `*.css`, `*.scss`, `*.html`, `*.svg` | arayüz yazıyor (writing UI) |
-| other code extensions (py, js, ts, tsx, go, rs, …) | kod yazıyor (writing code) |
-| everything else | dosya yazıyor (writing a file) |
+| `tests/`, `test_*.py`, `*_test.py`, `*.test.*`, `*.spec.*`, `__tests__/` | writing tests |
+| `docs/**/plans/**` | writing plan |
+| `docs/**/specs/**`, `*design*.md` | writing design |
+| `*.md`, `*.txt`, `*.rst`, `README*` | writing docs |
+| `*.json`, `*.yaml`, `*.yml`, `*.toml`, `*.ini`, `*.cfg`, `.env*`, `Dockerfile` | writing config |
+| `*.css`, `*.scss`, `*.html`, `*.svg` | writing UI |
+| other code extensions (py, js, ts, tsx, go, rs, …) | writing code |
+| everything else | writing file |
 
-The same distinction applies to commands: test pattern → test koşuyor (running tests; `119/119 ✓` when done),
-`git` → git commit/push…, build (`build`, `tsc`, `vite build`) → derliyor (building), install
-(`pip/npm install`) → kuruyor (installing), server start (`run`, `dev`, `serve`, `uvicorn`) → başlatıyor
+The same distinction applies to commands: test pattern → running tests (running tests; `119/119 ✓` when done),
+`git` → git commit/push…, build (`build`, `tsc`, `vite build`) → building, install
+(`pip/npm install`) → installing, server start (`run`, `dev`, `serve`, `uvicorn`) → starting
 (starting), otherwise → the first two words.
-Badge text setting (`short`/`long`, existing setting): **short** → `test yazıyor · 3/5`; **long** →
-`test yazıyor: test_api.py · 3/5`. The first line of the card always shows the target as well.
+Badge text setting (`short`/`long`, existing setting): **short** → `writing tests · 3/5`; **long** →
+`writing tests: test_api.py · 3/5`. The first line of the card always shows the target as well.
 
 ## Activity classes (symbol → source)
 reading (read_file, search_files: file name / pattern) · editing (patch, write_file: file name) ·

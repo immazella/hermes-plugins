@@ -13,7 +13,7 @@ function fakeCtx() {
   const events = {}
   const ctx = {
     reg, pages, events,
-    register: c => { reg.push(c); return () => {} },
+    register: c => { reg.push(c); return () => { const i = reg.indexOf(c); if (i >= 0) reg.splice(i, 1) } },
     registerMany: cs => { reg.push(...cs); return () => {} },
     registerSettingsPage: p => { pages.push(p); return () => {} },
     onEvent: (type, fn) => { events[type] = fn; return () => {} },
@@ -29,8 +29,8 @@ const BOARD_KEY = ['session-board', 'board', false]
 const SETTINGS_KEY = ['session-board', 'settings']
 
 const card = (over = {}) => ({
-  session_id: 'r1', stage: 'yapay-zekada', substate: 'yaziliyor', delegation: 'yz-destekli', risk: 'orta',
-  verification: 'test', work_type: 'kod', rounds: 1, classified: true, stale: false, time_in_state: 125,
+  session_id: 'r1', stage: 'with-ai', substate: 'writing', delegation: 'ai-assisted', risk: 'medium',
+  verification: 'test', work_type: 'code', rounds: 1, classified: true, stale: false, time_in_state: 125,
   model_tool: 'claude · patch', needs_rewrite: false, manual_override: false, note: null, ...over
 })
 
@@ -45,11 +45,11 @@ const DATA = {
   ],
   cards: {
     r1: card(),
-    r2: card({ session_id: 'r2', stage: 'incelemede', substate: 'yazildi-incelenmedi', work_type: 'arastirma', risk: 'dusuk' }),
-    r4: card({ session_id: 'r4', stage: 'incelemede', substate: 'yazildi-incelenmedi' }),
-    r5: card({ session_id: 'r5', stage: 'incelemede', substate: 'bilgi-bekliyor' }),
-    r6: card({ session_id: 'r6', stage: 'incelemede', substate: 'duzeltme-istendi' }),
-    r7: card({ session_id: 'r7', stage: 'yapay-zekada', substate: 'okundu-yazilmadi', stale: true, classified: false, delegation: null })
+    r2: card({ session_id: 'r2', stage: 'in-review', substate: 'written-not-reviewed', work_type: 'research', risk: 'low' }),
+    r4: card({ session_id: 'r4', stage: 'in-review', substate: 'written-not-reviewed' }),
+    r5: card({ session_id: 'r5', stage: 'in-review', substate: 'awaiting-info' }),
+    r6: card({ session_id: 'r6', stage: 'in-review', substate: 'changes-requested' }),
+    r7: card({ session_id: 'r7', stage: 'with-ai', substate: 'read-not-written', stale: true, classified: false, delegation: null })
   },
   meta: { tip1: { project: 'VaxOnVaxOff' }, r2: { project: 'notlar' } },
   archived: [{ id: 'arch', title: 'Arşivli iş', archived: true }],
@@ -76,20 +76,20 @@ test('register: route, nav, palette, row badge, settings page, live event', () =
 
 test('substate text short/long and unclassified', () => {
   assert.equal(sb.substateText(card(), 'short', 'tr'), 'yazıyor')
-  assert.equal(sb.substateText(card({ substate: 'yazildi-test-edilmedi' }), 'long', 'tr'), 'yazıldı, test edilmedi')
-  assert.equal(sb.substateText(card({ stage: 'tanimli', substate: null }), 'short', 'tr'), 'tanımlı')
+  assert.equal(sb.substateText(card({ substate: 'written-not-tested' }), 'long', 'tr'), 'yazıldı, test edilmedi')
+  assert.equal(sb.substateText(card({ stage: 'defined', substate: null }), 'short', 'tr'), 'tanımlı')
   assert.equal(sb.substateText(null, 'short', 'tr'), 'sınıflandırılmamış')
   assert.equal(sb.substateText(card(), 'short', 'en'), 'writing')
-  assert.equal(sb.substateText(card({ substate: 'yazildi-test-edilmedi' }), 'long', 'en'), 'written, not tested')
-  assert.equal(sb.substateText(card({ stage: 'tanimli', substate: null }), 'short', 'en'), 'defined')
+  assert.equal(sb.substateText(card({ substate: 'written-not-tested' }), 'long', 'en'), 'written, not tested')
+  assert.equal(sb.substateText(card({ stage: 'defined', substate: null }), 'short', 'en'), 'defined')
   assert.equal(sb.substateText(null, 'short', 'en'), 'unclassified')
 })
 
 test('color tone: waiting draws attention, unclassified is faint', () => {
-  assert.deepEqual(sb.chipTone(card({ substate: 'onay-bekliyor' })), { varName: '--ui-yellow', color: 'var(--ui-yellow)', faint: false, attention: true })
-  assert.equal(sb.chipTone(card({ substate: 'erisim-bekliyor' })).varName, '--ui-red')
+  assert.deepEqual(sb.chipTone(card({ substate: 'awaiting-approval' })), { varName: '--ui-yellow', color: 'var(--ui-yellow)', faint: false, attention: true })
+  assert.equal(sb.chipTone(card({ substate: 'awaiting-access' })).varName, '--ui-red')
   assert.equal(sb.chipTone(card({ classified: false })).faint, true)
-  assert.equal(sb.chipTone(card({ stage: 'bitti', substate: 'onaylandi' })).varName, '--ui-green')
+  assert.equal(sb.chipTone(card({ stage: 'done', substate: 'approved' })).varName, '--ui-green')
 })
 
 test('duration format', () => {
@@ -104,8 +104,8 @@ test('duration format', () => {
 })
 
 test('409 error reason is extracted', () => {
-  const e = new Error('Error invoking remote method \'hermes:api\': Error: 409: {"detail":"risk yüksek: oturum \'incelemede\' aşamasını atlayamaz"}')
-  assert.equal(sb.extractError(e), "risk yüksek: oturum 'incelemede' aşamasını atlayamaz")
+  const e = new Error('Error invoking remote method \'hermes:api\': Error: 409: {"detail":"high risk: the session cannot skip the \'in-review\' stage"}')
+  assert.equal(sb.extractError(e), "high risk: the session cannot skip the 'in-review' stage")
   assert.equal(sb.extractError(new Error('boom')), 'boom')
   assert.equal(sb.extractError('', 'tr'), 'bilinmeyen hata')
   assert.equal(sb.extractError('', 'en'), 'unknown error')
@@ -115,7 +115,7 @@ test('items: lineage root, open by tip id, archive only on request', () => {
   const items = sb.buildItems(DATA)
   const first = items.find(i => i.id === 'r1')
   assert.equal(first.openId, 'tip1')
-  assert.equal(first.card.substate, 'yaziliyor')
+  assert.equal(first.card.substate, 'writing')
   assert.equal(first.meta.project, 'VaxOnVaxOff')
   assert.equal(items.find(i => i.id === 'r3').card, null)
   assert.equal(items.some(i => i.archived), false)
@@ -125,8 +125,8 @@ test('items: lineage root, open by tip id, archive only on request', () => {
 test('filters: waiting on me, substate, label, text, unclassified', () => {
   const items = sb.buildItems(DATA)
   assert.deepEqual(sb.filterItems(items, { waitingOnMe: true }).map(i => i.id).sort(), ['r2', 'r4', 'r5'])
-  assert.deepEqual(sb.filterItems(items, { substates: ['duzeltme-istendi'] }).map(i => i.id), ['r6'])
-  assert.deepEqual(sb.filterItems(items, { labels: { work_type: ['arastirma'] } }).map(i => i.id), ['r2'])
+  assert.deepEqual(sb.filterItems(items, { substates: ['changes-requested'] }).map(i => i.id), ['r6'])
+  assert.deepEqual(sb.filterItems(items, { labels: { work_type: ['research'] } }).map(i => i.id), ['r2'])
   assert.deepEqual(sb.filterItems(items, { text: 'ROZET' }).map(i => i.id), ['r1'])
   assert.equal(sb.filterItems(items, { hideUnclassified: true }).some(i => i.id === 'r3' || i.id === 'r7'), false)
 })
@@ -135,7 +135,7 @@ test('lanes: work type order, project, none', () => {
   const items = sb.buildItems(DATA)
   assert.deepEqual(sb.groupItems(items, 'none').map(l => l.key), ['*'])
   const byType = sb.groupItems(items, 'work_type', 'tr')
-  assert.deepEqual(byType.map(l => l.key), ['kod', 'arastirma', ''])
+  assert.deepEqual(byType.map(l => l.key), ['code', 'research', ''])
   assert.deepEqual(byType.map(l => l.title), ['kod', 'araştırma', '— etiket yok'])
   assert.deepEqual(sb.groupItems(items, 'work_type', 'en').map(l => l.title), ['code', 'research', '— no label'])
   const byProject = sb.groupItems(items, 'project', 'en')
@@ -258,11 +258,11 @@ const PLAN = [
   { id: '5', content: 'Old idea', status: 'cancelled' }
 ]
 const busy = (over = {}) => card({
-  substate: 'yaziliyor', plan: PLAN,
-  activity: { kind: 'edit', verb: 'test yazıyor', target: 'test_api.py', active: true, at: 990 },
+  substate: 'writing', plan: PLAN,
+  activity: { kind: 'edit', verb: 'writing tests', target: 'test_api.py', active: true, at: 990 },
   turn: { file_count: 2, tool_count: 3, last_test: { passed: 5, total: 5, ok: true }, started_at: 820, ended_at: null },
-  log: [{ at: 900, kind: 'read', verb: 'okuyor', target: 'store.py', result: null },
-    { at: 990, kind: 'edit', verb: 'test yazıyor', target: 'test_api.py', result: null }],
+  log: [{ at: 900, kind: 'read', verb: 'reading', target: 'store.py', result: null },
+    { at: 990, kind: 'edit', verb: 'writing tests', target: 'test_api.py', result: null }],
   ...over
 })
 
@@ -271,16 +271,16 @@ test('live activity text: short/long, plan counter, precedence and setting', () 
   assert.equal(sb.activityText(busy(), 'long', {}, 'tr'), 'test yazıyor: test_api.py · 2/4')
   assert.equal(sb.activityText(busy(), 'long', {}, 'en'), 'writing tests: test_api.py · 2/4')
   assert.equal(sb.activityText(busy({ plan: null }), 'short', {}, 'tr'), 'test yazıyor')
-  assert.equal(sb.activityText(busy({ substate: 'bilgi-bekliyor' }), 'short', {}), null)
+  assert.equal(sb.activityText(busy({ substate: 'awaiting-info' }), 'short', {}), null)
   // while the model works the live activity shows whatever the card state (idea/locked/review); only waits win
-  assert.equal(sb.activityText(busy({ substate: 'yazildi-incelenmedi' }), 'short', {}, 'tr'), 'test yazıyor · 2/4')
-  assert.equal(sb.activityText(busy({ stage: 'fikir', substate: null, plan: null,
-    activity: { kind: 'think', verb: 'düşünüyor', target: '', active: true } }), 'short', {}, 'tr'), 'düşünüyor')
-  assert.equal(sb.activityText(busy({ substate: 'onay-bekliyor' }), 'short', {}), null)
-  assert.equal(sb.activityText(busy({ substate: 'erisim-bekliyor' }), 'short', {}), null)
+  assert.equal(sb.activityText(busy({ substate: 'written-not-reviewed' }), 'short', {}, 'tr'), 'test yazıyor · 2/4')
+  assert.equal(sb.activityText(busy({ stage: 'idea', substate: null, plan: null,
+    activity: { kind: 'think', verb: 'thinking', target: '', active: true } }), 'short', {}, 'tr'), 'düşünüyor')
+  assert.equal(sb.activityText(busy({ substate: 'awaiting-approval' }), 'short', {}), null)
+  assert.equal(sb.activityText(busy({ substate: 'awaiting-access' }), 'short', {}), null)
   assert.equal(sb.activityText(busy({ activity: { ...busy().activity, active: false } }), 'short', {}), null)
   assert.equal(sb.activityText(busy(), 'short', { badge_activity: false }), null)
-  const run = busy({ activity: { kind: 'test', verb: 'test koşuyor', target: 'python -m unittest', active: true,
+  const run = busy({ activity: { kind: 'test', verb: 'running tests', target: 'python -m unittest', active: true,
     result: { passed: 119, total: 119, ok: true } }, plan: null })
   assert.equal(sb.activityText(run, 'short', {}, 'tr'), 'test koşuyor 119/119 ✓')
   assert.equal(sb.activityText(run, 'short', {}, 'en'), 'running tests 119/119 ✓')
@@ -312,7 +312,7 @@ test('card and badge show the live activity, plan and turn summary', () => {
     assert.ok(tip.includes(text), `missing in tooltip: ${text}`)
   }
   for (const text of ['Write the tests', 'Old idea', '●', '✕']) assert.ok(!tip.includes(text), `tooltip must not list plan steps: ${text}`)
-  const idle = { ...data, cards: { ...data.cards, r1: busy({ substate: 'yazildi-incelenmedi', activity: { ...busy().activity, active: false, at: 700 } }) } }
+  const idle = { ...data, cards: { ...data.cards, r1: busy({ substate: 'written-not-reviewed', activity: { ...busy().activity, active: false, at: 700 } }) } }
   mock.queryClient.setQueryData(BOARD_KEY, idle)
   const html2 = renderToString(routes(ctx).render())
   assert.ok(html2.includes('son: test yazıyor: test_api.py · 5 dk önce'), 'no idle activity line')
@@ -323,26 +323,26 @@ test('card and badge show the live activity, plan and turn summary', () => {
 })
 
 test('thinking / replying on the badge', () => {
-  const think = busy({ substate: 'okunuyor', activity: { kind: 'think', verb: 'düşünüyor', target: '', active: true, at: 1 } })
+  const think = busy({ substate: 'reading', activity: { kind: 'think', verb: 'thinking', target: '', active: true, at: 1 } })
   assert.equal(sb.activityText(think, 'long', {}, 'tr'), 'düşünüyor · 2/4')
   assert.equal(sb.activityText(think, 'long', {}, 'en'), 'thinking · 2/4')
-  const reply = busy({ substate: 'okundu-yazilmadi', plan: null, activity: { kind: 'reply', verb: 'yanıt yazıyor', target: '', active: true } })
+  const reply = busy({ substate: 'read-not-written', plan: null, activity: { kind: 'reply', verb: 'replying', target: '', active: true } })
   assert.equal(sb.activityText(reply, 'short', {}, 'tr'), 'yanıt yazıyor')
   assert.equal(sb.activityText(reply, 'short', {}, 'en'), 'replying')
 })
 
 test('the plan counter also shows on the substate badge (incele · 2/4)', () => {
-  const idle = over => busy({ substate: 'yazildi-incelenmedi', activity: { ...busy().activity, active: false }, ...over })
+  const idle = over => busy({ substate: 'written-not-reviewed', activity: { ...busy().activity, active: false }, ...over })
   assert.equal(sb.badgeText(idle(), 'short', {}, 'tr'), 'incele · 2/4')
   assert.equal(sb.badgeText(idle(), 'short', {}, 'en'), 'review · 2/4')
-  assert.equal(sb.badgeText(busy({ substate: 'bilgi-bekliyor' }), 'short', {}, 'tr'), 'bilgi? · 2/4')
+  assert.equal(sb.badgeText(busy({ substate: 'awaiting-info' }), 'short', {}, 'tr'), 'bilgi? · 2/4')
   assert.equal(sb.badgeText(busy(), 'short', {}, 'tr'), 'test yazıyor · 2/4')  // live activity: counter once
   assert.equal(sb.badgeText(idle({ plan: null }), 'short', {}, 'tr'), 'incele')
   assert.equal(sb.badgeText(card({ classified: false }), 'short', {}, 'tr'), 'sınıflandırılmamış')
   assert.equal(sb.badgeText(card({ classified: false }), 'short', {}, 'en'), 'unclassified')
   const ctx = fakeCtx()
   plugin.register(ctx)
-  mock.queryClient.setQueryData(BOARD_KEY, { ...DATA, cards: { ...DATA.cards, r1: idle({ stage: 'incelemede' }) } })
+  mock.queryClient.setQueryData(BOARD_KEY, { ...DATA, cards: { ...DATA.cards, r1: idle({ stage: 'in-review' }) } })
   const badge = rowBadge(ctx, 'r1')
   assert.ok(badge.includes('incele · 2/4'), badge)
   mock.queryClient.setQueryData(BOARD_KEY, DATA)
@@ -365,17 +365,22 @@ test('group colors: 17 groups, one word each, all different', () => {
   assert.equal(names.length, 17)
   for (const n of names) assert.ok(!n.includes(' '), n)
   assert.equal(new Set(Object.values(sb.GROUP_COLOR)).size, 17)
-  assert.equal(sb.groupColor('Yok'), sb.GROUP_COLOR['Diğer'])
+  for (const n of names) assert.match(n, /^[a-z]+$/, 'group ids are lowercase English')
+  assert.equal(sb.groupColor('Yok'), sb.GROUP_COLOR.other)
+  assert.equal(sb.groupColor('toString'), sb.GROUP_COLOR.other)
 })
 
-test('group labels: every stored group id has a distinct one-word English label', () => {
+test('group labels: every stored group id has a distinct one-word label in both languages', () => {
   const ids = Object.keys(sb.GROUP_COLOR)
   const en = ids.map(id => sb.groupLabel(id, 'en'))
   assert.equal(new Set(en).size, 17)
   for (const label of en) assert.match(label, /^[A-Za-z]+$/)
-  for (const id of ids) assert.equal(sb.groupLabel(id, 'tr'), id)
-  assert.equal(sb.groupLabel('Sınama', 'en'), 'Specs')
-  assert.equal(sb.groupLabel('Düşünme', 'en'), 'Thinking')
+  assert.equal(new Set(ids.map(id => sb.groupLabel(id, 'tr'))).size, 17)
+  assert.equal(sb.groupLabel('specs', 'en'), 'Specs')
+  assert.equal(sb.groupLabel('specs', 'tr'), 'Sınama')
+  assert.equal(sb.groupLabel('thinking', 'en'), 'Thinking')
+  assert.equal(sb.groupLabel('thinking', 'tr'), 'Düşünme')
+  assert.equal(sb.groupLabel('run', 'tr'), 'Çalıştırma')
   assert.equal(sb.groupLabel('Unknown', 'en'), 'Unknown')
 })
 
@@ -392,47 +397,47 @@ test('duration, item extra, group stat', () => {
   assert.equal(sb.itemExtra({ ms: 4100, ok: false, result: { passed: 18, total: 21, ok: false } }, 'en'), '18/21 · 4.1 s · ✗')
   assert.equal(sb.itemExtra({ added: 3, removed: 0, ms: null, ok: null }), '+3')
   assert.equal(sb.itemExtra({ ms: null, ok: null }), '')
-  assert.equal(sb.groupStat({ group: 'Kod', added: 40, removed: 12, failed: 1, ms: 300 }), '+40 −12 · ✗1')
-  assert.equal(sb.groupStat({ group: 'Düşünme', added: 0, removed: 0, failed: 0, ms: 52000 }, 'tr'), '52 sn')
-  assert.equal(sb.groupStat({ group: 'Düşünme', added: 0, removed: 0, failed: 0, ms: 52000 }, 'en'), '52 s')
-  assert.equal(sb.groupStat({ group: 'Okuma', added: 0, removed: 0, failed: 0, ms: 10 }), '')
+  assert.equal(sb.groupStat({ group: 'code', added: 40, removed: 12, failed: 1, ms: 300 }), '+40 −12 · ✗1')
+  assert.equal(sb.groupStat({ group: 'thinking', added: 0, removed: 0, failed: 0, ms: 52000 }, 'tr'), '52 sn')
+  assert.equal(sb.groupStat({ group: 'thinking', added: 0, removed: 0, failed: 0, ms: 52000 }, 'en'), '52 s')
+  assert.equal(sb.groupStat({ group: 'read', added: 0, removed: 0, failed: 0, ms: 10 }), '')
 })
 
 test('test and agent pills', () => {
-  assert.deepEqual(sb.testPill({ passed: 21, total: 21, ok: true, ms: 200 }), { text: 'test · 21/21', color: sb.GROUP_COLOR.Test })
+  assert.deepEqual(sb.testPill({ passed: 21, total: 21, ok: true, ms: 200 }), { text: 'test · 21/21', color: sb.GROUP_COLOR.test })
   assert.deepEqual(sb.testPill({ passed: 18, total: 21, ok: false, ms: 4100 }), { text: 'test · 18/21', color: sb.FAIL_COLOR })
   assert.equal(sb.testPill({ passed: null, total: null, ok: null, ms: null }).text, 'test · …')
   assert.equal(sb.testPill({ passed: null, total: null, ok: true, ms: 1200 }).text, 'test · ✓')
   const subs = [sub(), sub({ child_session_id: 'c2', status: 'running' }), sub({ child_session_id: 'c3', status: 'running' })]
-  assert.deepEqual(sb.agentPill(subs, 'tr'), { text: 'ajan · 1/3 ⟳2', color: sb.GROUP_COLOR.Ajan })
-  assert.deepEqual(sb.agentPill(subs, 'en'), { text: 'agent · 1/3 ⟳2', color: sb.GROUP_COLOR.Ajan })
+  assert.deepEqual(sb.agentPill(subs, 'tr'), { text: 'ajan · 1/3 ⟳2', color: sb.GROUP_COLOR.agent })
+  assert.deepEqual(sb.agentPill(subs, 'en'), { text: 'agent · 1/3 ⟳2', color: sb.GROUP_COLOR.agent })
   assert.deepEqual(sb.agentPill([...subs, sub({ child_session_id: 'c4', status: 'failed' })], 'tr'),
     { text: 'ajan · 1/4 ⟳2 ✗1', color: sb.FAIL_COLOR })
   assert.equal(sb.agentPill([]), null)
 })
 
 test('badge color: group of the live activity; waiting and failure win; stage when live activity is off', () => {
-  const live = g => busy({ activity: { kind: 'edit', verb: 'kod yazıyor', target: 'a.py', active: true, group: g } })
-  assert.equal(sb.chipTone(live('Kod'), {}).color, sb.GROUP_COLOR.Kod)
-  assert.equal(sb.chipTone(live('Düşünme'), {}).color, sb.GROUP_COLOR['Düşünme'])
-  assert.equal(sb.chipTone(live('Kod'), { badge_activity: false }).color, 'var(--ui-blue)')
-  assert.equal(sb.chipTone(busy({ substate: 'onay-bekliyor', activity: live('Kod').activity }), {}).color, 'var(--ui-yellow)')
-  const failing = busy({ activity: { kind: 'test', verb: 'test koşuyor', active: true, group: 'Test', result: { passed: 1, total: 2, ok: false } } })
+  const live = g => busy({ activity: { kind: 'edit', verb: 'writing code', target: 'a.py', active: true, group: g } })
+  assert.equal(sb.chipTone(live('code'), {}).color, sb.GROUP_COLOR.code)
+  assert.equal(sb.chipTone(live('thinking'), {}).color, sb.GROUP_COLOR.thinking)
+  assert.equal(sb.chipTone(live('code'), { badge_activity: false }).color, 'var(--ui-blue)')
+  assert.equal(sb.chipTone(busy({ substate: 'awaiting-approval', activity: live('code').activity }), {}).color, 'var(--ui-yellow)')
+  const failing = busy({ activity: { kind: 'test', verb: 'running tests', active: true, group: 'test', result: { passed: 1, total: 2, ok: false } } })
   assert.equal(sb.chipTone(failing, {}).color, sb.FAIL_COLOR)
-  assert.equal(sb.chipTone(busy({ activity: { kind: 'edit', verb: 'kod yazıyor', active: true } }), {}).color, 'var(--ui-blue)')
+  assert.equal(sb.chipTone(busy({ activity: { kind: 'edit', verb: 'writing code', active: true } }), {}).color, 'var(--ui-blue)')
 })
 
 const GROUPS = {
   total: 41, span: 1980, failed: 2, tests_more: 0,
   tests: [{ at: 1000, target: 'pytest', passed: 18, total: 21, ok: false, ms: 4100 }],
   groups: [
-    { group: 'Kod', count: 2, failed: 1, added: 12, removed: 9, ms: 70, at: 1100,
+    { group: 'code', count: 2, failed: 1, added: 12, removed: 9, ms: 70, at: 1100,
       items: [{ at: 1100, text: 'b.py', ms: 30, ok: false, added: null, removed: null, result: null },
         { at: 1090, text: 'a.py', ms: 40, ok: true, added: 12, removed: 9, result: null }] },
-    { group: 'Düşünme', count: 3, failed: 0, added: 0, removed: 0, ms: 52000, at: 1080,
-      items: [{ at: 1080, text: 'düşündü', ms: 18000, ok: null }] }
+    { group: 'thinking', count: 3, failed: 0, added: 0, removed: 0, ms: 52000, at: 1080,
+      items: [{ at: 1080, text: 'thought', ms: 18000, ok: null }] }
   ],
-  hidden: [{ group: 'Git', count: 4 }, { group: 'Görsel', count: 1 }]
+  hidden: [{ group: 'git', count: 4 }, { group: 'image', count: 1 }]
 }
 
 test('tooltip body: header lines + grouped recent actions + pills', () => {
@@ -467,7 +472,7 @@ test('a short session span is written in seconds (not "just now")', () => {
 test('a group-colored badge text mixes with the theme text color (readable on light backgrounds)', () => {
   const ctx = fakeCtx()
   plugin.register(ctx)
-  const live = busy({ activity: { kind: 'edit', verb: 'kod yazıyor', target: 'a.py', active: true, group: 'Kod' } })
+  const live = busy({ activity: { kind: 'edit', verb: 'writing code', target: 'a.py', active: true, group: 'code' } })
   mock.queryClient.setQueryData(BOARD_KEY, { ...DATA, cards: { ...DATA.cards, r1: live } })
   const badge = rowBadge(ctx, 'r1')
   assert.ok(badge.includes('color-mix(in srgb, #4f86f7 78%, var(--ui-text-primary))'), badge)
@@ -488,9 +493,9 @@ test('badge panel: hover opens, moving into the panel keeps it open (leave timer
 
 test('with a timeline, actions are listed by time (newest first), not by group', () => {
   const timeline = [
-    { at: 1100, group: 'Kod', text: 'b.py', ms: 30, ok: false },
-    { at: 1090, group: 'Düşünme', text: 'Checking the badge order.', ms: 18000, ok: null },
-    { at: 1080, group: 'Kod', text: 'a.py', ms: 40, ok: true, added: 12, removed: 9 }
+    { at: 1100, group: 'code', text: 'b.py', ms: 30, ok: false },
+    { at: 1090, group: 'thinking', text: 'Checking the badge order.', ms: 18000, ok: null },
+    { at: 1080, group: 'code', text: 'a.py', ms: 40, ok: true, added: 12, removed: 9 }
   ]
   const html = renderToString(jsx(sb.TipBody, { card: busy({ groups: { ...GROUPS, timeline } }), subagents: [], lang: 'tr' }))
   const pos = ['b.py', 'Checking the badge order.', 'a.py'].map(s => html.indexOf(s))
@@ -501,14 +506,14 @@ test('with a timeline, actions are listed by time (newest first), not by group',
 })
 
 test('the thinking summary shows in the tooltip', () => {
-  const groups = { ...GROUPS, groups: [{ group: 'Düşünme', count: 1, failed: 0, added: 0, removed: 0, ms: 3100, at: 1,
+  const groups = { ...GROUPS, groups: [{ group: 'thinking', count: 1, failed: 0, added: 0, removed: 0, ms: 3100, at: 1,
     items: [{ at: 1000, text: 'Checking whether the tooltip can stay open.', ms: 3100, ok: null }] }] }
   const html = renderToString(jsx(sb.TipBody, { card: busy({ groups }), subagents: [], lang: 'tr' }))
   assert.ok(html.includes('Checking whether the tooltip can stay open.'), html)
 })
 
 test('the thinking summary is not cut to one line (wraps to at most 2 lines)', () => {
-  const groups = { ...GROUPS, groups: [{ group: 'Düşünme', count: 1, failed: 0, added: 0, removed: 0, ms: 3100, at: 1,
+  const groups = { ...GROUPS, groups: [{ group: 'thinking', count: 1, failed: 0, added: 0, removed: 0, ms: 3100, at: 1,
     items: [{ at: 1000, text: 'Checking whether the tooltip can stay open.', ms: 3100, ok: null }] }] }
   const html = renderToString(jsx(sb.TipBody, { card: busy({ groups }), subagents: [], lang: 'tr' }))
   assert.ok(html.includes('-webkit-line-clamp:2'), html)
@@ -572,44 +577,81 @@ test('t(): interpolation and fallback en → key', () => {
   assert.equal(sb.t('tr', 'sessions', { shown: 2, total: 5 }), '2/5 oturum')
   assert.equal(sb.t('en', 'sessions', { shown: 2, total: 5 }), '2/5 sessions')
   assert.equal(sb.t('en', 'settings.save'), 'Save')
-  assert.equal(sb.t('tr', 'stage.incelemede'), 'İncelemede')
+  assert.equal(sb.t('tr', 'stage.in-review'), 'İncelemede')
   assert.equal(sb.t('de', 'loading'), 'Loading…', 'unknown language falls back to English')
   assert.equal(sb.t('en', 'no.such.key'), 'no.such.key')
   assert.equal(sb.t('en', 'sessions', { shown: 1 }), '1/{total} sessions', 'a missing variable keeps the placeholder')
 })
 
-test('resolveLang table', () => {
+test('resolveLang table: override > system language > app locale > en', () => {
   const rows = [
-    ['tr', 'en-US', 'tr'], ['en', 'tr-TR', 'en'], ['auto', 'tr', 'tr'], ['auto', 'tr-TR', 'tr'], ['auto', 'TR', 'tr'],
-    ['auto', 'en-US', 'en'], ['auto', 'de', 'en'], ['auto', undefined, 'en'], [undefined, 'tr-TR', 'tr'],
-    [undefined, undefined, 'en'], ['fr', 'tr', 'tr'], [null, 'zh', 'en']
+    // [pref, system_language, app locale, want]
+    ['tr', 'en', 'en-US', 'tr'], ['en', 'tr', 'tr-TR', 'en'], ['tr', undefined, undefined, 'tr'],
+    ['auto', 'tr', 'en-US', 'tr'], ['auto', 'en', 'tr-TR', 'en'], [undefined, 'tr', 'en-US', 'tr'], ['fr', 'en', 'tr', 'en'],
+    // old backend without system_language → app locale
+    ['auto', undefined, 'tr', 'tr'], ['auto', null, 'tr-TR', 'tr'], ['auto', '', 'TR', 'tr'], ['auto', undefined, 'en-US', 'en'],
+    ['auto', undefined, 'de', 'en'], [undefined, undefined, 'tr-TR', 'tr'], [null, undefined, 'zh', 'en'],
+    // nothing known → en
+    ['auto', undefined, undefined, 'en'], [undefined, undefined, '', 'en'], ['auto', 'TR-tr', undefined, 'tr']
   ]
-  for (const [pref, app, want] of rows) assert.equal(sb.resolveLang(pref, app), want, `${pref} + ${app}`)
+  for (const [pref, system, app, want] of rows) assert.equal(sb.resolveLang(pref, system, app), want, `${pref} + ${system} + ${app}`)
 })
 
-test('identifier labels: verbs, item texts and backend messages', () => {
-  assert.equal(sb.verbLabel('görsel inceliyor', 'en'), 'viewing image')
-  assert.equal(sb.verbLabel('hafıza incelemesi', 'en'), 'memory review')
+test('identifier labels: English stored verbs, item texts and backend messages', () => {
+  assert.equal(sb.verbLabel('viewing image', 'en'), 'viewing image')
+  assert.equal(sb.verbLabel('viewing image', 'tr'), 'görsel inceliyor')
+  assert.equal(sb.verbLabel('memory review', 'tr'), 'hafıza incelemesi')
   assert.equal(sb.verbLabel('git commit', 'en'), 'git commit', 'git <sub> stays as is')
-  assert.equal(sb.verbLabel('araç: mcp_foo', 'en'), 'tool: mcp_foo')
-  assert.equal(sb.verbLabel('araç: mcp_foo', 'tr'), 'araç: mcp_foo')
-  assert.equal(sb.verbLabel('something new', 'en'), 'something new', 'unknown verbs stay verbatim')
-  assert.equal(sb.itemText('arama: TODO', 'en'), 'search: TODO')
-  assert.equal(sb.itemText('pano: onay-bekliyor', 'en'), 'board: awaiting approval')
-  assert.equal(sb.itemText('pano: onay-bekliyor', 'tr'), 'pano: onay bekliyor')
-  assert.equal(sb.itemText('düşündü', 'en'), 'thought')
-  assert.equal(sb.itemText('store.py', 'en'), 'store.py', 'file names are user data')
-  const rule = "risk yüksek: oturum 'incelemede' aşamasını atlayamaz"
-  assert.equal(sb.backendText(rule, 'en'), "high risk: the session cannot skip the 'In review' stage")
-  assert.equal(sb.backendText(rule, 'tr'), rule)
-  assert.equal(sb.backendText(sb.backendText(rule, 'en'), 'tr'), rule, 'an English message maps back to Turkish')
+  assert.equal(sb.verbLabel('git commit', 'tr'), 'git commit', 'git <sub> stays as is')
+  assert.equal(sb.verbLabel('tool: mcp_foo', 'en'), 'tool: mcp_foo')
+  assert.equal(sb.verbLabel('tool: mcp_foo', 'tr'), 'araç: mcp_foo')
+  assert.equal(sb.verbLabel('something new', 'tr'), 'something new', 'unknown verbs stay verbatim')
+  assert.equal(sb.itemText('search: TODO', 'en'), 'search: TODO')
+  assert.equal(sb.itemText('search: TODO', 'tr'), 'arama: TODO')
+  assert.equal(sb.itemText('board: awaiting-approval', 'en'), 'board: awaiting approval')
+  assert.equal(sb.itemText('board: awaiting-approval', 'tr'), 'pano: onay bekliyor')
+  assert.equal(sb.itemText('thought', 'en'), 'thought')
+  assert.equal(sb.itemText('thought', 'tr'), 'düşündü')
+  assert.equal(sb.itemText('store.py', 'tr'), 'store.py', 'file names are user data')
+  const rule = "high risk: the session cannot skip the 'in-review' stage"
+  const old = "risk yüksek: oturum 'incelemede' aşamasını atlayamaz"
+  assert.equal(sb.backendText(rule, 'en'), rule, 'canonical English is shown as is')
+  assert.equal(sb.backendText(rule, 'tr'), "risk yüksek: oturum 'İncelemede' aşamasını atlayamaz")
+  assert.equal(sb.backendText(old, 'en'), rule, 'an old backend message maps to the canonical English')
+  assert.equal(sb.backendText(old, 'tr'), sb.backendText(rule, 'tr'))
+  assert.equal(sb.backendText(sb.backendText(rule, 'tr'), 'en'), rule, 'the Turkish rendering maps back to English')
+  const done = "'done' needs user approval (an automatic move needs low risk + test verification + passing tests)"
+  assert.equal(sb.backendText(done, 'en'), done)
+  assert.ok(sb.backendText(done, 'tr').startsWith("'Bitti' yalnızca kullanıcı onayıyla olur"))
+  const deleg = "delegation 'autonomous' is not allowed while risk is 'high'"
+  assert.equal(sb.backendText(deleg, 'tr'), "risk yüksekken delegasyon 'otonom' seçilemez")
+  assert.equal(sb.backendText("risk yüksekken delegasyon 'otonom' seçilemez", 'en'), deleg)
+  assert.equal(sb.backendText('acceptance criteria must be rewritten', 'tr'), 'kriter yeniden yazılmalı')
   assert.equal(sb.backendText('kriter yeniden yazılmalı', 'en'), 'acceptance criteria must be rewritten')
+  assert.equal(sb.backendText('unknown stage: x', 'tr'), 'bilinmeyen aşama: x')
   assert.equal(sb.backendText('bilinmeyen aşama: x', 'en'), 'unknown stage: x')
-  assert.equal(sb.backendText('risk için geçersiz değer: big (geçerli: dusuk, orta, yuksek)', 'en'),
-    'invalid value for risk: big (valid: dusuk, orta, yuksek)')
-  assert.equal(sb.backendText('a note the user typed', 'en'), 'a note the user typed')
-  const tip = sb.tooltipLines(card({ needs_rewrite: true, note: 'kriter yeniden yazılmalı' }), 'short', 'en').join('\n')
-  assert.ok(tip.includes('⚠ acceptance criteria must be rewritten'), tip)
+  assert.equal(sb.backendText('invalid value for risk: big (valid: low, medium, high)', 'tr'),
+    'risk için geçersiz değer: big (geçerli: low, medium, high)')
+  assert.equal(sb.backendText('a note the user typed', 'tr'), 'a note the user typed')
+  const tip = sb.tooltipLines(card({ needs_rewrite: true, note: 'acceptance criteria must be rewritten' }), 'short', 'tr').join('\n')
+  assert.ok(tip.includes('⚠ kriter yeniden yazılmalı'), tip)
+  const tipEn = sb.tooltipLines(card({ needs_rewrite: true, note: null }), 'short', 'en').join('\n')
+  assert.ok(tipEn.includes('⚠ acceptance criteria must be rewritten'), tipEn)
+})
+
+test('Turkish catalog: every stored English verb has a Turkish word; English shows the verb as is', () => {
+  const verbs = Object.keys(sb.MESSAGES.en.verb)
+  assert.equal(verbs.length, 33)
+  for (const v of verbs) {
+    assert.equal(sb.verbLabel(v, 'en'), v)
+    assert.notEqual(sb.verbLabel(v, 'tr'), v, `no Turkish word for ${v}`)
+    assert.equal(sb.LEGACY.verb[sb.verbLabel(v, 'tr')], v, `contract: ${v}`)
+  }
+  for (const s of sb.STAGES) assert.match(s, /^[a-z-]+$/)
+  for (const s of sb.SUBSTATES) assert.match(s, /^[a-z-]+$/)
+  for (const def of Object.values(sb.LABELS)) for (const v of def.values) assert.match(v, /^[a-z-]+$/)
+  assert.deepEqual(Object.keys(sb.MESSAGES.tr.stage), sb.STAGES)
+  assert.deepEqual(sb.WAITING_ON_ME, ['awaiting-approval', 'awaiting-info', 'written-not-reviewed'])
 })
 
 // ASCII-only user data so the English render can be checked for Turkish leftovers.
@@ -621,12 +663,12 @@ const ASCII = {
   ],
   cards: {
     r1: busy({ groups: GROUPS, manual_override: true, note: null }),
-    r2: card({ session_id: 'r2', stage: 'incelemede', substate: 'yazildi-incelenmedi', work_type: 'arastirma', risk: 'dusuk',
-      activity: { kind: 'board', verb: 'pano güncelliyor', target: 'yazildi-incelenmedi', active: false, at: 900 } }),
-    r4: card({ session_id: 'r4', stage: 'incelemede', substate: 'yazildi-incelenmedi', needs_rewrite: true, note: 'kriter yeniden yazılmalı' }),
-    r5: card({ session_id: 'r5', stage: 'incelemede', substate: 'bilgi-bekliyor', risk: 'yuksek', verification: 'goz' }),
-    r6: card({ session_id: 'r6', stage: 'incelemede', substate: 'duzeltme-istendi', work_type: 'tasarim' }),
-    r7: card({ session_id: 'r7', stage: 'yapay-zekada', substate: 'okundu-yazilmadi', stale: true, classified: false, delegation: null })
+    r2: card({ session_id: 'r2', stage: 'in-review', substate: 'written-not-reviewed', work_type: 'research', risk: 'low',
+      activity: { kind: 'board', verb: 'updating board', target: 'written-not-reviewed', active: false, at: 900 } }),
+    r4: card({ session_id: 'r4', stage: 'in-review', substate: 'written-not-reviewed', needs_rewrite: true, note: 'acceptance criteria must be rewritten' }),
+    r5: card({ session_id: 'r5', stage: 'in-review', substate: 'awaiting-info', risk: 'high', verification: 'visual' }),
+    r6: card({ session_id: 'r6', stage: 'in-review', substate: 'changes-requested', work_type: 'design' }),
+    r7: card({ session_id: 'r7', stage: 'with-ai', substate: 'read-not-written', stale: true, classified: false, delegation: null })
   },
   meta: { tip1: { project: 'VaxOnVaxOff' }, r2: { project: 'notes' } },
   archived: [],
@@ -658,12 +700,12 @@ test('English: Kanban page, row badge, badge panel, card menu and filters have n
 
   const subs = [sub(), sub({ child_session_id: 'c2', status: 'running' })]
   const timeline = [
-    { at: 1100, group: 'Sınama', text: 'test_api.py', ms: 30, ok: true },
-    { at: 1095, group: 'Düşünme', text: 'düşündü', ms: 1800, ok: null },
-    { at: 1093, group: 'Hafıza', text: 'hafıza incelemesi', ms: 26100, ok: null },
-    { at: 1092, group: 'Okuma', text: 'arama: TODO', ms: 10, ok: true },
-    { at: 1091, group: 'Plan', text: 'pano: onay-bekliyor', ms: 5, ok: true },
-    { at: 1090, group: 'Çalıştırma', text: 'araç: mcp_x', ms: 5, ok: true }
+    { at: 1100, group: 'specs', text: 'test_api.py', ms: 30, ok: true },
+    { at: 1095, group: 'thinking', text: 'thought', ms: 1800, ok: null },
+    { at: 1093, group: 'memory', text: 'memory review', ms: 26100, ok: null },
+    { at: 1092, group: 'read', text: 'search: TODO', ms: 10, ok: true },
+    { at: 1091, group: 'plan', text: 'board: awaiting-approval', ms: 5, ok: true },
+    { at: 1090, group: 'run', text: 'tool: mcp_x', ms: 5, ok: true }
   ]
   const tipCard = ASCII.cards.r1
   for (const groups of [GROUPS, { ...GROUPS, timeline }]) {
@@ -801,10 +843,12 @@ test('settings payload: language is sent as auto|tr|en with the other fields', (
 
 // ── review fixes ─────────────────────────────────────────────────────────────────────────────
 test('subagent line translates the stored verb of a running subagent', () => {
-  const row = sub({ status: 'running', last_tool: 'düşünüyor', ended_at: null, duration_ms: null })
+  const row = sub({ status: 'running', last_tool: 'thinking', ended_at: null, duration_ms: null })
   assert.equal(sb.subagentLine(row, 160, 'en'), '⟳ Write the tests · thinking')
   assert.equal(sb.subagentLine(row, 160, 'tr'), '⟳ Write the tests · düşünüyor')
-  assert.equal(sb.subagentLine(sub({ status: 'running', last_tool: 'test yazıyor: t.py' }), 160, 'en'), '⟳ Write the tests · writing tests: t.py')
+  assert.equal(sb.subagentLine(sub({ status: 'running', last_tool: 'writing tests: t.py' }), 160, 'en'), '⟳ Write the tests · writing tests: t.py')
+  assert.equal(sb.subagentLine(sub({ status: 'running', last_tool: 'writing tests: t.py' }), 160, 'tr'), '⟳ Write the tests · test yazıyor: t.py')
+  assert.equal(sb.subagentLine(sub({ status: 'running', last_tool: 'tool: mcp_x' }), 160, 'tr'), '⟳ Write the tests · araç: mcp_x')
 })
 
 test('settings errors from old (Turkish) and new (English) backends are shown in the UI language', () => {
@@ -831,4 +875,271 @@ test('host without useI18n falls back to navigator / English without throwing', 
   assert.equal(sb.resolveLang('auto', undefined), 'en')
   assert.equal(sb.resolveLang('auto', ''), 'en')
   assert.equal(sb.resolveLang('tr', undefined), 'tr')
+})
+
+// ── English identifiers: legacy (old backend) data, system language, outgoing ids ───────────────
+const invert = map => Object.fromEntries(Object.entries(map).map(([k, v]) => [v, k]))
+const TR = Object.fromEntries(['stage', 'substate', 'value', 'group', 'verb', 'backend'].map(ns => [ns, invert(sb.LEGACY[ns])]))
+const tr = (ns, v) => (typeof v === 'string' && v in TR[ns] ? TR[ns][v] : v)
+const trText = s => {
+  if (typeof s !== 'string') return s
+  if (s in TR.verb) return TR.verb[s]
+  if (s.startsWith('tool: ')) return `araç: ${s.slice(6)}`
+  if (s.startsWith('search: ')) return `arama: ${s.slice(8)}`
+  if (s.startsWith('board: ')) return `pano: ${tr('substate', s.slice(7))}`
+  const i = s.indexOf(': ')
+  return i > 0 && s.slice(0, i) in TR.verb ? `${TR.verb[s.slice(0, i)]}${s.slice(i)}` : s
+}
+// What a backend still on the old version sends: the same board with Turkish identifiers.
+function turkish(data) {
+  const item = it => ({ ...it, group: tr('group', it.group), text: trText(it.text) })
+  const groups = g => g && {
+    ...g,
+    groups: g.groups?.map(x => ({ ...x, group: tr('group', x.group), items: x.items.map(item) })),
+    hidden: g.hidden?.map(x => ({ ...x, group: tr('group', x.group) })),
+    ...(g.timeline ? { timeline: g.timeline.map(item) } : {})
+  }
+  const cardTr = c => ({
+    ...c, stage: tr('stage', c.stage), substate: tr('substate', c.substate), note: tr('backend', c.note),
+    ...Object.fromEntries(Object.keys(sb.LABELS).map(k => [k, tr('value', c[k])])),
+    ...(c.activity ? { activity: { ...c.activity, verb: trText(c.activity.verb), group: tr('group', c.activity.group),
+      target: c.activity.kind === 'board' ? tr('substate', c.activity.target) : c.activity.target } } : {}),
+    ...(c.groups ? { groups: groups(c.groups) } : {})
+  })
+  return {
+    ...data,
+    cards: Object.fromEntries(Object.entries(data.cards).map(([k, c]) => [k, cardTr(c)])),
+    subagents: Object.fromEntries(Object.entries(data.subagents || {}).map(([k, l]) => [k, l.map(r => ({ ...r, last_tool: trText(r.last_tool) }))]))
+  }
+}
+
+const TIMELINE = [
+  { at: 1100, group: 'specs', text: 'test_api.py', ms: 30, ok: true },
+  { at: 1095, group: 'thinking', text: 'thought', ms: 1800, ok: null },
+  { at: 1093, group: 'memory', text: 'memory review', ms: 26100, ok: null },
+  { at: 1092, group: 'read', text: 'search: TODO', ms: 10, ok: true },
+  { at: 1091, group: 'plan', text: 'board: awaiting-approval', ms: 5, ok: true },
+  { at: 1090, group: 'run', text: 'tool: mcp_x', ms: 5, ok: true },
+  { at: 1089, group: 'code', text: 'git commit', ms: 5, ok: true }
+]
+const ENGLISH = {
+  ...ASCII,
+  cards: {
+    ...ASCII.cards,
+    r1: busy({ groups: GROUPS, manual_override: true, note: null,
+      activity: { kind: 'edit', verb: 'writing tests', target: 'test_api.py', active: true, at: 990, group: 'specs' } }),
+    r6: card({ session_id: 'r6', stage: 'fixing', substate: 'changes-requested', work_type: 'design', delegation: 'ai-does-human-approves',
+      verification: 'expert', note: "high risk: the session cannot skip the 'in-review' stage", groups: { ...GROUPS, timeline: TIMELINE },
+      activity: { kind: 'think', verb: 'thinking', target: '', active: true, at: 990, group: 'thinking' } })
+  },
+  subagents: { r1: [
+    sub({ child_session_id: 'c1', status: 'running', last_tool: 'writing tests: t.py', ended_at: null, duration_ms: null }),
+    sub({ child_session_id: 'c2', status: 'running', last_tool: 'thinking', ended_at: null, duration_ms: null }),
+    sub({ child_session_id: 'c3', status: 'running', last_tool: 'tool: mcp_x', ended_at: null, duration_ms: null }),
+    sub({ child_session_id: 'c4', status: 'completed' })
+  ] }
+}
+
+test('legacy map follows the contract tables', () => {
+  assert.equal(sb.LEGACY.stage['yapay-zekada'], 'with-ai')
+  assert.equal(sb.LEGACY.substate['yazildi-incelenmedi'], 'written-not-reviewed')
+  assert.equal(sb.LEGACY.value['yz-yapar-ben-onaylarim'], 'ai-does-human-approves')
+  assert.equal(sb.LEGACY.value.goz, 'visual')
+  assert.equal(sb.LEGACY.group['Sınama'], 'specs')
+  assert.equal(sb.LEGACY.verb['alt ajan başlatıyor'], 'starting subagent')
+  assert.deepEqual(Object.values(sb.LEGACY.stage), sb.STAGES)
+  assert.deepEqual(Object.values(sb.LEGACY.substate), sb.SUBSTATES)
+  assert.deepEqual([...Object.values(sb.LEGACY.value)].sort(), Object.values(sb.LABELS).flatMap(d => d.values).sort())
+  assert.deepEqual(Object.values(sb.LEGACY.group).sort(), Object.keys(sb.GROUP_COLOR).sort())
+  assert.deepEqual(Object.values(sb.LEGACY.verb).sort(), Object.keys(sb.MESSAGES.en.verb).sort())
+  assert.equal(sb.legacyText('araç: mcp_x'), 'tool: mcp_x')
+  assert.equal(sb.legacyText('arama: TODO'), 'search: TODO')
+  assert.equal(sb.legacyText('pano: onay-bekliyor'), 'board: awaiting-approval')
+  assert.equal(sb.legacyText('test yazıyor: t.py'), 'writing tests: t.py')
+  assert.equal(sb.legacyText('git commit'), 'git commit')
+  assert.equal(sb.legacyText('store.py'), 'store.py')
+  assert.equal(sb.legacyText(null), null)
+})
+
+test('normalizeBoard: Turkish ids become English, English data is unchanged, idempotent', () => {
+  const fromOld = sb.normalizeBoard(turkish(ENGLISH))
+  const fromNew = sb.normalizeBoard(ENGLISH)
+  assert.notDeepEqual(turkish(ENGLISH).cards, ENGLISH.cards, 'the fixture really is Turkish')
+  assert.equal(fromOld.cards.r6.note, "high risk: the session cannot skip the 'in-review' stage")
+  assert.equal(fromOld.cards.r4.note, 'acceptance criteria must be rewritten')
+  assert.equal(fromOld.cards.r2.activity.target, 'written-not-reviewed')
+  assert.deepEqual(fromOld.cards.r6.groups.timeline.map(i => i.text), TIMELINE.map(i => i.text))
+  assert.deepEqual(fromOld.subagents.r1.map(r => r.last_tool), ENGLISH.subagents.r1.map(r => r.last_tool))
+  const strip = d => JSON.parse(JSON.stringify(d))
+  assert.deepEqual(strip(fromOld), strip(fromNew))
+  assert.deepEqual(strip(sb.normalizeBoard(fromOld)), strip(fromOld))
+  for (const c of Object.values(ENGLISH.cards)) {
+    const n = sb.normalizeCard(c)
+    for (const key of ['stage', 'substate', 'delegation', 'risk', 'verification', 'work_type', 'note']) assert.equal(n[key] ?? null, c[key] ?? null, key)
+  }
+  assert.equal(sb.normalizeBoard(null), null)
+  assert.deepEqual(sb.normalizeBoard({ settings: {} }).settings, {})
+})
+
+test('a board from an old backend (Turkish ids) renders exactly like the English-id board', () => {
+  const ctx = fakeCtx()
+  plugin.register(ctx)
+  try {
+    for (const language of ['en', 'tr']) {
+      const renders = data => {
+        mock.queryClient.setQueryData(BOARD_KEY, withLanguage(data, language))
+        return [renderToString(routes(ctx).render()), ...['r1', 'r2', 'r5', 'r6', 'r7'].map(id => rowBadge(ctx, id))]
+      }
+      const fromNew = renders(ENGLISH)
+      const fromOld = renders(turkish(ENGLISH))
+      assert.deepEqual(fromOld, fromNew, language)
+      if (language === 'en') {
+        for (const html of fromNew) assert.deepEqual(residue(html), [])
+        for (const text of ['Fixing', 'fix requested', 'AI does, I approve', 'last: updating board: written, not reviewed']) {
+          assert.ok(fromNew[0].includes(text), text)
+        }
+        assert.ok(fromNew[0].includes('writing tests: t.py') && fromNew[0].includes('· thinking') && fromNew[0].includes('tool: mcp_x'))
+      } else {
+        for (const text of ['Düzeltmede', 'düzeltme istendi', 'yz yapar, ben onaylarım', 'son: pano güncelliyor: yazıldı, incelenmedi',
+          'test yazıyor: t.py', '· düşünüyor', 'araç: mcp_x', 'kriter yeniden yazılmalı']) {
+          assert.ok(fromNew[0].includes(text), text)
+        }
+      }
+    }
+    // the badge panel body (tooltip) of a normalized old card equals the English-id card
+    const old = sb.normalizeBoard(turkish(ENGLISH)).cards
+    for (const id of ['r1', 'r6']) {
+      for (const lang of ['en', 'tr']) {
+        const tip = c => renderToString(jsx(sb.TipBody, { card: c, subagents: ENGLISH.subagents.r1, lang }))
+        assert.equal(tip(old[id]), tip(ENGLISH.cards[id]), `${id} ${lang}`)
+      }
+    }
+    const tipTr = renderToString(jsx(sb.TipBody, { card: old.r6, subagents: [], lang: 'tr' }))
+    for (const text of ['Sınama', 'Düşünme', 'düşündü', 'hafıza incelemesi', 'arama: TODO', 'pano: onay bekliyor', 'araç: mcp_x', 'git commit',
+      "risk yüksek: oturum 'İncelemede' aşamasını atlayamaz"]) assert.ok(tipTr.includes(text.replace(/'/g, '&#x27;')), text)
+    const tipEn = renderToString(jsx(sb.TipBody, { card: old.r6, subagents: [], lang: 'en' }))
+    for (const text of ['Specs', 'Thinking', 'thought', 'memory review', 'search: TODO', 'board: awaiting approval', 'tool: mcp_x',
+      "high risk: the session cannot skip the 'in-review' stage"]) assert.ok(tipEn.includes(text.replace(/'/g, '&#x27;')), text)
+    assert.deepEqual(residue(tipEn), [])
+  } finally {
+    mock.queryClient.setQueryData(BOARD_KEY, DATA)
+  }
+})
+
+test('filters persisted by the old version (Turkish ids) still filter', () => {
+  assert.deepEqual(sb.normalizeFilters({ substates: ['bilgi-bekliyor', 'writing'], labels: { risk: ['yuksek'], work_type: ['kod'] } }),
+    { substates: ['awaiting-info', 'writing'], labels: { risk: ['high'], work_type: ['code'] } })
+  assert.deepEqual(sb.normalizeFilters(null), { substates: [], labels: {} })
+  assert.deepEqual(sb.normalizeFilters({ substates: 'x', labels: { risk: 'y' } }), { substates: [], labels: { risk: [] } })
+  const ctx = fakeCtx()
+  ctx.storage.get = (key, d) => (key === 'filters' ? { substates: ['bilgi-bekliyor'], labels: {} } : d)
+  plugin.register(ctx)
+  mock.queryClient.setQueryData(BOARD_KEY, withLanguage(ASCII, 'en'))
+  const page = renderToString(routes(ctx).render())
+  assert.ok(page.includes('1/7 sessions') && page.includes('Filters (1)'), 'old filter ids must match English card ids')
+  mock.queryClient.setQueryData(BOARD_KEY, DATA)
+})
+
+test('search also matches label names in both languages', () => {
+  const items = sb.buildItems(ENGLISH)
+  assert.deepEqual(sb.filterItems(items, { text: 'araştırma' }).map(i => i.id), ['r2'])
+  assert.deepEqual(sb.filterItems(items, { text: 'research' }).map(i => i.id), ['r2'])
+  assert.deepEqual(sb.filterItems(items, { text: 'yüksek' }).map(i => i.id), ['r5'])
+})
+
+test('outgoing requests use English ids (card menu stage / substate)', () => {
+  const o = sb.menuOptions('tr')
+  assert.deepEqual(o.stages.map(x => x.body), ['idea', 'defined', 'with-ai', 'in-review', 'fixing', 'done'].map(stage => ({ stage })))
+  assert.deepEqual(o.substates.map(x => x.body.substate), ['reading', 'read-not-written', 'writing', 'written-not-tested',
+    'awaiting-approval', 'awaiting-info', 'awaiting-access', 'written-not-reviewed', 'changes-requested', 'approved'])
+  assert.ok(o.stages.every(x => x.path === '/stage') && o.substates.every(x => x.path === '/substate'))
+  assert.equal(o.stages[2].label, 'Yapay zekâda')
+  assert.equal(sb.menuOptions('en').substates[4].label, 'awaiting approval')
+  const draft = { ...SETTINGS, read_tools: '', write_tools: '', test_patterns: '', default_grouping: 'work_type', language: 'auto' }
+  assert.equal(sb.settingsPayload(draft).default_grouping, 'work_type')
+  // the menu highlights the active stage of a card from an old backend once normalized
+  const html = renderToString(jsx(sb.CardMenu, { sessionId: 'r1', card: sb.normalizeCard(card({ stage: 'incelemede' })), lang: 'en' }))
+  assert.ok(html.includes('In review · round 1'), html)
+})
+
+test('auto language follows the system language from the backend over the app locale; override wins', () => {
+  const ctx = fakeCtx()
+  plugin.register(ctx)
+  const page = data => { mock.queryClient.setQueryData(BOARD_KEY, data); return renderToString(routes(ctx).render()) }
+  try {
+    mock.setLocale('en-US')
+    let html = page({ ...withLanguage(ASCII, 'auto'), system_language: 'tr' })
+    assert.ok(html.includes('Beni bekleyenler') && !html.includes('Waiting on me'), 'system tr beats app en')
+    assert.ok(rowBadge(ctx, 'r1').includes('test yazıyor'))
+    html = page({ ...withLanguage(ASCII, undefined), system_language: 'tr' })
+    assert.ok(html.includes('Beni bekleyenler'), 'missing setting means auto')
+    mock.setLocale('tr-TR')
+    html = page({ ...withLanguage(ASCII, 'auto'), system_language: 'en' })
+    assert.ok(html.includes('Waiting on me') && !html.includes('Beni bekleyenler'), 'system en beats app tr')
+    html = page({ ...withLanguage(ASCII, 'en'), system_language: 'tr' })
+    assert.ok(html.includes('Waiting on me'), 'the manual setting wins over the system language')
+    mock.setLocale('en-US')
+    html = page({ ...withLanguage(ASCII, 'tr'), system_language: 'en' })
+    assert.ok(html.includes('Beni bekleyenler'), 'the manual setting wins over the system language')
+    mock.setLocale('tr-TR')
+    html = page(withLanguage(ASCII, 'auto'))
+    assert.ok(html.includes('Beni bekleyenler'), 'old backend without system_language: app locale')
+  } finally {
+    mock.setLocale('en-US')
+    mock.queryClient.setQueryData(BOARD_KEY, DATA)
+  }
+})
+
+test('settings page: Auto follows the system language; the hint says so', () => {
+  const ctx = fakeCtx()
+  plugin.register(ctx)
+  const page = ctx.pages[0]
+  try {
+    mock.setLocale('en-US')
+    mock.queryClient.setQueryData(SETTINGS_KEY, { settings: { ...SETTINGS, language: 'auto' }, system_language: 'tr' })
+    const tr = renderToString(page.render())
+    assert.ok(tr.includes('Kaydet') && tr.includes('data-value="auto"'), 'system tr → Turkish page')
+    assert.ok(tr.includes('Otomatik: bilgisayarın sistem dilini izler.'), tr)
+    mock.setLocale('tr-TR')
+    mock.queryClient.setQueryData(SETTINGS_KEY, { settings: { ...SETTINGS, language: 'auto' }, system_language: 'en' })
+    const en = renderToString(page.render())
+    assert.ok(en.includes('>Save<') && en.includes('Auto: follows the computer&#x27;s system language.'), en)
+    assert.ok(!en.includes('Hermes Desktop app language'))
+    mock.queryClient.setQueryData(SETTINGS_KEY, { settings: { ...SETTINGS, language: 'en' }, system_language: 'tr' })
+    assert.ok(renderToString(page.render()).includes('>Save<'), 'override wins')
+  } finally {
+    mock.setLocale('en-US')
+    mock.queryClient.removeQueries({ queryKey: SETTINGS_KEY })
+  }
+})
+
+test('palette label follows the setting + system language reported by the backend', async () => {
+  const flush = () => new Promise(r => setTimeout(r, 0))
+  const palettes = ctx => ctx.reg.filter(c => c.area === 'palette')
+  const cases = [
+    [{ settings: { language: 'auto' }, system_language: 'tr' }, sb.MESSAGES.tr.paletteLabel],
+    [{ settings: { language: 'en' }, system_language: 'tr' }, sb.MESSAGES.en.paletteLabel],
+    [{ settings: { language: 'auto' } }, sb.MESSAGES.en.paletteLabel],  // old backend: app/navigator locale (en here)
+    [new Error('backend not loaded'), sb.MESSAGES.en.paletteLabel]
+  ]
+  for (const [res, want] of cases) {
+    const ctx = fakeCtx()
+    const asked = []
+    ctx.rest = async path => { asked.push(path); if (res instanceof Error) throw res; return res }
+    plugin.register(ctx)
+    await flush()
+    assert.deepEqual(asked, ['/settings'])
+    assert.equal(palettes(ctx).length, 1, 'exactly one palette entry')
+    assert.equal(palettes(ctx)[0].data.label, want)
+    assert.equal(palettes(ctx)[0].data.id, 'session-board.open')
+  }
+  // the app locale change hook is used when the host offers it
+  const ctx = fakeCtx()
+  let onChange = null
+  ctx.i18n = { onLocaleChange: fn => { onChange = fn; return () => {} } }
+  plugin.register(ctx)
+  await flush()
+  assert.equal(typeof onChange, 'function')
+  onChange()
+  assert.equal(palettes(ctx).length, 1)
 })

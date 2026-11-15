@@ -11,7 +11,10 @@ Strictly read-only:
 
 Language (`lang`, `tr` | `en`):
 - Every route accepts an optional `lang` query parameter. Missing or unrecognised values
-  fall back to `tr`, so clients that never send `lang` get the same Turkish text as before.
+  fall back to the computer's system language (`system_language()`: macOS AppleLanguages,
+  then AppleLocale, then LC_ALL / LC_MESSAGES / LANG, then Python's locale; `tr*` → `tr`,
+  anything else → `en`). Snapshots report it as `meta.system_lang`; `GET /locale` returns
+  `{"system_language": "tr" | "en"}`.
 - Human-readable text is emitted under language-neutral keys (`time_semantics_notice`,
   `side_effect_notice`, `status_text`, `detail`, ...) in the requested language.
 - The legacy Turkish keys (`*_tr`) are kept, with unchanged Turkish text, whenever the
@@ -27,11 +30,16 @@ import csv
 import datetime as dt
 import io
 import json
+import locale
+import os
 import re
 import sqlite3
+import subprocess
+import sys
+import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 from fastapi import APIRouter, HTTPException, Query
 from hermes_constants import get_hermes_home
@@ -82,7 +90,8 @@ SIDE_EFFECT_NOTICE_TR = (
 )
 
 SUPPORTED_LANGS = ("tr", "en")
-DEFAULT_LANG = "tr"
+# Last resort when the system language cannot be determined at all.
+FALLBACK_LANG = "en"
 
 # Generated, human-readable backend text. Keys are internal; the Turkish entries are the
 # exact strings older releases returned, so the default output stays byte-for-byte the same.
@@ -165,14 +174,107 @@ _TEXTS: Dict[str, Dict[str, str]] = {
 }
 
 
+# ── System language ──────────────────────────────────────────────────────────────────────
+# Self-contained on purpose (no import from another plugin). Detection runs once per process.
+
+SYSTEM_LANGUAGE_TIMEOUT_S = 2
+_IGNORED_LOCALES = {"C", "POSIX"}
+
+# `runner(args, timeout) -> stdout`; raises on failure. Injectable for tests.
+CommandRunner = Callable[[List[str], float], str]
+
+
+def _run_command(args: List[str], timeout: float) -> str:
+    return subprocess.run(
+        args, capture_output=True, text=True, timeout=timeout, check=True, stdin=subprocess.DEVNULL
+    ).stdout
+
+
+def _lang_from_locale_name(value: Any) -> Optional[str]:
+    """`tr_TR.UTF-8` → `tr`, `en-US` → `en`; empty, `C`, `POSIX`, `C.UTF-8` → None (not informative)."""
+    text = str(value or "").strip().strip("\"'").strip()
+    if not text:
+        return None
+    base = text.split(".", 1)[0].split("@", 1)[0].strip()
+    if not base or base.upper() in _IGNORED_LOCALES:
+        return None
+    return "tr" if base.lower().startswith("tr") else "en"
+
+
+def _first_apple_language(output: str) -> Optional[str]:
+    """First entry of `defaults read -g AppleLanguages` (a plist array such as `("tr-TR", "en-US")`)."""
+    for chunk in str(output or "").replace("(", "\n").replace(")", "\n").replace(",", "\n").splitlines():
+        entry = chunk.strip().strip("\"'").strip()
+        if entry:
+            return entry
+    return None
+
+
+def detect_system_language(
+    runner: Optional[CommandRunner] = None,
+    environ: Optional[Mapping[str, str]] = None,
+    getlocale: Optional[Callable[[], Any]] = None,
+    platform: Optional[str] = None,
+) -> str:
+    """Detect the computer's language as `tr` or `en` (uncached). Never raises.
+
+    Order: macOS `defaults read -g AppleLanguages` (first entry) → `defaults read -g AppleLocale` →
+    env `LC_ALL`, `LC_MESSAGES`, `LANG` (ignoring C/POSIX/C.UTF-8) → `locale.getlocale()` → `en`.
+    """
+    run = runner or _run_command
+    env = os.environ if environ is None else environ
+    get_locale = getlocale or locale.getlocale
+    plat = sys.platform if platform is None else platform
+
+    if plat == "darwin":
+        for key, parse in (("AppleLanguages", _first_apple_language), ("AppleLocale", lambda out: out)):
+            try:
+                found = _lang_from_locale_name(parse(run(["defaults", "read", "-g", key], SYSTEM_LANGUAGE_TIMEOUT_S)))
+            except Exception:  # noqa: BLE001 — missing binary, timeout, non-zero exit, odd output
+                found = None
+            if found:
+                return found
+
+    for name in ("LC_ALL", "LC_MESSAGES", "LANG"):
+        try:
+            found = _lang_from_locale_name(env.get(name))
+        except Exception:  # noqa: BLE001
+            found = None
+        if found:
+            return found
+
+    try:
+        found = _lang_from_locale_name((get_locale() or (None,))[0])
+    except Exception:  # noqa: BLE001
+        found = None
+    return found or FALLBACK_LANG
+
+
+_system_language_lock = threading.Lock()
+_system_language_cache: Optional[str] = None
+
+
+def system_language(refresh: bool = False) -> str:
+    """The computer's language (`tr` | `en`), detected once per process. Never raises."""
+    global _system_language_cache
+    with _system_language_lock:
+        if _system_language_cache is None or refresh:
+            try:
+                detected = detect_system_language()
+            except Exception:  # noqa: BLE001
+                detected = FALLBACK_LANG
+            _system_language_cache = detected if detected in SUPPORTED_LANGS else FALLBACK_LANG
+        return _system_language_cache
+
+
 def normalize_lang(value: Any) -> str:
-    """Map a `lang` parameter to `tr` or `en`; anything else keeps the Turkish default."""
+    """Map a `lang` parameter to `tr` or `en`; a missing or unrecognised value gives the system language."""
     text = str(value or "").strip().lower().replace("_", "-")
     if text.startswith("en"):
         return "en"
     if text.startswith("tr"):
         return "tr"
-    return DEFAULT_LANG
+    return system_language()
 
 
 def _text(lang: str, key: str) -> str:
@@ -382,7 +484,7 @@ def _classify_cost_slice(
     return "unknown", act_u, est_u, None, has_conflict, conflict_reason
 
 
-def _build_policy_snapshot(lang: str = DEFAULT_LANG) -> Dict[str, Any]:
+def _build_policy_snapshot(lang: Optional[str] = None) -> Dict[str, Any]:
     """Read allowlisted non-sensitive policy indicators from `load_config_readonly()`.
 
     If `load_config_readonly` is unavailable, raises an error, or returns a non-dict,
@@ -474,7 +576,7 @@ _EVIDENCE_GAP_KEYS = (
 )
 
 
-def _build_evidence_gaps(lang: str = DEFAULT_LANG) -> Dict[str, Dict[str, Any]]:
+def _build_evidence_gaps(lang: Optional[str] = None) -> Dict[str, Dict[str, Any]]:
     """Return explicit availability disclosures for audit fields not stored by Hermes."""
     lang = normalize_lang(lang)
     gaps: Dict[str, Dict[str, Any]] = {}
@@ -595,9 +697,11 @@ def build_audit_snapshot(
 ) -> Dict[str, Any]:
     """Query the active profile's `state.db` in read-only mode and build a complete audit snapshot.
 
-    `lang` (`tr` | `en`, default `tr`) only affects generated notice text; data is never translated.
+    `lang` (`tr` | `en`, default: the system language) only affects generated notice text; data is
+    never translated. `meta.system_lang` reports the detected system language.
     """
     lang = normalize_lang(lang)
+    system_lang = system_language()
     days = max(0, min(int(days or 0), 3650))
     limit = max(1, min(int(limit or 100), 500))
     offset = max(0, int(offset or 0))
@@ -644,6 +748,7 @@ def build_audit_snapshot(
             },
             **time_notice_fields,
             "lang": lang,
+            "system_lang": system_lang,
         },
         "costs": {
             "summary": {
@@ -1445,6 +1550,7 @@ def build_audit_snapshot(
                 },
                 **time_notice_fields,
                 "lang": lang,
+                "system_lang": system_lang,
             },
             "costs": {
                 "summary": {
@@ -1588,7 +1694,7 @@ def build_export_payload(
 ) -> Dict[str, Any]:
     """Build a strictly allowlisted, sanitized JSON or CSV export payload.
 
-    `lang` (`tr` | `en`, default `tr`) selects the language of the generated coverage and
+    `lang` (`tr` | `en`, default: the system language) selects the language of the generated coverage and
     limitation notes. CSV headers are machine column keys and stay identical in every language.
     """
     lang = normalize_lang(lang)
@@ -1771,7 +1877,15 @@ def _run_readonly(lang: Optional[str], build: Any) -> Dict[str, Any]:
         raise HTTPException(status_code=503, detail=_text(normalize_lang(lang), "error_db_unreadable"))
 
 
-_LANG_QUERY = Query(None, description="Language of generated text: 'tr' (default) or 'en'.")
+_LANG_QUERY = Query(
+    None, description="Language of generated text: 'tr' or 'en' (default: the computer's system language)."
+)
+
+
+@router.get("/locale")
+def get_system_locale() -> Dict[str, Any]:
+    """Return the computer's system language (`tr` | `en`), which `Auto` in the UI follows."""
+    return {"system_language": system_language()}
 
 
 @router.get("/snapshot")

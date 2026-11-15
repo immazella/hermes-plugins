@@ -3,10 +3,12 @@
 // (dashboard/plugin_api.py → session_board_core.rules); the UI only shows the 409 reasons.
 //
 // The UI is bilingual (Turkish / English): MESSAGES holds the catalogs, t() looks strings up and
-// resolveLang() picks the language (setting 'language' = auto|tr|en; auto follows the app locale).
-// Stored data and identifiers (stage / substate / label values, group ids, activity verbs, backend
-// messages) stay Turkish and are translated only here, at the presentation boundary. User data
-// (titles, notes, file names, commands, thinking snippets) is never translated.
+// resolveLang() picks the language (setting 'language' = auto|tr|en; auto follows the computer's system
+// language that the backend reports as `system_language`, then the app locale). Stored data and identifiers
+// (stage / substate / label values, group ids, activity verbs, backend messages) are English
+// (docs/english-ids-design.md) and are translated only here, at the presentation boundary. A backend that
+// still runs the old version sends Turkish identifiers: LEGACY maps them to English when /board data is read.
+// User data (titles, notes, file names, commands, thinking snippets) is never translated.
 import * as sdk from '@hermes/plugin-sdk'
 import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { jsx, jsxs } from 'react/jsx-runtime'
@@ -17,85 +19,138 @@ const ROUTE = '/session-board'
 const QK = ['session-board']
 
 // ── constants (same as session_board_core/rules.py) ────────────────────────────────────────────
-export const STAGES = ['fikir', 'tanimli', 'yapay-zekada', 'incelemede', 'duzeltmede', 'bitti']
+export const STAGES = ['idea', 'defined', 'with-ai', 'in-review', 'fixing', 'done']
 const STAGE_VAR = {
-  fikir: '--ui-text-tertiary', tanimli: '--ui-cyan', 'yapay-zekada': '--ui-blue',
-  incelemede: '--ui-purple', duzeltmede: '--ui-orange', bitti: '--ui-green'
+  idea: '--ui-text-tertiary', defined: '--ui-cyan', 'with-ai': '--ui-blue',
+  'in-review': '--ui-purple', fixing: '--ui-orange', done: '--ui-green'
 }
 export const SUBSTATES = [
-  'okunuyor', 'okundu-yazilmadi', 'yaziliyor', 'yazildi-test-edilmedi',
-  'onay-bekliyor', 'bilgi-bekliyor', 'erisim-bekliyor',
-  'yazildi-incelenmedi', 'duzeltme-istendi', 'onaylandi'
+  'reading', 'read-not-written', 'writing', 'written-not-tested',
+  'awaiting-approval', 'awaiting-info', 'awaiting-access',
+  'written-not-reviewed', 'changes-requested', 'approved'
 ]
-export const WAITING = ['onay-bekliyor', 'bilgi-bekliyor', 'erisim-bekliyor']
-export const WAITING_ON_ME = ['onay-bekliyor', 'bilgi-bekliyor', 'yazildi-incelenmedi']
+export const WAITING = ['awaiting-approval', 'awaiting-info', 'awaiting-access']
+export const WAITING_ON_ME = ['awaiting-approval', 'awaiting-info', 'written-not-reviewed']
 export const LABELS = {
-  delegation: { values: ['ben', 'yz-destekli', 'yz-yapar-ben-onaylarim', 'otonom'] },
-  risk: { values: ['dusuk', 'orta', 'yuksek'] },
-  verification: { values: ['test', 'goz', 'kaynak', 'uzman'] },
-  work_type: { values: ['kod', 'arastirma', 'veri', 'yazi', 'tasarim'] }
+  delegation: { values: ['human', 'ai-assisted', 'ai-does-human-approves', 'autonomous'] },
+  risk: { values: ['low', 'medium', 'high'] },
+  verification: { values: ['test', 'visual', 'sources', 'expert'] },
+  work_type: { values: ['code', 'research', 'data', 'writing', 'design'] }
 }
 export const GROUPINGS = ['none', 'work_type', 'delegation', 'risk', 'project'].map(id => ({ id }))
 export const LANGUAGES = ['auto', 'tr', 'en']
+const REVIEW = 'in-review'
+const DEFAULT_STAGE = 'idea'
+
+// ── legacy identifiers ─────────────────────────────────────────────────────────────────────────
+// Old Turkish identifier → English identifier (docs/english-ids-design.md). Applied only when /board data and
+// persisted filters are read, so a backend that still runs the old version renders correctly. Drop it later.
+export const LEGACY = {
+  stage: {
+    fikir: 'idea', tanimli: 'defined', 'yapay-zekada': 'with-ai', incelemede: 'in-review', duzeltmede: 'fixing', bitti: 'done'
+  },
+  substate: {
+    okunuyor: 'reading', 'okundu-yazilmadi': 'read-not-written', yaziliyor: 'writing',
+    'yazildi-test-edilmedi': 'written-not-tested', 'onay-bekliyor': 'awaiting-approval', 'bilgi-bekliyor': 'awaiting-info',
+    'erisim-bekliyor': 'awaiting-access', 'yazildi-incelenmedi': 'written-not-reviewed',
+    'duzeltme-istendi': 'changes-requested', onaylandi: 'approved'
+  },
+  value: {
+    ben: 'human', 'yz-destekli': 'ai-assisted', 'yz-yapar-ben-onaylarim': 'ai-does-human-approves', otonom: 'autonomous',
+    dusuk: 'low', orta: 'medium', yuksek: 'high', test: 'test', goz: 'visual', kaynak: 'sources', uzman: 'expert',
+    kod: 'code', arastirma: 'research', veri: 'data', yazi: 'writing', tasarim: 'design'
+  },
+  group: {
+    Okuma: 'read', Kod: 'code', 'Sınama': 'specs', Test: 'test', Belge: 'docs', Git: 'git', Commit: 'commit',
+    Derleme: 'build', 'Çalıştırma': 'run', Web: 'web', 'Görsel': 'image', 'Düşünme': 'thinking', Plan: 'plan',
+    Soru: 'ask', Ajan: 'agent', 'Hafıza': 'memory', 'Diğer': 'other'
+  },
+  verb: {
+    okuyor: 'reading', 'arıyor': 'searching', 'görsel inceliyor': 'viewing image', 'test yazıyor': 'writing tests',
+    'plan yazıyor': 'writing plan', 'tasarım yazıyor': 'writing design', 'doküman yazıyor': 'writing docs',
+    'ayar yazıyor': 'writing config', 'arayüz yazıyor': 'writing UI', 'kod yazıyor': 'writing code',
+    'dosya yazıyor': 'writing file', 'test koşuyor': 'running tests', derliyor: 'building', kuruyor: 'installing',
+    'başlatıyor': 'starting', komut: 'command', 'kod çalıştırıyor': 'running code', 'araştırıyor': 'researching',
+    'sayfa okuyor': 'reading page', 'tarayıcıda': 'in browser', 'alt ajan başlatıyor': 'starting subagent',
+    'soru soruyor': 'asking', 'skill okuyor': 'reading skill', 'plan güncelliyor': 'updating plan',
+    'pano güncelliyor': 'updating board', 'skill güncelliyor': 'updating skill', 'hafıza yazıyor': 'writing memory',
+    'düşünüyor': 'thinking', 'yanıt yazıyor': 'replying', 'düşündü': 'thought', 'yanıt yazdı': 'replied',
+    'hafıza inceliyor': 'reviewing memory', 'hafıza incelemesi': 'memory review'
+  },
+  // verb template 'araç: <name>' and item prefixes 'arama: ' / 'pano: '
+  prefix: { 'araç: ': 'tool: ', 'arama: ': 'search: ', 'pano: ': 'board: ' },
+  backend: {
+    'kriter yeniden yazılmalı': 'acceptance criteria must be rewritten',
+    "risk yüksekken delegasyon 'otonom' seçilemez": "delegation 'autonomous' is not allowed while risk is 'high'",
+    "risk yüksek: oturum 'incelemede' aşamasını atlayamaz": "high risk: the session cannot skip the 'in-review' stage",
+    "'bitti' yalnızca kullanıcı onayıyla olur (otomatik geçiş için risk düşük + doğrulama test + geçen testler gerekir)":
+      "'done' needs user approval (an automatic move needs low risk + test verification + passing tests)"
+  }
+}
 
 // ── i18n: catalogs ─────────────────────────────────────────────────────────────────────────────
-// Identifier → English label maps. The Turkish side of these maps is the identifier itself.
+// Group id → English label; the identifiers match session_board_core/activity.GROUPS.
 const EN_GROUP = {
-  Okuma: 'Read', Kod: 'Code', 'Sınama': 'Specs', Test: 'Test', Belge: 'Docs', Git: 'Git', Commit: 'Commit',
-  Derleme: 'Build', 'Çalıştırma': 'Run', Web: 'Web', 'Görsel': 'Image', 'Düşünme': 'Thinking', Plan: 'Plan',
-  Soru: 'Ask', Ajan: 'Agent', 'Hafıza': 'Memory', 'Diğer': 'Other'
+  read: 'Read', code: 'Code', specs: 'Specs', test: 'Test', docs: 'Docs', git: 'Git', commit: 'Commit',
+  build: 'Build', run: 'Run', web: 'Web', image: 'Image', thinking: 'Thinking', plan: 'Plan',
+  ask: 'Ask', agent: 'Agent', memory: 'Memory', other: 'Other'
 }
-// Activity verbs written by the backend (activity.describe / edit_verb / _command, deriver.py).
-const EN_VERB = {
-  okuyor: 'reading', 'arıyor': 'searching', 'görsel inceliyor': 'viewing image', 'test yazıyor': 'writing tests',
-  'plan yazıyor': 'writing plan', 'tasarım yazıyor': 'writing design', 'doküman yazıyor': 'writing docs',
-  'ayar yazıyor': 'writing config', 'arayüz yazıyor': 'writing UI', 'kod yazıyor': 'writing code',
-  'dosya yazıyor': 'writing file', 'test koşuyor': 'running tests', derliyor: 'building', kuruyor: 'installing',
-  'başlatıyor': 'starting', komut: 'command', 'kod çalıştırıyor': 'running code', 'araştırıyor': 'researching',
-  'sayfa okuyor': 'reading page', 'tarayıcıda': 'in browser', 'alt ajan başlatıyor': 'starting subagent',
-  'soru soruyor': 'asking', 'skill okuyor': 'reading skill', 'plan güncelliyor': 'updating plan',
-  'pano güncelliyor': 'updating board', 'skill güncelliyor': 'updating skill', 'hafıza yazıyor': 'writing memory',
-  'düşünüyor': 'thinking', 'yanıt yazıyor': 'replying', 'düşündü': 'thought', 'yanıt yazdı': 'replied',
-  'hafıza inceliyor': 'reviewing memory', 'hafıza incelemesi': 'memory review'
+const TR_GROUP = {
+  read: 'Okuma', code: 'Kod', specs: 'Sınama', test: 'Test', docs: 'Belge', git: 'Git', commit: 'Commit',
+  build: 'Derleme', run: 'Çalıştırma', web: 'Web', image: 'Görsel', thinking: 'Düşünme', plan: 'Plan',
+  ask: 'Soru', agent: 'Ajan', memory: 'Hafıza', other: 'Diğer'
 }
-// Known backend messages (rules.py, store.py): stable Turkish source text → English.
-const EN_BACKEND = {
-  'kriter yeniden yazılmalı': 'acceptance criteria must be rewritten',
-  "risk yüksekken delegasyon 'otonom' seçilemez": "delegation 'autonomous' is not allowed while risk is high",
-  "risk yüksek: oturum 'incelemede' aşamasını atlayamaz": "high risk: the session cannot skip the 'In review' stage",
-  "'bitti' yalnızca kullanıcı onayıyla olur (otomatik geçiş için risk düşük + doğrulama test + geçen testler gerekir)":
-    "'Done' needs user approval (an automatic move needs low risk + test verification + passing tests)"
+// Stored activity verb (activity.describe / edit_verb / _command, deriver.py) → Turkish; English shows the verb.
+const TR_VERB = {
+  reading: 'okuyor', searching: 'arıyor', 'viewing image': 'görsel inceliyor', 'writing tests': 'test yazıyor',
+  'writing plan': 'plan yazıyor', 'writing design': 'tasarım yazıyor', 'writing docs': 'doküman yazıyor',
+  'writing config': 'ayar yazıyor', 'writing UI': 'arayüz yazıyor', 'writing code': 'kod yazıyor',
+  'writing file': 'dosya yazıyor', 'running tests': 'test koşuyor', building: 'derliyor', installing: 'kuruyor',
+  starting: 'başlatıyor', command: 'komut', 'running code': 'kod çalıştırıyor', researching: 'araştırıyor',
+  'reading page': 'sayfa okuyor', 'in browser': 'tarayıcıda', 'starting subagent': 'alt ajan başlatıyor',
+  asking: 'soru soruyor', 'reading skill': 'skill okuyor', 'updating plan': 'plan güncelliyor',
+  'updating board': 'pano güncelliyor', 'updating skill': 'skill güncelliyor', 'writing memory': 'hafıza yazıyor',
+  thinking: 'düşünüyor', replying: 'yanıt yazıyor', thought: 'düşündü', replied: 'yanıt yazdı',
+  'reviewing memory': 'hafıza inceliyor', 'memory review': 'hafıza incelemesi'
 }
-const REWRITE_NOTE = 'kriter yeniden yazılmalı'  // rules.REWRITE_NOTE (stored card note)
+// Known backend messages (rules.py, store.py): canonical English → Turkish; English shows them as is.
+const TR_BACKEND = {
+  'acceptance criteria must be rewritten': 'kriter yeniden yazılmalı',
+  "delegation 'autonomous' is not allowed while risk is 'high'": "risk yüksekken delegasyon 'otonom' seçilemez",
+  "high risk: the session cannot skip the 'in-review' stage": "risk yüksek: oturum 'İncelemede' aşamasını atlayamaz",
+  "'done' needs user approval (an automatic move needs low risk + test verification + passing tests)":
+    "'Bitti' yalnızca kullanıcı onayıyla olur (otomatik geçiş için risk düşük + doğrulama test + geçen testler gerekir)"
+}
+const REWRITE_NOTE = 'acceptance criteria must be rewritten'  // rules.REWRITE_NOTE (stored card note)
 const identity = map => Object.fromEntries(Object.keys(map).map(k => [k, k]))
 
 export const MESSAGES = {
   tr: {
     stage: {
-      fikir: 'Fikir', tanimli: 'Tanımlı', 'yapay-zekada': 'Yapay zekâda',
-      incelemede: 'İncelemede', duzeltmede: 'Düzeltmede', bitti: 'Bitti'
+      idea: 'Fikir', defined: 'Tanımlı', 'with-ai': 'Yapay zekâda',
+      'in-review': 'İncelemede', fixing: 'Düzeltmede', done: 'Bitti'
     },
     substateShort: {
-      okunuyor: 'okuyor', 'okundu-yazilmadi': 'okundu', yaziliyor: 'yazıyor', 'yazildi-test-edilmedi': 'test yok',
-      'onay-bekliyor': 'onay?', 'bilgi-bekliyor': 'bilgi?', 'erisim-bekliyor': 'erişim?',
-      'yazildi-incelenmedi': 'incele', 'duzeltme-istendi': 'düzelt', onaylandi: 'onaylı'
+      reading: 'okuyor', 'read-not-written': 'okundu', writing: 'yazıyor', 'written-not-tested': 'test yok',
+      'awaiting-approval': 'onay?', 'awaiting-info': 'bilgi?', 'awaiting-access': 'erişim?',
+      'written-not-reviewed': 'incele', 'changes-requested': 'düzelt', approved: 'onaylı'
     },
     substateLong: {
-      okunuyor: 'okunuyor', 'okundu-yazilmadi': 'okundu, yazılmadı', yaziliyor: 'yazılıyor',
-      'yazildi-test-edilmedi': 'yazıldı, test edilmedi', 'onay-bekliyor': 'onay bekliyor',
-      'bilgi-bekliyor': 'bilgi bekliyor', 'erisim-bekliyor': 'erişim bekliyor',
-      'yazildi-incelenmedi': 'yazıldı, incelenmedi', 'duzeltme-istendi': 'düzeltme istendi', onaylandi: 'onaylandı'
+      reading: 'okunuyor', 'read-not-written': 'okundu, yazılmadı', writing: 'yazılıyor',
+      'written-not-tested': 'yazıldı, test edilmedi', 'awaiting-approval': 'onay bekliyor',
+      'awaiting-info': 'bilgi bekliyor', 'awaiting-access': 'erişim bekliyor',
+      'written-not-reviewed': 'yazıldı, incelenmedi', 'changes-requested': 'düzeltme istendi', approved: 'onaylandı'
     },
     value: {
-      ben: 'ben', 'yz-destekli': 'yz destekli', 'yz-yapar-ben-onaylarim': 'yz yapar, ben onaylarım', otonom: 'otonom',
-      dusuk: 'düşük', orta: 'orta', yuksek: 'yüksek', test: 'test', goz: 'göz', kaynak: 'kaynak', uzman: 'uzman',
-      kod: 'kod', arastirma: 'araştırma', veri: 'veri', yazi: 'yazı', tasarim: 'tasarım'
+      human: 'ben', 'ai-assisted': 'yz destekli', 'ai-does-human-approves': 'yz yapar, ben onaylarım', autonomous: 'otonom',
+      low: 'düşük', medium: 'orta', high: 'yüksek', test: 'test', visual: 'göz', sources: 'kaynak', expert: 'uzman',
+      code: 'kod', research: 'araştırma', data: 'veri', writing: 'yazı', design: 'tasarım'
     },
     labelTitle: { delegation: 'Delegasyon', risk: 'Risk', verification: 'Doğrulama', work_type: 'İş türü' },
     grouping: { none: 'Yok', work_type: 'İş türü', delegation: 'Delegasyon', risk: 'Risk', project: 'Proje' },
-    group: identity(EN_GROUP),
-    verb: identity(EN_VERB),
-    backend: identity(EN_BACKEND),
+    group: TR_GROUP,
+    verb: TR_VERB,
+    backend: TR_BACKEND,
     // Parameterised backend messages; matched in either language and re-rendered in the active one.
     backendPattern: {
       unknownStage: 'bilinmeyen aşama: {value}',
@@ -136,7 +191,7 @@ export const MESSAGES = {
       on: 'Açık',
       off: 'Kapalı',
       language: 'Language / Dil',
-      languageHint: 'Otomatik: Hermes Desktop uygulamasının dilini izler.',
+      languageHint: 'Otomatik: bilgisayarın sistem dilini izler.',
       langAuto: 'Otomatik',
       langTr: 'Türkçe',
       langEn: 'English',
@@ -212,30 +267,30 @@ export const MESSAGES = {
   },
   en: {
     stage: {
-      fikir: 'Idea', tanimli: 'Defined', 'yapay-zekada': 'With AI',
-      incelemede: 'In review', duzeltmede: 'Fixing', bitti: 'Done'
+      idea: 'Idea', defined: 'Defined', 'with-ai': 'With AI',
+      'in-review': 'In review', fixing: 'Fixing', done: 'Done'
     },
     substateShort: {
-      okunuyor: 'reading', 'okundu-yazilmadi': 'read', yaziliyor: 'writing', 'yazildi-test-edilmedi': 'untested',
-      'onay-bekliyor': 'approve?', 'bilgi-bekliyor': 'info?', 'erisim-bekliyor': 'access?',
-      'yazildi-incelenmedi': 'review', 'duzeltme-istendi': 'fix', onaylandi: 'approved'
+      reading: 'reading', 'read-not-written': 'read', writing: 'writing', 'written-not-tested': 'untested',
+      'awaiting-approval': 'approve?', 'awaiting-info': 'info?', 'awaiting-access': 'access?',
+      'written-not-reviewed': 'review', 'changes-requested': 'fix', approved: 'approved'
     },
     substateLong: {
-      okunuyor: 'reading', 'okundu-yazilmadi': 'read, not written', yaziliyor: 'writing',
-      'yazildi-test-edilmedi': 'written, not tested', 'onay-bekliyor': 'awaiting approval',
-      'bilgi-bekliyor': 'awaiting info', 'erisim-bekliyor': 'awaiting access',
-      'yazildi-incelenmedi': 'written, not reviewed', 'duzeltme-istendi': 'fix requested', onaylandi: 'approved'
+      reading: 'reading', 'read-not-written': 'read, not written', writing: 'writing',
+      'written-not-tested': 'written, not tested', 'awaiting-approval': 'awaiting approval',
+      'awaiting-info': 'awaiting info', 'awaiting-access': 'awaiting access',
+      'written-not-reviewed': 'written, not reviewed', 'changes-requested': 'fix requested', approved: 'approved'
     },
     value: {
-      ben: 'me', 'yz-destekli': 'AI-assisted', 'yz-yapar-ben-onaylarim': 'AI does, I approve', otonom: 'autonomous',
-      dusuk: 'low', orta: 'medium', yuksek: 'high', test: 'test', goz: 'by eye', kaynak: 'sources', uzman: 'expert',
-      kod: 'code', arastirma: 'research', veri: 'data', yazi: 'writing', tasarim: 'design'
+      human: 'me', 'ai-assisted': 'AI-assisted', 'ai-does-human-approves': 'AI does, I approve', autonomous: 'autonomous',
+      low: 'low', medium: 'medium', high: 'high', test: 'test', visual: 'by eye', sources: 'sources', expert: 'expert',
+      code: 'code', research: 'research', data: 'data', writing: 'writing', design: 'design'
     },
     labelTitle: { delegation: 'Delegation', risk: 'Risk', verification: 'Verification', work_type: 'Work type' },
     grouping: { none: 'None', work_type: 'Work type', delegation: 'Delegation', risk: 'Risk', project: 'Project' },
     group: EN_GROUP,
-    verb: EN_VERB,
-    backend: EN_BACKEND,
+    verb: identity(TR_VERB),
+    backend: identity(TR_BACKEND),
     backendPattern: {
       unknownStage: 'unknown stage: {value}',
       unknownSubstate: 'unknown substate: {value}',
@@ -275,7 +330,7 @@ export const MESSAGES = {
       on: 'On',
       off: 'Off',
       language: 'Language / Dil',
-      languageHint: 'Auto: follows the Hermes Desktop app language.',
+      languageHint: "Auto: follows the computer's system language.",
       langAuto: 'Auto',
       langTr: 'Türkçe',
       langEn: 'English',
@@ -354,7 +409,7 @@ export const MESSAGES = {
 export const DEFAULT_LANG = 'en'
 const has = (obj, key) => obj != null && Object.prototype.hasOwnProperty.call(obj, key)
 
-// Flat keys ('loading') or one namespace level ('settings.save', 'stage.fikir'); split at the first dot only,
+// Flat keys ('loading') or one namespace level ('settings.save', 'stage.in-review'); split at the first dot only,
 // so identifiers that contain dots still resolve inside a namespace.
 function lookup(catalog, key) {
   if (!catalog) return undefined
@@ -385,9 +440,17 @@ function pick(lang, ns, id) {
   return has(en, id) ? en[id] : String(id)
 }
 
-export function resolveLang(pref, appLocale) {
+// Locale-ish value ('tr', 'tr-TR', 'en-US', …) → 'tr' | 'en'; empty → null.
+const langOf = value => {
+  const s = String(value ?? '').trim().toLowerCase()
+  return s ? (s.startsWith('tr') ? 'tr' : 'en') : null
+}
+
+// pref 'tr' | 'en' wins; Auto → the computer's system language reported by the backend (`system_language`);
+// an old backend without it → the app locale (callers pass useI18n().locale ?? navigator.language) → 'en'.
+export function resolveLang(pref, systemLang, appLocale) {
   if (pref === 'tr' || pref === 'en') return pref
-  return String(appLocale ?? '').toLowerCase().startsWith('tr') ? 'tr' : 'en'
+  return langOf(systemLang) ?? langOf(appLocale) ?? 'en'
 }
 
 export const stageLabel = (stage, lang = DEFAULT_LANG) => pick(lang, 'stage', stage)
@@ -398,21 +461,21 @@ export const labelTitle = (key, lang = DEFAULT_LANG) => pick(lang, 'labelTitle',
 export const groupLabel = (group, lang = DEFAULT_LANG) => pick(lang, 'group', group)
 export const groupingOptions = (lang = DEFAULT_LANG) => GROUPINGS.map(g => ({ id: g.id, label: pick(lang, 'grouping', g.id) }))
 
-// Stored activity verb → label. 'araç: <name>' is a template; 'git <sub>' and unknown verbs stay verbatim.
+// Stored activity verb → label. 'tool: <name>' is a template; 'git <sub>' and unknown verbs stay verbatim.
 export function verbLabel(verb, lang = DEFAULT_LANG) {
   const v = String(verb ?? '')
-  if (has(EN_VERB, v)) return pick(lang, 'verb', v)
-  const tool = v.match(/^araç: (.+)$/s)
+  if (has(TR_VERB, v)) return pick(lang, 'verb', v)
+  const tool = v.match(/^tool: (.+)$/s)
   return tool ? t(lang, 'toolVerb', { name: tool[1] }) : v
 }
 
 const boardTarget = (target, lang) => (SUBSTATES.includes(target) ? substateLabel(target, 'long', lang) : target)
 
-// Timeline / group item text (activity._item_text): a verb, 'arama: …', 'pano: …' or user data (shown verbatim).
+// Timeline / group item text (activity._item_text): a verb, 'search: …', 'board: …' or user data (verbatim).
 export function itemText(text, lang = DEFAULT_LANG) {
   const s = String(text ?? '')
-  if (s.startsWith('arama: ')) return t(lang, 'itemSearch', { text: s.slice(7) })
-  if (s.startsWith('pano: ')) return t(lang, 'itemBoard', { text: boardTarget(s.slice(6), lang) })
+  if (s.startsWith('search: ')) return t(lang, 'itemSearch', { text: s.slice(8) })
+  if (s.startsWith('board: ')) return t(lang, 'itemBoard', { text: boardTarget(s.slice(7), lang) })
   return verbLabel(s, lang)
 }
 
@@ -426,8 +489,9 @@ const templateRe = template => new RegExp(`^${template.split(/(\{\w+\})/).map(pa
 export function backendText(message, lang = DEFAULT_LANG) {
   if (message == null) return ''
   const s = String(message)
-  for (const key of Object.keys(EN_BACKEND)) {
-    if (s === key || s === EN_BACKEND[key]) return pick(lang, 'backend', key)
+  const canonical = has(LEGACY.backend, s) ? LEGACY.backend[s] : s
+  for (const key of Object.keys(TR_BACKEND)) {
+    if (canonical === key || s === TR_BACKEND[key]) return pick(lang, 'backend', key)
   }
   for (const key of Object.keys(MESSAGES.tr.backendPattern)) {
     for (const source of ['tr', 'en']) {
@@ -436,6 +500,73 @@ export function backendText(message, lang = DEFAULT_LANG) {
     }
   }
   return s
+}
+
+// ── legacy normalization (old backend: Turkish identifiers → English) ──────────────────────────
+const fromLegacy = (ns, value) => (typeof value === 'string' && has(LEGACY[ns], value) ? LEGACY[ns][value] : value)
+const mapValues = (obj, fn) => (obj && typeof obj === 'object' ? Object.fromEntries(Object.entries(obj).map(([k, v]) => [k, fn(v)])) : obj)
+
+// Stored verb / item text / subagent last tool: '<verb>', '<verb>: <target>', 'araç: x', 'arama: x', 'pano: <substate>'.
+export function legacyText(text) {
+  if (typeof text !== 'string') return text
+  if (has(LEGACY.verb, text)) return LEGACY.verb[text]
+  for (const [old, now] of Object.entries(LEGACY.prefix)) {
+    if (text.startsWith(old)) text = now + text.slice(old.length)
+  }
+  if (text.startsWith('board: ')) return `board: ${fromLegacy('substate', text.slice(7))}`
+  const i = text.indexOf(': ')
+  if (i > 0 && has(LEGACY.verb, text.slice(0, i))) return `${LEGACY.verb[text.slice(0, i)]}${text.slice(i)}`
+  return text
+}
+
+function normalizeActivity(a) {
+  if (!a || typeof a !== 'object') return a
+  return { ...a, verb: legacyText(a.verb), group: fromLegacy('group', a.group),
+    target: a.kind === 'board' ? fromLegacy('substate', a.target) : a.target }
+}
+
+function normalizeGroups(g) {
+  if (!g || typeof g !== 'object') return g
+  const item = it => ({ ...it, group: fromLegacy('group', it.group), text: legacyText(it.text) })
+  return {
+    ...g,
+    ...(Array.isArray(g.groups) ? { groups: g.groups.map(x => ({ ...x, group: fromLegacy('group', x.group), items: (x.items || []).map(item) })) } : {}),
+    ...(Array.isArray(g.hidden) ? { hidden: g.hidden.map(x => ({ ...x, group: fromLegacy('group', x.group) })) } : {}),
+    ...(Array.isArray(g.timeline) ? { timeline: g.timeline.map(item) } : {})
+  }
+}
+
+// One card with English identifiers whatever the backend version (idempotent).
+export function normalizeCard(card) {
+  if (!card || typeof card !== 'object') return card
+  const out = { ...card, stage: fromLegacy('stage', card.stage), substate: fromLegacy('substate', card.substate),
+    note: fromLegacy('backend', card.note) }
+  for (const key of Object.keys(LABELS)) out[key] = fromLegacy('value', card[key])
+  if (card.activity) out.activity = normalizeActivity(card.activity)
+  if (Array.isArray(card.log)) out.log = card.log.map(normalizeActivity)
+  if (card.groups) out.groups = normalizeGroups(card.groups)
+  return out
+}
+
+// /board response → English identifiers (cards, activity groups, subagent last tools). Used as useQuery `select`.
+export function normalizeBoard(data) {
+  if (!data || typeof data !== 'object') return data
+  return {
+    ...data,
+    cards: mapValues(data.cards, normalizeCard),
+    subagents: mapValues(data.subagents, list => (Array.isArray(list) ? list.map(r => ({ ...r, last_tool: legacyText(r.last_tool) })) : list))
+  }
+}
+
+// Filters persisted by an older version hold Turkish substate / label ids.
+export function normalizeFilters(f) {
+  const base = f && typeof f === 'object' ? f : {}
+  return {
+    ...base,
+    substates: (Array.isArray(base.substates) ? base.substates : []).map(s => fromLegacy('substate', s)),
+    labels: Object.fromEntries(Object.entries(base.labels && typeof base.labels === 'object' ? base.labels : {})
+      .map(([k, list]) => [k, (Array.isArray(list) ? list : []).map(v => fromLegacy('value', v))]))
+  }
 }
 
 // ── pure helpers (tests/desktop_smoke.test.mjs) ────────────────────────────────────────────────
@@ -449,19 +580,19 @@ export function substateText(card, mode = 'short', lang = DEFAULT_LANG) {
 
 // ── activity groups: each group has its own color (same ids as session_board_core/activity.GROUPS) ──
 export const GROUP_COLOR = {
-  Okuma: '#7f8ea3', Kod: '#4f86f7', 'Sınama': '#7cb518', Test: '#22a55a', Belge: '#c9a400', Git: '#a87a52',
-  Commit: '#f2762e', Derleme: '#6f9a7a', 'Çalıştırma': '#14a3b8', Web: '#c74fd0', 'Görsel': '#5aa9e6',
-  'Düşünme': '#ec6fa0', Plan: '#16a394', Soru: '#d9b21c', Ajan: '#7068f0', 'Hafıza': '#a46ee8', 'Diğer': '#9a9ea6'
+  read: '#7f8ea3', code: '#4f86f7', specs: '#7cb518', test: '#22a55a', docs: '#c9a400', git: '#a87a52',
+  commit: '#f2762e', build: '#6f9a7a', run: '#14a3b8', web: '#c74fd0', image: '#5aa9e6',
+  thinking: '#ec6fa0', plan: '#16a394', ask: '#d9b21c', agent: '#7068f0', memory: '#a46ee8', other: '#9a9ea6'
 }
 export const FAIL_COLOR = 'var(--ui-red)'
-export const groupColor = name => GROUP_COLOR[name] || GROUP_COLOR['Diğer']
+export const groupColor = name => (has(GROUP_COLOR, name) ? GROUP_COLOR[name] : GROUP_COLOR.other)
 
 const tone = (varName, extra = {}) => ({ varName, color: `var(${varName})`, faint: false, attention: false, ...extra })
 
 // Badge color: waiting > failure > group of the live activity (while the model works) > stage.
 export function chipTone(card, settings = {}) {
   if (!card || !card.classified) return tone('--ui-text-quaternary', { faint: true })
-  if (card.substate === 'erisim-bekliyor') return tone('--ui-red', { attention: true })
+  if (card.substate === 'awaiting-access') return tone('--ui-red', { attention: true })
   if (WAITING.includes(card.substate)) return tone('--ui-yellow', { attention: true })
   const base = tone(STAGE_VAR[card.stage] || '--ui-text-tertiary')
   if (activityText(card, 'short', settings)) {
@@ -571,9 +702,9 @@ function spanText(seconds, lang) {
 // translated, the target (file name / command) is user data.
 function lastToolLabel(text, lang) {
   const s = String(text)
-  if (has(EN_VERB, s) || /^araç: /.test(s)) return verbLabel(s, lang)
+  if (has(TR_VERB, s) || /^tool: /.test(s)) return verbLabel(s, lang)
   const i = s.indexOf(': ')
-  if (i > 0 && has(EN_VERB, s.slice(0, i))) return `${verbLabel(s.slice(0, i), lang)}: ${s.slice(i + 2)}`
+  if (i > 0 && has(TR_VERB, s.slice(0, i))) return `${verbLabel(s.slice(0, i), lang)}: ${s.slice(i + 2)}`
   return s
 }
 
@@ -712,8 +843,9 @@ export function filterItems(items, f = {}) {
       if (wanted?.length && !(c && wanted.includes(c[key]))) return false
     }
     if (q) {
+      const labels = Object.keys(LABELS).map(k => c?.[k]).filter(Boolean)
       const hay = norm([item.title, c?.model_tool, c?.acceptance_criteria, c?.note, item.meta?.project,
-        ...Object.keys(LABELS).map(k => c?.[k])].filter(Boolean).join(' '))
+        ...labels, ...labels.flatMap(v => ['tr', 'en'].map(l => valueLabel(v, l)))].filter(Boolean).join(' '))
       if (!hay.includes(q)) return false
     }
     return true
@@ -744,11 +876,11 @@ export function groupItems(items, groupBy, lang = DEFAULT_LANG) {
 }
 
 export function stageOf(item) {
-  return item.card?.stage || 'fikir'
+  return item.card?.stage || DEFAULT_STAGE
 }
 
 export function wipState(items, limit) {
-  const n = items.filter(i => stageOf(i) === 'incelemede').length
+  const n = items.filter(i => stageOf(i) === REVIEW).length
   return { n, limit, over: n > limit }
 }
 
@@ -793,30 +925,37 @@ const stop = e => e.stopPropagation()
 // ── language hooks ─────────────────────────────────────────────────────────────────────────────
 const LangContext = createContext(null)
 
-// App locale: the host's useI18n() (older hosts lack it) → navigator.language → 'en'.
+// App locale (fallback for an old backend without `system_language`): the host's useI18n() (older hosts lack
+// it) → navigator.language.
 function useAppLocale() {
   const i18n = typeof sdk.useI18n === 'function' ? sdk.useI18n() : null
-  return i18n?.locale ?? globalThis.navigator?.language ?? 'en'
+  return i18n?.locale || globalThis.navigator?.language || ''
 }
 
-// settings.language ('auto' | 'tr' | 'en', default 'auto') combined with the app locale.
-export function useLang(settings) {
+// Outside React (palette label): the document language → navigator.language.
+const appLocaleNow = () => globalThis.document?.documentElement?.lang || globalThis.navigator?.language || ''
+
+// settings.language ('auto' | 'tr' | 'en', default 'auto') + the backend's system_language + the app locale.
+export function useLang(settings, systemLang) {
   const app = useAppLocale()
-  return resolveLang(settings?.language, app)
+  return resolveLang(settings?.language, systemLang, app)
 }
 
 // Inside a page the provider decides; a component rendered on its own follows the app locale.
 function useActiveLang(explicit) {
   const provided = useContext(LangContext)
   const app = useAppLocale()
-  return explicit || provided || resolveLang('auto', app)
+  return explicit || provided || resolveLang('auto', undefined, app)
 }
 
 const withLang = (lang, child) => h(LangContext.Provider, { value: lang }, child)
 
-// Registration-time strings (palette label) cannot use hooks: sample the app locale once.
-function registrationLang() {
-  return resolveLang('auto', globalThis.document?.documentElement?.lang || globalThis.navigator?.language || 'en')
+// The palette label is a registration-time string: register() sets this to re-register it whenever the
+// language inputs (setting, system language) become known or change.
+let syncPalette = () => {}
+function usePaletteSync(settings, systemLang) {
+  const pref = settings?.language
+  useEffect(() => { if (settings) syncPalette(pref, systemLang) }, [!!settings, pref, systemLang])
 }
 
 // ── data ───────────────────────────────────────────────────────────────────────────────────────
@@ -836,6 +975,7 @@ function useBoard(showArchived = false) {
   return sdk.useQuery({
     queryKey: [...QK, 'board', !!showArchived],
     queryFn: () => fetchBoard(showArchived),
+    select: normalizeBoard,  // old backend: Turkish identifiers → English
     refetchInterval: 5000,
     staleTime: 2000
   })
@@ -898,11 +1038,20 @@ function Section({ title, children }) {
     h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 4 } }, children))
 }
 
+// Badge menu entries: the request each one sends (English identifiers) and its label.
+export function menuOptions(lang = DEFAULT_LANG) {
+  return {
+    stages: STAGES.map(s => ({ id: s, label: stageLabel(s, lang), path: '/stage', body: { stage: s } })),
+    substates: SUBSTATES.map(s => ({ id: s, label: substateLabel(s, 'long', lang), path: '/substate', body: { substate: s } }))
+  }
+}
+
 // Badge menu: stage + substate only. Labels (delegation/risk/verification/work type) stay in the data and
 // the rules; the agent writes them with session_classify and the menu does not show them.
 export function CardMenu({ sessionId, card, lang: langProp }) {
   const lang = useActiveLang(langProp)
   const [error, setError] = useState('')
+  const options = menuOptions(lang)
   const run = async (path, body) => {
     setError('')
     try {
@@ -914,13 +1063,13 @@ export function CardMenu({ sessionId, card, lang: langProp }) {
   return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10, width: 300, padding: 2 } },
     h('div', { style: { fontSize: 12, color: 'var(--ui-text-secondary)' } },
       card ? t(lang, 'menuHeader', { stage: stageLabel(card.stage, lang), n: card.rounds ?? 0 }) : t(lang, 'unclassifiedSession')),
-    h(Section, { title: t(lang, 'sectionStage') }, STAGES.map(s => h(OptionButton, {
-      key: s, active: card?.stage === s, tone: STAGE_VAR[s], onClick: () => run('/stage', { stage: s })
-    }, stageLabel(s, lang)))),
-    h(Section, { title: t(lang, 'sectionSubstate') }, SUBSTATES.map(s => h(OptionButton, {
-      key: s, active: card?.substate === s, tone: chipTone({ classified: true, substate: s, stage: 'yapay-zekada' }).varName,
-      onClick: () => run('/substate', { substate: s })
-    }, substateLabel(s, 'long', lang)))),
+    h(Section, { title: t(lang, 'sectionStage') }, options.stages.map(o => h(OptionButton, {
+      key: o.id, active: card?.stage === o.id, tone: STAGE_VAR[o.id], onClick: () => run(o.path, o.body)
+    }, o.label))),
+    h(Section, { title: t(lang, 'sectionSubstate') }, options.substates.map(o => h(OptionButton, {
+      key: o.id, active: card?.substate === o.id, tone: chipTone({ classified: true, substate: o.id, stage: 'with-ai' }).varName,
+      onClick: () => run(o.path, o.body)
+    }, o.label))),
     error ? h('div', { role: 'alert', style: { fontSize: 11.5, color: 'var(--ui-red)' } }, error) : null)
 }
 
@@ -950,12 +1099,12 @@ export function itemExtra(item, lang = DEFAULT_LANG) {
 }
 
 export function groupStat(g, lang = DEFAULT_LANG) {
-  if (g.group === 'Düşünme') return formatMs(g.ms, lang)
+  if (g.group === 'thinking') return formatMs(g.ms, lang)
   return [delta(g.added, g.removed), g.failed ? `✗${g.failed}` : ''].filter(Boolean).join(' · ')
 }
 
 export function testPill(run, lang = DEFAULT_LANG) {
-  const color = run.ok === false ? FAIL_COLOR : GROUP_COLOR.Test
+  const color = run.ok === false ? FAIL_COLOR : GROUP_COLOR.test
   const word = t(lang, 'test')
   if (run.ok == null && run.ms == null && run.total == null) return { text: `${word} · …`, color }
   return { text: run.total != null ? `${word} · ${run.passed}/${run.total}` : `${word} · ${mark(run.ok) || '✓'}`, color }
@@ -967,7 +1116,7 @@ export function agentPill(list, lang = DEFAULT_LANG) {
   let text = `${t(lang, 'agentPill')} · ${c.done}/${c.total}`
   if (c.running) text += ` ⟳${c.running}`
   if (c.failed) text += ` ✗${c.failed}`
-  return { text, color: c.failed ? FAIL_COLOR : GROUP_COLOR.Ajan }
+  return { text, color: c.failed ? FAIL_COLOR : GROUP_COLOR.agent }
 }
 
 // The tooltip background may be light or dark: text color mixes the group tone with the current text color.
@@ -983,7 +1132,7 @@ function Pill({ color, children, dot = true }) {
 
 const markColor = text => (text.endsWith('✗') ? FAIL_COLOR : text.endsWith('✓') ? 'var(--ui-green)' : undefined)
 
-const textStyle = group => (group === 'Düşünme'  // do not cut thinking summaries: at most 2 lines
+const textStyle = group => (group === 'thinking'  // do not cut thinking summaries: at most 2 lines
   ? { overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }
   : { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' })
 
@@ -1104,7 +1253,8 @@ function Badge({ sessionId, card, mode, compact, settings, subagents = [] }) {
 
 function RowBadge({ sessionId }) {
   const q = useBoard(false)
-  const lang = useLang(q.data?.settings)
+  const lang = useLang(q.data?.settings, q.data?.system_language)
+  usePaletteSync(q.data?.settings, q.data?.system_language)
   if (!q.data) return null
   const cards = q.data.cards || {}
   const ids = [sessionId, ...(q.data.idsByRoot?.[sessionId] || [])]
@@ -1211,7 +1361,7 @@ function KanbanCard({ item, mode, rejected, onDragStart, now, settings }) {
   const labelBadges = c ? Object.keys(LABELS).filter(k => c[k]).map(k => h('span', {
     key: k, title: labelTitle(k, lang),
     style: {
-      fontSize: 10, padding: '0 5px', borderRadius: 4, color: k === 'risk' && c[k] === 'yuksek' ? 'var(--ui-red)' : 'var(--ui-text-secondary)',
+      fontSize: 10, padding: '0 5px', borderRadius: 4, color: k === 'risk' && c[k] === 'high' ? 'var(--ui-red)' : 'var(--ui-text-secondary)',
       border: '1px solid var(--ui-stroke-secondary)'
     }
   }, valueLabel(c[k], lang))) : []
@@ -1252,7 +1402,7 @@ function KanbanCard({ item, mode, rejected, onDragStart, now, settings }) {
 
 function ColumnHeader({ stage, count, wip }) {
   const lang = useActiveLang()
-  const over = stage === 'incelemede' && wip.over
+  const over = stage === REVIEW && wip.over
   return h('div', {
     style: {
       display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 8px', borderRadius: 6,
@@ -1260,15 +1410,16 @@ function ColumnHeader({ stage, count, wip }) {
       background: over ? tint('--ui-red', 14) : 'transparent',
       borderTop: `2px solid var(${over ? '--ui-red' : STAGE_VAR[stage]})`
     },
-    title: stage === 'incelemede' ? t(lang, over ? 'wipOver' : 'wipLimit', { n: wip.limit }) : undefined
+    title: stage === REVIEW ? t(lang, over ? 'wipOver' : 'wipLimit', { n: wip.limit }) : undefined
   },
   h('span', null, stageLabel(stage, lang)),
-  h('span', { style: { fontVariantNumeric: 'tabular-nums' } }, stage === 'incelemede' ? `${wip.n}/${wip.limit}` : String(count)))
+  h('span', { style: { fontVariantNumeric: 'tabular-nums' } }, stage === REVIEW ? `${wip.n}/${wip.limit}` : String(count)))
 }
 
 function BoardPage() {
   const [text, setText] = useState('')
-  const [filters, setFilters] = usePersisted('filters', EMPTY_FILTERS)
+  const [storedFilters, setFilters] = usePersisted('filters', EMPTY_FILTERS)
+  const filters = useMemo(() => normalizeFilters(storedFilters), [storedFilters])
   const [waitingOnMe, setWaitingOnMe] = usePersisted('waitingOnMe', false)
   const [showArchived, setShowArchived] = usePersisted('showArchived', false)
   const [hideUnclassified, setHideUnclassified] = usePersisted('hideUnclassified', false)
@@ -1277,7 +1428,8 @@ function BoardPage() {
   const [dragOver, setDragOver] = useState(null)
   const q = useBoard(showArchived)
   const settings = q.data?.settings || {}
-  const lang = useLang(settings)
+  const lang = useLang(settings, q.data?.system_language)
+  usePaletteSync(q.data?.settings, q.data?.system_language)
   const groupBy = groupPref || settings.default_grouping || 'none'
   const mode = settings.badge_text || 'short'
   const all = useMemo(() => buildItems(q.data, { showArchived }), [q.data, showArchived])
@@ -1413,7 +1565,8 @@ function SettingsPage() {
   // The draft starts from the server settings until the first edit (no effect needed, so it renders at once).
   const draft = edited ?? (q.data?.settings ? toDraft(q.data.settings) : null)
   // The page follows the language picked in the draft, so the switch is visible before saving.
-  const lang = useLang(draft ?? q.data?.settings)
+  const lang = useLang(draft ?? q.data?.settings, q.data?.system_language)
+  usePaletteSync(q.data?.settings, q.data?.system_language)
   if (q.isError) return withLang(lang, h('div', { style: { padding: 16, fontSize: 13 } }, t(lang, 'settings.loadError', { error: extractError(q.error, lang) })))
   if (!draft) return withLang(lang, h('div', { style: { padding: 16, fontSize: 13, color: 'var(--ui-text-tertiary)' } }, t(lang, 'loading')))
   const set = (k, v) => setDraft({ ...draft, [k]: v })
@@ -1467,18 +1620,33 @@ export default {
   name: 'Session Board',
   register(ctx) {
     CTX = ctx
-    const lang = registrationLang()
-    ctx.registerMany([
-      { id: 'page', area: sdk.ROUTES_AREA, data: { path: ROUTE }, render: () => jsx(BoardPage, {}) },
-      { id: 'nav', area: sdk.SIDEBAR_NAV_AREA, data: { path: ROUTE, label: t(lang, 'navLabel'), codicon: 'project' } },
-      {
+    // Palette label: app locale first; refined once the backend reports the setting + system language, and
+    // re-registered whenever those change (a page or badge reports them) or the app locale changes.
+    let pref, system, shown = null, disposePalette = null
+    const applyPalette = () => {
+      const lang = resolveLang(pref, system, appLocaleNow())
+      if (lang === shown) return
+      try { disposePalette?.() } catch { /* already gone */ }
+      shown = lang
+      disposePalette = ctx.register({
         id: 'open', area: sdk.PALETTE_AREA,
         data: {
           id: 'session-board.open', label: t(lang, 'paletteLabel'),
           keywords: ['kanban', 'board', 'session', 'oturum', 'pano'], run: () => host.navigate(ROUTE)
         }
-      }
+      })
+    }
+    syncPalette = (p, s) => { pref = p; system = s; if (CTX === ctx) applyPalette() }
+    ctx.registerMany([
+      { id: 'page', area: sdk.ROUTES_AREA, data: { path: ROUTE }, render: () => jsx(BoardPage, {}) },
+      { id: 'nav', area: sdk.SIDEBAR_NAV_AREA, data: { path: ROUTE, label: t('en', 'navLabel'), codicon: 'project' } }
     ])
+    applyPalette()
+    try { ctx.i18n?.onLocaleChange?.(() => { if (CTX === ctx) applyPalette() }) } catch { /* older host */ }
+    Promise.resolve()
+      .then(() => ctx.rest('/settings'))
+      .then(res => { if (res && typeof res === 'object' && CTX === ctx) syncPalette(res.settings?.language, res.system_language) })
+      .catch(() => { /* backend not loaded yet: keep the app-locale label */ })
     if (sdk.SESSION_ROW_AREAS) {
       ctx.register({ id: 'row-badge', area: sdk.SESSION_ROW_AREAS.trailing, data: { render: ({ sessionId }) => jsx(RowBadge, { sessionId }) } })
     }
@@ -1490,6 +1658,6 @@ export default {
       pending = ctx.setTimeout(() => { pending = null; invalidate() }, 400)
     }
     ctx.onEvent(`plugin.${PLUGIN_ID}.card.changed`, bump)
-    ctx.onDispose(() => { CTX = null })
+    ctx.onDispose(() => { CTX = null; syncPalette = () => {} })
   }
 }

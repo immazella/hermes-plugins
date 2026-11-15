@@ -5,7 +5,7 @@ api_version: 1
 license: MIT
 description: >-
   Per-session stage / substate / label tracking. Hooks derive the substate automatically; on the desktop
-  a session-row badge and a /session-board Kanban page. UI in Turkish or English (follows the app language).
+  a session-row badge and a /session-board Kanban page. UI in Turkish or English (Auto follows the system language).
 tags: [desktop, kanban, sessions, workflow]
 provides_tools:
   - session_set_substate
