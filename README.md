@@ -4,10 +4,10 @@ Plugins I built for [Hermes Agent](https://hermes-agent.nousresearch.com/docs) a
 
 | Plugin | In one line | Version | Tests |
 |---|---|---|---|
-| [**session-board**](session-board/) | Every chat session becomes a Kanban card whose stage and sub-state are derived automatically from what the agent is doing. | 0.1.0 | 119 Python + 15 desktop |
-| [**audit-center**](audit-center/) | Read-only audit dashboard: token costs, tool-call history, approvals and policy, sanitized JSON/CSV exports. | 1.0.0 | 10 backend + desktop contract |
+| [**session-board**](session-board/) | Every chat session becomes a Kanban card whose stage and sub-state are derived automatically from what the agent is doing. | 0.1.0 | 227 Python + 44 desktop |
+| [**audit-center**](audit-center/) | Read-only audit dashboard: token costs, tool-call history, approvals and policy, sanitized JSON/CSV exports. | 1.0.0 | 14 backend + 15 desktop |
 
-The UI text is Turkish. Each plugin has its own README with the full reference.
+Both plugins ship an **English and Turkish UI**. By default they follow the Hermes Desktop language; you can override it per plugin (see [Language](#language)). Each plugin has its own README with the full reference.
 
 ---
 
@@ -16,13 +16,14 @@ The UI text is Turkish. Each plugin has its own README with the full reference.
 ![session-board Kanban](session-board/docs/screenshots/board.png)
 
 - **Kanban page** (`/session-board`) with six stages: `fikir → tanimli → yapay-zekada → incelemede → duzeltmede → bitti` (idea → defined → with the AI → in review → fixing → done).
-- **Sub-state badge on every session row** in the sidebar. The colour comes from the stage. Sessions waiting on you (approval, information, access) are highlighted. Hover the badge for details; click it to change the stage, sub-state or labels.
+- **Sub-state badge on every session row** in the sidebar. The colour comes from the stage, or from the kind of work while the agent is running. Sessions waiting on you (approval, information, access) are highlighted. Click the badge to change the stage or sub-state.
+- **Recent-activity panel** on hover: the session's last 50 actions in time order, each tagged with one of 17 colour-coded groups (read, code, specs, test, docs, git, commit, build, run, web, image, thinking, plan, ask, agent, memory, other) with duration, ✓/✗ and line delta. The panel stays open when you move into it and scrolls. Thinking rows show the first sentence of the model's reasoning.
 - **Automatic tracking from hooks.** Reading, writing, running tests, approval prompts, `clarify` questions and 401/403 errors move the card without anyone touching it.
 - **Labels and rules.** Each session has delegation, risk, verification and work-type labels. A high-risk session cannot be autonomous and cannot skip review. Low-risk + test-verified sessions close themselves when tests pass. The review column has a WIP limit, and a card that bounces through review three times goes back to "idea".
 - **Subagents** started with `delegate_task` are listed inside the parent card with live status.
 - **Agent tools**: `session_classify`, `session_define` and `session_set_substate`, plus a skill that tells the agent when to call them.
 
-| Row badge, hover | Row badge, menu | Subagents on a card |
+| Badge, hover panel | Badge, menu | Subagents on a card |
 |---|---|---|
 | ![tooltip](session-board/docs/screenshots/badge-tooltip.png) | ![menu](session-board/docs/screenshots/badge-menu.png) | ![subagents](session-board/docs/screenshots/subagents.png) |
 
@@ -64,7 +65,7 @@ Then:
 
 1. Restart the gateway (`hermes gateway restart`, or "Restart gateway" in the desktop app). Hooks and the REST routes load at startup.
 2. In the desktop app open **Capabilities → Plugins**, press **Rescan** (the circular arrow next to the folder icon) and turn on the plugin's desktop switch. Desktop halves ship disabled.
-3. **Kanban** and **Denetim Merkezi** appear in the left sidebar.
+3. **Kanban** and **Audit Center** appear in the left sidebar.
 
 To pin an exact version, add `--ref <40-char commit SHA>`.
 
@@ -87,6 +88,13 @@ hermes plugins enable session-board
 
 With a symlinked folder, edits to the Python half load after a gateway restart and edits to `desktop/plugin.js` load after a Rescan.
 
+## Language
+
+- **Auto (default):** the plugin UI follows the Hermes Desktop app language. Turkish app → Turkish UI, anything else → English.
+- **Manual:** session-board: *Settings → Plugins → Session Board → Language* (`Auto / Türkçe / English`). audit-center: the language selector in the page header.
+- Not translated: your data (session titles, notes, file names, commands), model output, and internal identifiers (session-board stores stages and states as Turkish keys such as `yapay-zekada`; they are translated only for display).
+- audit-center's REST API takes an optional `?lang=tr|en`; without it responses stay Turkish as before.
+
 ## Repository layout
 
 ```
@@ -102,7 +110,8 @@ The screenshots come from **demo data**, not from my own sessions.
 
 - The plugin's real `desktop/plugin.js` is bundled unchanged and rendered with React in Chromium. A small mock of `@hermes/plugin-sdk` and a stand-in sidebar replace the desktop shell, so the area around the plugin is simplified compared to the real app.
 - **audit-center**: `tools/preview/audit-center/make_demo_data.py` builds a synthetic `state.db` in a temp folder and runs the **real backend** (`plugin_api.py`) on it. The UI shows that backend output.
-- **session-board**: cards and subagents come from fixtures in `tools/preview/session-board/mock-sdk.js`.
+- **session-board**: cards and subagents come from fixtures in `tools/preview/session-board/mock-sdk.js`; the badge panel shots use activity generated by the real core (`tools/preview/session-board/gen-ipucu-data.py`).
+- Screenshots are taken in English; Turkish variants are saved next to them with a `-tr` suffix.
 
 To regenerate them (needs a hermes-agent checkout for esbuild, React and Playwright; set `HERMES_AGENT_ROOT` if it is not at `~/.hermes/hermes-agent`):
 
@@ -111,7 +120,7 @@ PY=$(ls -td ~/.hermes/installs/*/environments/*/venv/bin/python | head -1)
 $PY tools/preview/audit-center/make_demo_data.py
 node tools/preview/session-board/build.cjs
 node tools/preview/audit-center/build.cjs
-node tools/preview/shoot.mjs all
+node tools/preview/shoot.mjs all en   # Turkish: … all tr
 ```
 
 ## Tests
@@ -125,8 +134,8 @@ node --import ./tests/desktop/register.mjs --test tests/desktop_smoke.test.mjs
 
 # audit-center (hermes-agent source checkout; override with HERMES_AGENT_ROOT)
 cd audit-center
-~/.hermes/hermes-agent/.hermes/bin/hermes --run-module unittest discover -s tests
-node --check desktop/plugin.js && node tests/test_desktop_plugin.mjs
+$PY -m unittest discover -s tests
+node --test tests/test_desktop_plugin.mjs
 
 # both
 hermes plugins validate ./session-board
@@ -146,14 +155,3 @@ My Hermes also runs **beyin-v3** (Obsidian "second brain" memory). It is not my 
 ## License
 
 MIT, see [LICENSE](LICENSE).
-
----
-
-### Türkçe özet
-
-Hermes Agent ve Hermes masaüstü için yazdığım eklentiler.
-
-- **session-board:** Her sohbet bir Kanban kartı olur. Aşama ve alt durum, ajanın yaptıklarından (okuma, yazma, test, onay, soru) otomatik çıkarılır. Oturum satırlarında rozet, `/session-board` sayfası, etiket kuralları ve kart içinde alt ajan listesi var.
-- **audit-center (Denetim Merkezi):** Salt-okunur maliyet, işlem geçmişi, yetki/onay ve rapor paneli. `state.db`'ye hiç yazmaz; dışa aktarımlar yalnızca izinli üstveriyi içerir.
-
-Kurulum: `hermes plugins install immazella/hermes-plugins/<eklenti> --enable`, sonra gateway restart ve **Capabilities → Plugins → Rescan** ile masaüstü anahtarını aç. Ekran görüntüleri demo verisiyle alındı; kendi oturum verim değildir. `beyin-v3` başkasına ait olduğu için burada yok: [avenoxai/avenoxbeyin](https://github.com/avenoxai/avenoxbeyin).
