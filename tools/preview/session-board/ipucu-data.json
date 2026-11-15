@@ -1,5 +1,5 @@
 {
- "now": 1794772992.747181,
+ "now": 1794773692.01861,
  "rows": [
   {
    "id": "p-kanban",
@@ -35,12 +35,12 @@
    "context_refs": [],
    "model_tool": "claude-opus-5-5 · write_file",
    "rounds": 0,
-   "substate_changed_at": 1794772731.64718,
+   "substate_changed_at": 1794773430.9186091,
    "manual_override": false,
    "needs_rewrite": false,
    "note": null,
-   "created_at": 1794772704.04718,
-   "updated_at": 1794772742.6471803,
+   "created_at": 1794773403.318609,
+   "updated_at": 1794773441.9186094,
    "classify_nudges": 1,
    "activity": {
     "kind": "think",
@@ -48,7 +48,7 @@
     "target": "",
     "group": "Düşünme",
     "active": true,
-    "at": 1794772742.6471803
+    "at": 1794773441.9186094
    },
    "plan": [
     {
@@ -78,7 +78,7 @@
     "failed": 0,
     "tests": [
      {
-      "at": 1794772732.2471802,
+      "at": 1794773431.5186093,
       "target": "node --import",
       "passed": 21,
       "total": 21,
@@ -95,10 +95,10 @@
       "added": 0,
       "removed": 0,
       "ms": 33000,
-      "at": 1794772736.6471803,
+      "at": 1794773435.9186094,
       "items": [
        {
-        "at": 1794772736.6471803,
+        "at": 1794773435.9186094,
         "text": "yanıt yazdı",
         "ms": 6000,
         "ok": null,
@@ -107,7 +107,7 @@
         "result": null
        },
        {
-        "at": 1794772722.64718,
+        "at": 1794773421.9186091,
         "text": "düşündü",
         "ms": 9000,
         "ok": null,
@@ -116,7 +116,7 @@
         "result": null
        },
        {
-        "at": 1794772704.04718,
+        "at": 1794773403.318609,
         "text": "düşündü",
         "ms": 18000,
         "ok": null,
@@ -133,10 +133,10 @@
       "added": 0,
       "removed": 0,
       "ms": 600,
-      "at": 1794772736.4471803,
+      "at": 1794773435.7186093,
       "items": [
        {
-        "at": 1794772736.4471803,
+        "at": 1794773435.7186093,
         "text": "pano: yaziliyor",
         "ms": 200,
         "ok": true,
@@ -145,7 +145,7 @@
         "result": null
        },
        {
-        "at": 1794772736.0471802,
+        "at": 1794773435.3186092,
         "text": "plan güncelliyor",
         "ms": 200,
         "ok": true,
@@ -154,7 +154,7 @@
         "result": null
        },
        {
-        "at": 1794772722.04718,
+        "at": 1794773421.318609,
         "text": "session-board-ops",
         "ms": 200,
         "ok": true,
@@ -171,10 +171,10 @@
       "added": 3,
       "removed": 0,
       "ms": 200,
-      "at": 1794772736.2471802,
+      "at": 1794773435.5186093,
       "items": [
        {
-        "at": 1794772736.2471802,
+        "at": 1794773435.5186093,
         "text": "2026-11-15.md",
         "ms": 200,
         "ok": true,
@@ -191,10 +191,10 @@
       "added": 0,
       "removed": 0,
       "ms": 1100,
-      "at": 1794772734.9471803,
+      "at": 1794773434.2186093,
       "items": [
        {
-        "at": 1794772734.9471803,
+        "at": 1794773434.2186093,
         "text": "görsel inceliyor",
         "ms": 1100,
         "ok": true,
@@ -211,10 +211,10 @@
       "added": 0,
       "removed": 0,
       "ms": 1800,
-      "at": 1794772733.1471803,
+      "at": 1794773432.4186094,
       "items": [
        {
-        "at": 1794772733.1471803,
+        "at": 1794773432.4186094,
         "text": "node shot.mjs",
         "ms": 1800,
         "ok": true,
@@ -231,10 +231,10 @@
       "added": 0,
       "removed": 0,
       "ms": 300,
-      "at": 1794772732.8471804,
+      "at": 1794773432.1186094,
       "items": [
        {
-        "at": 1794772732.8471804,
+        "at": 1794773432.1186094,
         "text": "git commit",
         "ms": 300,
         "ok": true,
@@ -279,7 +279,7 @@
      "total": 21,
      "ok": true
     },
-    "started_at": 1794772704.04718,
+    "started_at": 1794773403.318609,
     "ended_at": null
    }
   },
@@ -295,12 +295,12 @@
    "context_refs": [],
    "model_tool": "claude-opus-5-5 · terminal",
    "rounds": 0,
-   "substate_changed_at": 1794772747.0471804,
+   "substate_changed_at": 1794773446.3186095,
    "manual_override": false,
    "needs_rewrite": false,
    "note": null,
-   "created_at": 1794772746.6471803,
-   "updated_at": 1794772766.5471804,
+   "created_at": 1794773445.9186094,
+   "updated_at": 1794773465.8186095,
    "classify_nudges": 1,
    "activity": {
     "kind": "test",
@@ -308,7 +308,7 @@
     "target": "pytest tests",
     "group": "Test",
     "active": true,
-    "at": 1794772762.4471805,
+    "at": 1794773461.7186096,
     "result": {
      "passed": 18,
      "total": 21,
@@ -322,7 +322,7 @@
     "failed": 2,
     "tests": [
      {
-      "at": 1794772762.4471805,
+      "at": 1794773461.7186096,
       "target": "pytest tests",
       "passed": 18,
       "total": 21,
@@ -330,7 +330,7 @@
       "ms": 4100
      },
      {
-      "at": 1794772747.0471804,
+      "at": 1794773446.3186095,
       "target": "pytest tests",
       "passed": 21,
       "total": 21,
@@ -347,10 +347,10 @@
       "added": 0,
       "removed": 0,
       "ms": 7900,
-      "at": 1794772762.4471805,
+      "at": 1794773461.7186096,
       "items": [
        {
-        "at": 1794772762.4471805,
+        "at": 1794773461.7186096,
         "text": "pytest tests",
         "ms": 4100,
         "ok": false,
@@ -363,7 +363,7 @@
         }
        },
        {
-        "at": 1794772747.0471804,
+        "at": 1794773446.3186095,
         "text": "pytest tests",
         "ms": 3800,
         "ok": true,
@@ -381,13 +381,13 @@
       "group": "Kod",
       "count": 3,
       "failed": 1,
-      "added": 5,
-      "removed": 2,
+      "added": 4,
+      "removed": 1,
       "ms": 600,
-      "at": 1794772762.2471805,
+      "at": 1794773461.5186095,
       "items": [
        {
-        "at": 1794772762.2471805,
+        "at": 1794773461.5186095,
         "text": "views.py",
         "ms": 200,
         "ok": true,
@@ -396,16 +396,16 @@
         "result": null
        },
        {
-        "at": 1794772762.0471804,
+        "at": 1794773461.3186095,
         "text": "views.py",
         "ms": 200,
         "ok": false,
-        "added": 1,
-        "removed": 1,
+        "added": null,
+        "removed": null,
         "result": null
        },
        {
-        "at": 1794772761.8471804,
+        "at": 1794773461.1186094,
         "text": "payments.py",
         "ms": 200,
         "ok": true,
@@ -422,10 +422,10 @@
       "added": 0,
       "removed": 0,
       "ms": 11000,
-      "at": 1794772750.8471804,
+      "at": 1794773450.1186094,
       "items": [
        {
-        "at": 1794772750.8471804,
+        "at": 1794773450.1186094,
         "text": "düşündü",
         "ms": 11000,
         "ok": null,
@@ -442,10 +442,10 @@
       "added": 0,
       "removed": 0,
       "ms": 400,
-      "at": 1794772746.8471804,
+      "at": 1794773446.1186094,
       "items": [
        {
-        "at": 1794772746.8471804,
+        "at": 1794773446.1186094,
         "text": "arama: refund",
         "ms": 200,
         "ok": true,
@@ -454,7 +454,7 @@
         "result": null
        },
        {
-        "at": 1794772746.6471803,
+        "at": 1794773445.9186094,
         "text": "payments.py",
         "ms": 200,
         "ok": true,
@@ -478,7 +478,7 @@
      "total": 21,
      "ok": false
     },
-    "started_at": 1794772746.6471803,
+    "started_at": 1794773445.9186094,
     "ended_at": null
    }
   },
@@ -494,12 +494,12 @@
    "context_refs": [],
    "model_tool": "claude-opus-5-5 · web_extract",
    "rounds": 0,
-   "substate_changed_at": 1794772766.5471804,
+   "substate_changed_at": 1794773465.8186095,
    "manual_override": false,
    "needs_rewrite": false,
    "note": null,
-   "created_at": 1794772766.5471804,
-   "updated_at": 1794772776.9471805,
+   "created_at": 1794773465.8186095,
+   "updated_at": 1794773476.2186096,
    "classify_nudges": 1,
    "activity": {
     "kind": "delegate",
@@ -507,7 +507,7 @@
     "target": "",
     "group": "Ajan",
     "active": true,
-    "at": 1794772776.9471805
+    "at": 1794773476.2186096
    },
    "plan": null,
    "groups": {
@@ -524,10 +524,10 @@
       "added": 0,
       "removed": 0,
       "ms": 0,
-      "at": 1794772776.9471805,
+      "at": 1794773476.2186096,
       "items": [
        {
-        "at": 1794772776.9471805,
+        "at": 1794773476.2186096,
         "text": "alt ajan başlatıyor",
         "ms": null,
         "ok": null,
@@ -544,10 +544,10 @@
       "added": 0,
       "removed": 0,
       "ms": 3400,
-      "at": 1794772774.9471805,
+      "at": 1794773474.2186096,
       "items": [
        {
-        "at": 1794772774.9471805,
+        "at": 1794773474.2186096,
         "text": "www.statista.com",
         "ms": 2000,
         "ok": true,
@@ -556,7 +556,7 @@
         "result": null
        },
        {
-        "at": 1794772773.5471804,
+        "at": 1794773472.8186095,
         "text": "e-ticaret pazar payı 2026",
         "ms": 1400,
         "ok": true,
@@ -573,10 +573,10 @@
       "added": 0,
       "removed": 0,
       "ms": 7000,
-      "at": 1794772766.5471804,
+      "at": 1794773465.8186095,
       "items": [
        {
-        "at": 1794772766.5471804,
+        "at": 1794773465.8186095,
         "text": "düşündü",
         "ms": 7000,
         "ok": null,
@@ -596,7 +596,7 @@
     "file_count": 0,
     "tool_count": 3,
     "last_test": null,
-    "started_at": 1794772766.5471804,
+    "started_at": 1794773465.8186095,
     "ended_at": null
    }
   },
@@ -612,12 +612,12 @@
    "context_refs": [],
    "model_tool": "claude-opus-5-5 · terminal",
    "rounds": 0,
-   "substate_changed_at": 1794772992.747181,
+   "substate_changed_at": 1794773692.01861,
    "manual_override": false,
    "needs_rewrite": false,
    "note": null,
-   "created_at": 1794772896.9471805,
-   "updated_at": 1794772992.747181,
+   "created_at": 1794773596.2186096,
+   "updated_at": 1794773692.01861,
    "classify_nudges": 1,
    "activity": {
     "kind": "ask",
@@ -625,7 +625,7 @@
     "target": "",
     "group": "Soru",
     "active": true,
-    "at": 1794772992.747181
+    "at": 1794773692.01861
    },
    "plan": null,
    "groups": {
@@ -634,7 +634,7 @@
     "failed": 2,
     "tests": [
      {
-      "at": 1794772983.9471807,
+      "at": 1794773683.2186098,
       "target": "pytest -q",
       "passed": 12,
       "total": 12,
@@ -651,10 +651,10 @@
       "added": 0,
       "removed": 0,
       "ms": 0,
-      "at": 1794772992.747181,
+      "at": 1794773692.01861,
       "items": [
        {
-        "at": 1794772992.747181,
+        "at": 1794773692.01861,
         "text": "soru soruyor",
         "ms": null,
         "ok": null,
@@ -671,10 +671,10 @@
       "added": 0,
       "removed": 0,
       "ms": 5000,
-      "at": 1794772987.747181,
+      "at": 1794773687.01861,
       "items": [
        {
-        "at": 1794772987.747181,
+        "at": 1794773687.01861,
         "text": "düşündü",
         "ms": 5000,
         "ok": null,
@@ -691,10 +691,10 @@
       "added": 0,
       "removed": 0,
       "ms": 200,
-      "at": 1794772987.547181,
+      "at": 1794773686.81861,
       "items": [
        {
-        "at": 1794772987.547181,
+        "at": 1794773686.81861,
         "text": "python3 beyin.py",
         "ms": 200,
         "ok": true,
@@ -711,10 +711,10 @@
       "added": 0,
       "removed": 0,
       "ms": 1200,
-      "at": 1794772986.3471808,
+      "at": 1794773685.61861,
       "items": [
        {
-        "at": 1794772986.3471808,
+        "at": 1794773685.61861,
         "text": "postgres lock timeout",
         "ms": 1200,
         "ok": true,
@@ -731,10 +731,10 @@
       "added": 0,
       "removed": 0,
       "ms": 200,
-      "at": 1794772986.1471808,
+      "at": 1794773685.4186099,
       "items": [
        {
-        "at": 1794772986.1471808,
+        "at": 1794773685.4186099,
         "text": "git commit",
         "ms": 200,
         "ok": true,
@@ -751,10 +751,10 @@
       "added": 0,
       "removed": 0,
       "ms": 200,
-      "at": 1794772985.9471807,
+      "at": 1794773685.2186098,
       "items": [
        {
-        "at": 1794772985.9471807,
+        "at": 1794773685.2186098,
         "text": "git diff",
         "ms": 200,
         "ok": true,
@@ -803,7 +803,7 @@
      "total": 12,
      "ok": true
     },
-    "started_at": 1794772896.9471805,
+    "started_at": 1794773596.2186096,
     "ended_at": null
    }
   },
@@ -819,12 +819,12 @@
    "context_refs": [],
    "model_tool": "claude-opus-5-5",
    "rounds": 0,
-   "substate_changed_at": 1794772992.747181,
+   "substate_changed_at": 1794773692.01861,
    "manual_override": false,
    "needs_rewrite": false,
    "note": null,
-   "created_at": 1794772992.747181,
-   "updated_at": 1794772992.747181,
+   "created_at": 1794773692.01861,
+   "updated_at": 1794773692.01861,
    "classify_nudges": 1,
    "activity": null,
    "plan": null,
@@ -844,7 +844,7 @@
     "file_count": 0,
     "tool_count": 0,
     "last_test": null,
-    "started_at": 1794772992.747181,
+    "started_at": 1794773692.01861,
     "ended_at": null
    }
   }
@@ -864,8 +864,8 @@
     "summary": "12 rakip",
     "last_tool": null,
     "tool_count": 9,
-    "started_at": 1794772776.9471805,
-    "ended_at": 1794772896.9471805,
+    "started_at": 1794773476.2186096,
+    "ended_at": 1794773596.2186096,
     "duration_ms": 120000
    },
    {
@@ -881,7 +881,7 @@
     "summary": null,
     "last_tool": null,
     "tool_count": 0,
-    "started_at": 1794772776.9471805,
+    "started_at": 1794773476.2186096,
     "ended_at": null,
     "duration_ms": null
    },
@@ -898,7 +898,7 @@
     "summary": null,
     "last_tool": null,
     "tool_count": 0,
-    "started_at": 1794772776.9471805,
+    "started_at": 1794773476.2186096,
     "ended_at": null,
     "duration_ms": null
    }
