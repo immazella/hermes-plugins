@@ -42,7 +42,7 @@ _SETTING_CHOICES = {
 _CARD_COLUMNS = (
     "session_id", "stage", "substate", "delegation", "risk", "verification", "work_type",
     "acceptance_criteria", "context_refs", "model_tool", "rounds", "substate_changed_at",
-    "manual_override", "needs_rewrite", "note", "created_at", "updated_at",
+    "manual_override", "needs_rewrite", "note", "created_at", "updated_at", "classify_nudges",
 )
 _BOOL_COLUMNS = ("manual_override", "needs_rewrite")
 _TURN_COLUMNS = ("saw_read", "saw_write", "saw_test", "tests_passed", "text_seen", "waiting")
@@ -73,6 +73,7 @@ CREATE TABLE IF NOT EXISTS turns (
     text_seen INTEGER NOT NULL DEFAULT 0,
     waiting TEXT NOT NULL DEFAULT '{}'
 );
+-- classify_nudges: sınıflandırma hatırlatması kaç turda enjekte edildi (en çok rules.CLASSIFY_NUDGE_LIMIT)
 CREATE TABLE IF NOT EXISTS aliases (alias_id TEXT PRIMARY KEY, root_id TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
@@ -87,6 +88,9 @@ class Store:
         self.lock = threading.RLock()
         with self.lock:
             self.conn.executescript(_SCHEMA)
+            columns = {row[1] for row in self.conn.execute("PRAGMA table_info(cards)")}
+            if "classify_nudges" not in columns:  # v0.1 veritabanı göçü
+                self.conn.execute("ALTER TABLE cards ADD COLUMN classify_nudges INTEGER NOT NULL DEFAULT 0")
             self.conn.commit()
 
     # ── kimlik ────────────────────────────────────────────────────────────────────────────────

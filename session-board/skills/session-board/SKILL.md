@@ -9,7 +9,11 @@ Her oturum bir karttır. Aşamalar: `fikir → tanimli → yapay-zekada → ince
 Kancalar alt durumu çoğunlukla kendisi türetir (okuma, yazma, test, onay, tur sonu). Senin işin, kancaların
 göremediği bilgiyi vermek.
 
-## Yeni bir işe başlarken (ilk turda, çalışmaya geçmeden önce)
+## Yeni bir işe başlarken (ilk turda, çalışmaya geçmeden önce — zorunlu)
+
+Oturum sınıflandırılmamışsa ilk yanıtından önce aşağıdaki iki aracı çağır. Kullanıcı mesajında
+`[session-board] Bu oturum henüz sınıflandırılmamış…` notu görürsen bu adımı atlamışsın demektir:
+şimdi yap.
 
 1. `session_classify(delegation, risk, verification, work_type?)`
    - delegation: `ben` | `yz-destekli` | `yz-yapar-ben-onaylarim` | `otonom`

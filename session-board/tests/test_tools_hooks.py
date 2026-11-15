@@ -109,6 +109,13 @@ class HookAdapters(unittest.TestCase):
         h["api_request_error"](session_id="s1", status_code=403, reason="x")
         self.assertEqual(self.store.get("s1")["substate"], "erisim-bekliyor")
 
+    def test_pre_llm_call_injects_reminder_context(self):
+        out = self.h["pre_llm_call"](session_id="s1", user_message="yap", model="m", is_first_turn=True)
+        self.assertIn("session_classify", out["context"])
+        self.store.set_labels("s1", {"delegation": "ben", "risk": "dusuk", "verification": "goz"})
+        self.store.define("s1", "kriter", [])
+        self.assertIsNone(self.h["pre_llm_call"](session_id="s1", user_message="devam", model="m"))
+
     def test_adapters_never_raise(self):
         def broken():
             raise RuntimeError("db gone")

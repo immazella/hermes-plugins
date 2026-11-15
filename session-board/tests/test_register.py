@@ -70,6 +70,8 @@ class Register(unittest.TestCase):
         self.assertTrue(self.ctx.skills["session-board"].is_file())
         text = self.ctx.sections["session-board.guidance"]
         self.assertIn("session_classify", text)
+        self.assertIn("session_define", text)
+        self.assertIn("ilk yanıt", text.lower())
         self.assertLessEqual(len(text), 600)
 
 

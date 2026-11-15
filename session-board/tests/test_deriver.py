@@ -214,5 +214,47 @@ class Identity(unittest.TestCase):
         self.assertEqual(store.get("s1")["substate"], "yaziliyor")
 
 
+class ClassificationReminder(unittest.TestCase):
+    def test_unclassified_session_gets_reminder(self):
+        store = Store(self._conn())
+        d = Deriver(store)
+        text = d.on_user_message("s1", model="m")
+        self.assertIn("session_classify", text)
+        self.assertIn("session_define", text)
+
+    def test_classified_with_criteria_gets_no_reminder(self):
+        store = Store(self._conn())
+        d = Deriver(store)
+        d.on_user_message("s1", model="m")
+        store.set_labels("s1", {"delegation": "ben", "risk": "dusuk", "verification": "goz"})
+        store.define("s1", "kriter", [])
+        self.assertIsNone(d.on_user_message("s1", model="m"))
+
+    def test_classified_without_criteria_reminds_only_define(self):
+        store = Store(self._conn())
+        d = Deriver(store)
+        d.on_user_message("s1", model="m")
+        store.set_labels("s1", {"delegation": "ben", "risk": "dusuk", "verification": "goz"})
+        text = d.on_user_message("s1", model="m")
+        self.assertIn("session_define", text)
+        self.assertNotIn("session_classify(", text)
+
+    def test_reminder_stops_after_three_turns(self):
+        store = Store(self._conn())
+        d = Deriver(store)
+        texts = [d.on_user_message("s1", model="m") for _ in range(4)]
+        self.assertEqual([t is not None for t in texts], [True, True, True, False])
+
+    def test_subagent_gets_no_reminder(self):
+        store = Store(self._conn())
+        d = Deriver(store)
+        self.assertIsNone(d.on_user_message("child", parent_session_id="p", model="m"))
+
+    def _conn(self):
+        conn = sqlite3.connect(":memory:", check_same_thread=False)
+        self.addCleanup(conn.close)
+        return conn
+
+
 if __name__ == "__main__":
     unittest.main()

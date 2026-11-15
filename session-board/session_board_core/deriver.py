@@ -60,14 +60,27 @@ class Deriver:
 
     # ── kullanıcı mesajı (tur başı) ────────────────────────────────────────────────────────────
     def on_user_message(self, session_id: str, *, parent_session_id: Optional[str] = None,
-                        model: Optional[str] = None) -> None:
+                        model: Optional[str] = None) -> Optional[str]:
+        """Tur başı türetmesi; ana ajana enjekte edilecek sınıflandırma hatırlatmasını döndürür."""
         if not session_id:
-            return
+            return None
+        with self._lock:
+            if not self._start_turn(session_id, parent_session_id, model):
+                return None
+            card = self.store.get(session_id)
+            if card is None or card["classify_nudges"] >= rules.CLASSIFY_NUDGE_LIMIT:
+                return None
+            text = rules.classification_reminder(card)
+            if text:
+                self.store.update(card["session_id"], classify_nudges=card["classify_nudges"] + 1)
+            return text
+
+    def _start_turn(self, session_id: str, parent_session_id: Optional[str], model: Optional[str]) -> bool:
         with self._lock:
             card = self.store.get(session_id)
             if card is None:
                 if parent_session_id:
-                    return  # alt ajan / dal oturumu: kart açma
+                    return False  # alt ajan / dal oturumu: kart açma
                 card = self.store.ensure(session_id)
             sid = card["session_id"]
             self._texting.difference_update((session_id, sid))
@@ -80,11 +93,12 @@ class Deriver:
             if fields:
                 card = self.store.update(sid, **fields)
             if card["needs_rewrite"]:
-                return
+                return True
             if card["stage"] == "incelemede":
                 self._set(card, stage="duzeltmede", substate="okunuyor")
             else:
                 self._set(card, substate="okunuyor")
+            return True
 
     # ── araçlar ───────────────────────────────────────────────────────────────────────────────
     def on_tool_start(self, session_id: str, tool_name: str, args: Optional[dict]) -> None:

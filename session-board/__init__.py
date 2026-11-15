@@ -9,10 +9,11 @@ from .session_board_core import runtime
 from .session_board_core import tools as _tools
 
 _GUIDANCE = (
-    "Bu oturum session-board ile izleniyor. Yeni bir işe başlarken: session_classify ile sınıflandır "
-    "(delegation/risk/verification/work_type), session_define ile kabul kriterini ve bağlam referanslarını yaz. "
-    "Kullanıcıdan bilgi beklerken ya da aşama değiştiğinde session_set_substate kullan. Ayrıntı: "
-    "skill_view('session-board:session-board')."
+    "Oturumlar session-board ile izlenir. KURAL: bir işe başlarken, ilk yanıtından önce oturum sınıflandırılmamışsa "
+    "session_classify(delegation, risk, verification, work_type) çağır; ardından session_define(acceptance_criteria, "
+    "context_refs) ile doğrulanabilir kabul kriterini yaz. Emin değilsen riski yüksek seç; risk yüksekken delegation "
+    "otonom olamaz. Bilgi beklerken session_set_substate('bilgi-bekliyor'). "
+    "Ayrıntı: skill_view('session-board:session-board')."
 )
 
 

@@ -1,7 +1,7 @@
 """Hermes kanca kwargs'ını ``Deriver`` çağrılarına çeviren adaptörler.
 
 Hiçbiri istisna fırlatmaz: ``pre_tool_call`` içinde bir istisna aracı BLOKLAR (fail-closed), bu yüzden
-her adaptör kendi hatasını yutup ``None`` döndürür (ne bağlam enjekte eder ne direktif verir).
+her adaptör kendi hatasını yutup ``None`` döndürür. Yalnız ``pre_llm_call`` değer döndürür (bağlam).
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ def make_hooks(get_deriver: Callable[[], Deriver]) -> dict[str, Callable[..., No
     def safe(fn):
         def wrapper(**kw):  # functools.wraps değil: imza **kwargs olarak görünmeli (plugins doctor)
             try:
-                fn(get_deriver(), kw)
+                return fn(get_deriver(), kw)
             except Exception:  # noqa: BLE001
                 log.debug("session-board hook %s failed", fn.__name__, exc_info=True)
             return None
@@ -30,7 +30,10 @@ def make_hooks(get_deriver: Callable[[], Deriver]) -> dict[str, Callable[..., No
 
     @safe
     def pre_llm_call(d, kw):
-        d.on_user_message(sid(kw), parent_session_id=kw.get("parent_session_id"), model=kw.get("model"))
+        # Tek bağlam döndüren kanca: sınıflandırılmamış oturumda ana ajana kısa hatırlatma (kullanıcı
+        # mesajına eklenir, sistem istemi değişmez → önbellek güvenli).
+        text = d.on_user_message(sid(kw), parent_session_id=kw.get("parent_session_id"), model=kw.get("model"))
+        return {"context": text} if text else None
 
     @safe
     def pre_tool_call(d, kw):

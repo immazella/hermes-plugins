@@ -34,6 +34,22 @@ LABEL_VALUES = {
 }
 
 ROUNDS_LIMIT = 3
+CLASSIFY_NUDGE_LIMIT = 3
+
+
+def classification_reminder(card: dict) -> Optional[str]:
+    """Ana ajana bu tur enjekte edilecek kısa hatırlatma; gerek yoksa None."""
+    needs_labels = not is_classified(card)
+    needs_criteria = not (card.get("acceptance_criteria") or "").strip()
+    if not (needs_labels or needs_criteria):
+        return None
+    steps = []
+    if needs_labels:
+        steps.append("session_classify(delegation, risk, verification, work_type) ile oturumu sınıflandır")
+    if needs_criteria:
+        steps.append("session_define(acceptance_criteria, context_refs) ile kabul kriterini yaz")
+    return ("[session-board] Bu oturum henüz " + ("sınıflandırılmamış" if needs_labels else "tanımlanmamış")
+            + ". Yanıtlamadan önce " + " ve ".join(steps) + " (araçlar yoksa bu notu yok say).")
 REWRITE_NOTE = "kriter yeniden yazılmalı"
 
 

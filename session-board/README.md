@@ -14,6 +14,18 @@ Hermes Desktop için oturum Kanban'ı. Birim **oturumdur** (sohbet). İki yüzey
 Ajan tarafındaki kancalar alt durumu otomatik türetir. `session_classify`, `session_define` ve
 `session_set_substate` araçları ile `session-board:session-board` skill'i ajanı yönlendirir.
 
+### Otomatik sınıflandırma (ana ajan)
+
+Sınıflandırmayı ana ajan yapar; ayrı bir model çağrısı yoktur.
+
+- Sistem istemi kuralı (`session-board.guidance`): ajan bir işe başlarken, ilk yanıtından önce
+  `session_classify` ve `session_define` çağırır.
+- Tur başı hatırlatması: kart sınıflandırılmamışsa ya da kabul kriteri yoksa `pre_llm_call`, kullanıcı
+  mesajına tek satırlık bir not ekler. Sistem istemi değişmez, önbellek bozulmaz. Bu not eski oturumlarda
+  da çalışır. En çok 3 tur gösterilir (`classify_nudges`); sınıflandırma yapılınca hemen kesilir. Alt
+  ajan oturumlarına eklenmez.
+- Ajanın ya da kullanıcının koyduğu etiketi hiçbir otomatik süreç değiştirmez.
+
 ## Paket yapısı
 
 ```
