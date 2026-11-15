@@ -8,3 +8,4 @@ __pycache__/
 .superpowers/
 node_modules/
 tools/preview/*/bundle.js
+tools/preview/*/*.bundle.js

@@ -55,6 +55,17 @@ const SETTINGS = {
   write_tools: ['write_file', 'patch', 'terminal'], test_patterns: ['\\bpytest\\b'], default_grouping: 'none', badge_text: 'short'
 }
 
+// Başka bir önizleme sayfası (ör. incele.js) kendi demo verisini yükler; dizi/nesneler yerinde değişir.
+export const demoCard = c
+export function setDemo({ rows, cards, meta = {}, subagents = {}, settings = {} }) {
+  ROWS.splice(0, ROWS.length, ...rows)
+  for (const obj of [CARDS, META, SUBAGENTS]) for (const k of Object.keys(obj)) delete obj[k]
+  Object.assign(CARDS, cards)
+  Object.assign(META, meta)
+  Object.assign(SUBAGENTS, subagents)
+  Object.assign(SETTINGS, settings)
+}
+
 const decorate = card => ({
   ...card,
   classified: !!(card.delegation && card.risk && card.verification),
