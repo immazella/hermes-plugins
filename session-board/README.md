@@ -26,6 +26,21 @@ Sınıflandırmayı ana ajan yapar; ayrı bir model çağrısı yoktur.
   ajan oturumlarına eklenmez.
 - Ajanın ya da kullanıcının koyduğu etiketi hiçbir otomatik süreç değiştirmez.
 
+### Alt ajanlar
+
+Bir oturum `delegate_task` ile alt ajan çalıştırırsa alt ajanlar ayrı kart açmaz; ana kartın altında
+listelenir: `Alt ajanlar 2/3` özeti, satır başına durum (⟳ çalışıyor, ✓ tamamlandı, ✗ başarısız, ⏸ kesildi,
+? bilinmiyor), görev ve süre (çalışırken son araç). İlk 5 satır görünür, fazlası `+k daha` ile açılır; satırın
+üstüne gelince rol, araç sayısı ve sonuç özetinin başı (≤300 karakter) çıkar. İç içe alt ajanlar en üstteki ana
+karta girintili bağlanır. Çalışan alt ajan varsa oturum satırı rozetinin yanında `⟳N` görünür.
+
+- Kaynak: `subagent_start` / `subagent_stop` kancaları; alt ajan oturumundaki `pre_tool_call` yalnız satırın son
+  aracını günceller. Alt ajan ana kartın aşamasını, alt durumunu ve WIP sayısını değiştirmez.
+- Geçmiş: `/board` her istekte `state.db`'yi salt okunur tarar ve eksik alt ajanları ekler (`parent_session_id`
+  dolu + `model_config._delegate_from` ya da `Subagent:` başlığı). Var olan kayıtları ezmez; oturumu bitmiş ama
+  `running` kalan satırı (gateway çökmesi) `bilinmiyor` yapar. Geçmiş alt ajanlarda kesin sonuç olmadığından
+  oturumu kapanmış olan `tamamlandı` sayılır.
+
 ## Paket yapısı
 
 ```
@@ -112,7 +127,7 @@ Alt ajan oturumları (`parent_session_id` dolu ve alias yok) kart açmaz.
 
 | Yöntem | Yol | Gövde |
 |---|---|---|
-| POST | `/board` | `{ids: [...], include_archived?: bool}` → kartlar, üst veri, arşivliler, ayarlar |
+| POST | `/board` | `{ids: [...], include_archived?: bool}` → kartlar, üst veri, arşivliler, ayarlar, `subagents: {id: [satır]}` |
 | POST | `/cards/{id}/stage` | `{stage}`; kural ihlalinde 409 `{detail}` |
 | POST | `/cards/{id}/substate` | `{substate}` |
 | POST | `/cards/{id}/labels` | `{delegation?, risk?, verification?, work_type?}` (`null` temizler) |
@@ -125,7 +140,8 @@ Her değişiklik `plugin.session-board.card.changed` olayını yayınlar. Masaü
 
 ```bash
 cd ~/.hermes/plugins/session-board
-PY=$(ls -d ~/.hermes/tools/python-3.*/bin/python3 | head -1)
+# fastapi + ruamel gereken testler için gateway'in venv python'u (ps / installs/*/environments/*/venv)
+PY=$(ls -td ~/.hermes/installs/*/environments/*/venv/bin/python | head -1)
 $PY -m unittest discover -s tests -v
 node --import ./tests/desktop/register.mjs --test tests/desktop_smoke.test.mjs
 hermes plugins doctor ~/.hermes/plugins/session-board

@@ -32,7 +32,8 @@ Kaynak: kullanıcının spesifikasyonu (oturum = birim; rozet + Kanban sayfası)
 ## Benim kararlarım (düzeltilebilir)
 - Kart anahtarı = durable lineage kökü. `post_compaction` ile `aliases(yeni→kök)`. Masaüstü önce kökü, sonra
   `session.list` tip id'sini dener.
-- Kart yalnızca `pre_llm_call` ile ve `parent_session_id` boşken açılır (alt ajan oturumları kart açmaz).
+- Kart yalnızca `pre_llm_call` ile ve `parent_session_id` boşken açılır (alt ajan oturumları kart açmaz; ana
+  kartın altında listelenir — bkz. `docs/superpowers/specs/2026-11-15-subagents-design.md`).
 - Sınıflandırılmamış = `delegation/risk/verification` boş. Rozet soluk "sınıflandırılmamış"; türetilen durum
   tooltip'te görünür. Kartı olmayan oturumlar board'da `fikir` kolonunda, sınıflandırılmamış.
 - Tur başı (kullanıcı mesajı): aşama aktif (`yapay-zekada`, düzeltmedeyse `duzeltmede`), alt durum `okunuyor`.
