@@ -6,7 +6,6 @@ her adaptör kendi hatasını yutup ``None`` döndürür (ne bağlam enjekte ede
 
 from __future__ import annotations
 
-import functools
 import logging
 from typing import Callable
 
@@ -17,13 +16,13 @@ log = logging.getLogger("session-board")
 
 def make_hooks(get_deriver: Callable[[], Deriver]) -> dict[str, Callable[..., None]]:
     def safe(fn):
-        @functools.wraps(fn)
-        def wrapper(**kw):
+        def wrapper(**kw):  # functools.wraps değil: imza **kwargs olarak görünmeli (plugins doctor)
             try:
                 fn(get_deriver(), kw)
             except Exception:  # noqa: BLE001
                 log.debug("session-board hook %s failed", fn.__name__, exc_info=True)
             return None
+        wrapper.__name__ = wrapper.__qualname__ = fn.__name__
         return wrapper
 
     def sid(kw) -> str:

@@ -1,0 +1,10 @@
+{
+  "name": "session-board",
+  "label": "Session Board",
+  "description": "Oturum Kanban'ı — REST arka ucu (masaüstü yarısı desktop/plugin.js). Web panelinde sekme yok.",
+  "icon": "Package",
+  "version": "0.1.0",
+  "tab": { "path": "/session-board", "hidden": true },
+  "entry": "dist/index.js",
+  "api": "plugin_api.py"
+}
