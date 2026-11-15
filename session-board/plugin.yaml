@@ -1,0 +1,24 @@
+name: session-board
+version: 0.1.0
+manifest_version: 2
+api_version: 1
+license: MIT
+description: >-
+  Oturum başına aşama / alt durum / etiket takibi. Kancalar alt durumu otomatik türetir; masaüstünde
+  oturum satırı rozeti ve /session-board Kanban sayfası.
+tags: [desktop, kanban, sessions, workflow]
+provides_tools:
+  - session_set_substate
+  - session_classify
+  - session_define
+provides_hooks:
+  - pre_llm_call
+  - pre_tool_call
+  - post_tool_call
+  - on_stream_delta
+  - on_interim_message
+  - on_human_input_request
+  - on_human_input_resolved
+  - api_request_error
+  - post_llm_call
+  - post_compaction

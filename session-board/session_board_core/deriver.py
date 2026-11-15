@@ -70,7 +70,7 @@ class Deriver:
                     return  # alt ajan / dal oturumu: kart açma
                 card = self.store.ensure(session_id)
             sid = card["session_id"]
-            self._texting.discard(sid)
+            self._texting.difference_update((session_id, sid))
             self.store.reset_turn(sid)
             fields: dict[str, Any] = {}
             if card["manual_override"]:
@@ -93,7 +93,7 @@ class Deriver:
             if card is None:
                 return
             sid = card["session_id"]
-            self._texting.discard(sid)
+            self._texting.difference_update((session_id, sid))
             settings = self.store.settings()
             is_write = tool_name in settings["write_tools"]
             is_read = tool_name in settings["read_tools"]
@@ -133,10 +133,10 @@ class Deriver:
 
     def on_text(self, session_id: str) -> None:
         with self._lock:
-            sid = self.store.resolve(session_id) if session_id else ""
-            if not sid or sid in self._texting:
+            if not session_id or session_id in self._texting:  # akış başına bir kez; DB'ye token başına gitme
                 return
-            self._texting.add(sid)
+            sid = self.store.resolve(session_id)
+            self._texting.update((session_id, sid))
             card = self._card(sid)
             if card is None:
                 return
@@ -194,7 +194,7 @@ class Deriver:
             if card is None:
                 return
             sid = card["session_id"]
-            self._texting.discard(sid)
+            self._texting.difference_update((session_id, sid))
             if card["substate"] in ("erisim-bekliyor", "bilgi-bekliyor"):
                 return
             turn = self.store.turn(sid)
