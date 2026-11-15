@@ -76,7 +76,28 @@ CREATE TABLE IF NOT EXISTS turns (
 -- classify_nudges: sınıflandırma hatırlatması kaç turda enjekte edildi (en çok rules.CLASSIFY_NUDGE_LIMIT)
 CREATE TABLE IF NOT EXISTS aliases (alias_id TEXT PRIMARY KEY, root_id TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+-- Alt ajanlar: kart açmaz; root_id = en üstteki ana oturumun lineage kökü.
+CREATE TABLE IF NOT EXISTS subagents (
+    child_session_id TEXT PRIMARY KEY,
+    root_id TEXT NOT NULL,
+    parent_session_id TEXT,
+    subagent_id TEXT, parent_subagent_id TEXT,
+    depth INTEGER NOT NULL DEFAULT 1,
+    goal TEXT, role TEXT,
+    status TEXT NOT NULL DEFAULT 'running',
+    summary TEXT, last_tool TEXT,
+    tool_count INTEGER NOT NULL DEFAULT 0,
+    started_at REAL, ended_at REAL, duration_ms INTEGER
+);
+CREATE INDEX IF NOT EXISTS subagents_root ON subagents (root_id);
 """
+
+SUBAGENT_STATUSES = ("running", "completed", "failed", "interrupted", "unknown")
+SUMMARY_LIMIT = 300
+_SUBAGENT_COLUMNS = (
+    "child_session_id", "root_id", "parent_session_id", "subagent_id", "parent_subagent_id", "depth", "goal",
+    "role", "status", "summary", "last_tool", "tool_count", "started_at", "ended_at", "duration_ms",
+)
 
 
 class Store:
@@ -250,6 +271,130 @@ class Store:
             if err:
                 return card, err
             return self.update(card["session_id"], manual_override=True), None
+
+    # ── alt ajanlar ───────────────────────────────────────────────────────────────────────────
+    def _subagent_row(self, child_id: str) -> Optional[dict]:
+        row = self.conn.execute(f"SELECT {', '.join(_SUBAGENT_COLUMNS)} FROM subagents WHERE child_session_id = ?",
+                                (child_id,)).fetchone()
+        return dict(zip(_SUBAGENT_COLUMNS, row)) if row else None
+
+    def _placement(self, parent_id: str) -> tuple[str, int]:
+        """(root_id, depth): ebeveyn bir alt ajansa onun kökü ve derinliği + 1, değilse lineage kökü."""
+        parent = self._subagent_row(parent_id)
+        if parent:
+            return parent["root_id"], int(parent["depth"]) + 1
+        return self.resolve(parent_id), 1
+
+    def is_subagent(self, session_id: str) -> bool:
+        with self.lock:
+            return bool(session_id) and self._subagent_row(session_id) is not None
+
+    def subagent_started(self, child_id: str, *, parent_id: str, subagent_id: Optional[str] = None,
+                         parent_subagent_id: Optional[str] = None, role: Optional[str] = None, goal: str = "",
+                         started_at: Optional[float] = None) -> dict:
+        with self.lock:
+            root, depth = self._placement(parent_id)
+            self.conn.execute(
+                "INSERT INTO subagents (child_session_id, root_id, parent_session_id, subagent_id, parent_subagent_id, "
+                "depth, goal, role, status, started_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'running', ?) "
+                "ON CONFLICT(child_session_id) DO UPDATE SET root_id = excluded.root_id, "
+                "parent_session_id = excluded.parent_session_id, subagent_id = excluded.subagent_id, "
+                "parent_subagent_id = excluded.parent_subagent_id, depth = excluded.depth, goal = excluded.goal, "
+                "role = excluded.role, status = 'running', started_at = excluded.started_at, ended_at = NULL",
+                (child_id, root, parent_id, subagent_id, parent_subagent_id, depth, goal or "", role,
+                 started_at if started_at is not None else self.now()))
+            self.conn.commit()
+            row = self._subagent_row(child_id)
+        assert row is not None
+        self._changed(root)
+        return row
+
+    def subagent_stopped(self, child_id: str, *, parent_id: Optional[str] = None, status: str,
+                         summary: Optional[str] = None, duration_ms: Optional[int] = None,
+                         tool_count: Optional[int] = None) -> Optional[dict]:
+        status = status if status in SUBAGENT_STATUSES and status != "running" else "unknown"
+        with self.lock:
+            if self._subagent_row(child_id) is None:
+                if not parent_id:
+                    return None
+                root, depth = self._placement(parent_id)
+                self.conn.execute(
+                    "INSERT INTO subagents (child_session_id, root_id, parent_session_id, depth, goal) "
+                    "VALUES (?, ?, ?, ?, '')", (child_id, root, parent_id, depth))
+            fields: dict[str, Any] = {"status": status, "ended_at": self.now()}
+            if summary is not None:
+                fields["summary"] = str(summary)[:SUMMARY_LIMIT]
+            if duration_ms is not None:
+                fields["duration_ms"] = int(duration_ms)
+            if tool_count is not None:
+                fields["tool_count"] = int(tool_count)
+            assignments = ", ".join(f"{k} = ?" for k in fields)
+            self.conn.execute(f"UPDATE subagents SET {assignments} WHERE child_session_id = ?",
+                              (*fields.values(), child_id))
+            self.conn.commit()
+            row = self._subagent_row(child_id)
+        assert row is not None
+        self._changed(row["root_id"])
+        return row
+
+    def subagent_tool(self, child_id: str, tool_name: str) -> bool:
+        with self.lock:
+            row = self._subagent_row(child_id) if child_id else None
+            if row is None:
+                return False
+            self.conn.execute("UPDATE subagents SET last_tool = ?, tool_count = tool_count + 1 "
+                              "WHERE child_session_id = ?", (tool_name, child_id))
+            self.conn.commit()
+        self._changed(row["root_id"])
+        return True
+
+    def import_subagent(self, row: dict) -> bool:
+        """Geriye dönük doldurma: var olan (canlı) satırı asla ezmez."""
+        child_id, parent_id = row.get("child_session_id"), row.get("parent_session_id")
+        if not child_id or not parent_id:
+            return False
+        status = row.get("status") if row.get("status") in SUBAGENT_STATUSES else "unknown"
+        with self.lock:
+            if self._subagent_row(child_id) is not None:
+                return False
+            root, depth = self._placement(parent_id)
+            self.conn.execute(
+                "INSERT INTO subagents (child_session_id, root_id, parent_session_id, depth, goal, role, status, "
+                "summary, tool_count, started_at, ended_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (child_id, root, parent_id, depth, row.get("goal") or "", row.get("role"), status,
+                 (row.get("summary") or "")[:SUMMARY_LIMIT] or None, int(row.get("tool_count") or 0),
+                 row.get("started_at"), row.get("ended_at")))
+            self.conn.commit()
+        self._changed(root)
+        return True
+
+    def mark_subagents_unknown(self, child_ids: Iterable[str]) -> int:
+        ids = [c for c in child_ids if c]
+        if not ids:
+            return 0
+        with self.lock:
+            marks = ",".join("?" * len(ids))
+            roots = [r[0] for r in self.conn.execute(
+                f"SELECT DISTINCT root_id FROM subagents WHERE status = 'running' AND child_session_id IN ({marks})",
+                ids)]
+            cur = self.conn.execute(
+                f"UPDATE subagents SET status = 'unknown' WHERE status = 'running' AND child_session_id IN ({marks})",
+                ids)
+            self.conn.commit()
+        for root in roots:
+            self._changed(root)
+        return cur.rowcount
+
+    def subagents_for(self, ids: Iterable[str]) -> dict[str, list[dict]]:
+        out: dict[str, list[dict]] = {}
+        with self.lock:
+            for raw in ids:
+                rows = self.conn.execute(
+                    f"SELECT {', '.join(_SUBAGENT_COLUMNS)} FROM subagents WHERE root_id = ? "
+                    "ORDER BY COALESCE(started_at, 0), rowid", (self.resolve(raw),)).fetchall()
+                if rows:
+                    out[raw] = [dict(zip(_SUBAGENT_COLUMNS, r)) for r in rows]
+        return out
 
     # ── tur durumu ────────────────────────────────────────────────────────────────────────────
     def turn(self, session_id: str) -> dict:
