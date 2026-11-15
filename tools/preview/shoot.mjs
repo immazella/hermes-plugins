@@ -82,11 +82,11 @@ if (which === 'all' || which === 'session-board') {
   await page.screenshot({ path: out(P, 'waiting-on-me.png') })
   console.log('waiting-on-me')
 
-  // Row badge hover panel + menu: the ipucu.html harness shows data derived by the real core (gen-ipucu-data.py).
+  // Row badge hover panel + menu: the badge-panel.html harness shows data derived by the real core (gen-badge-panel-data.py).
   // The hover panel opens after HOVER_OPEN_MS (250 ms) of real pointer hover and stays open inside the panel.
   const tip = await browser.newPage({ viewport: { width: 860, height: 640 }, deviceScaleFactor: 2, locale: lang === 'tr' ? 'tr-TR' : 'en-US' })
   tip.on('pageerror', e => { errors.push(e.message); console.error('pageerror', e.message) })
-  const tipUrl = url(P, 'ipucu.html', { theme: 'light' })
+  const tipUrl = url(P, 'badge-panel.html', { theme: 'light' })
   await tip.goto(tipUrl)
   await wait(600, tip)
   const box = await tip.locator('[data-row="p-kanban"] button').first().boundingBox()

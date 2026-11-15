@@ -1,6 +1,6 @@
-// Opens the "review" badge case page (incele.html) in every settings combination and language, prints the
+// Opens the "review" badge case page (review-badge.html) in every settings combination and language, prints the
 // expected-vs-actual result of the list view and takes a screenshot of each combination.
-// Usage: node tools/preview/session-board/shoot-incele.mjs [output dir] [en|tr|all]   (default: $TMPDIR/incele-shots, all)
+// Usage: node tools/preview/session-board/shoot-review-badge.mjs [output dir] [en|tr|all]   (default: $TMPDIR/review-badge-shots, all)
 // Languages: en → ?locale=en, tr → ?locale=tr (both with the language setting on Auto). Two extra list checks cover
 // the manual override (lang=tr with an English app locale and lang=en with a Turkish one).
 import { createRequire } from 'node:module'
@@ -12,7 +12,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const here = path.dirname(fileURLToPath(import.meta.url))
 const agent = process.env.HERMES_AGENT_ROOT || path.join(os.homedir(), '.hermes', 'hermes-agent')
 const { chromium } = createRequire(path.join(agent, 'package.json'))('playwright')
-const outDir = path.resolve(process.argv[2] || path.join(os.tmpdir(), 'incele-shots'))
+const outDir = path.resolve(process.argv[2] || path.join(os.tmpdir(), 'review-badge-shots'))
 const which = process.argv[3] || 'all'
 if (!['en', 'tr', 'all'].includes(which)) { console.error('language must be en, tr or all'); process.exit(2) }
 const langs = which === 'all' ? ['en', 'tr'] : [which]
@@ -26,7 +26,7 @@ const summary = {}
 let failed = 0
 
 async function run(params, name) {
-  await page.goto(pathToFileURL(path.join(here, 'incele.html')).href + '?' + new URLSearchParams(params))
+  await page.goto(pathToFileURL(path.join(here, 'review-badge.html')).href + '?' + new URLSearchParams(params))
   let result = ''
   if (params.view === 'list') {
     await page.waitForFunction(() => document.body.dataset.result, null, { timeout: 5000 })

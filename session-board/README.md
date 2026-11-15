@@ -60,9 +60,10 @@ tall and scrolls. The Kanban card does not change; details live only in this pan
 - Below: the session's last 50 actions in time order. Each row: time, coloured group name, target (file name or the
   first two words of the command), line delta (`+12 −9`), duration and ✓/✗. Test runs and subagents also appear as
   pills (`● test · 21/21`, `● agent · 1/3 ⟳2`).
-- 17 one-word groups (stored ids → English): Okuma (Reading), Kod (Code), Sınama (writing test files), Test (test
-  runs), Belge (Docs), Git (inspection), Commit (changes + push/pull), Derleme (Build), Çalıştırma (Run), Web,
-  Görsel (Images), Düşünme (Thinking), Plan, Soru (Questions), Ajan (Agents), Hafıza (Memory), Diğer (Other).
+- 17 one-word groups, as shown in the English UI (stored id in brackets): Read (`Okuma`), Code (`Kod`), Specs —
+  writing test files (`Sınama`), Test — test runs (`Test`), Docs (`Belge`), Git — inspection (`Git`), Commit —
+  changes + push/pull (`Commit`), Build (`Derleme`), Run (`Çalıştırma`), Web (`Web`), Image (`Görsel`), Thinking
+  (`Düşünme`), Plan (`Plan`), Ask (`Soru`), Agent (`Ajan`), Memory (`Hafıza`), Other (`Diğer`).
 - **Thinking:** the duration of each model call; the row shows the first sentence of the model's thinking text
   (read-only from `state.db`, ≤90 characters, secret-looking words masked). The text is in the model's language.
 - **Memory:** vault / memory / skill writes and Hermes' background memory/skill review. The review runs with the same

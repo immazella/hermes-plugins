@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<title>session-board — "review" badge cases (mock SDK)</title>
+<title>session-board — badge hover panel: action groups (mock SDK)</title>
 <style>
   :root {
     --ui-base: #1c1b1a; --ui-accent: #2f6fdf;
@@ -27,7 +27,8 @@
   }
   html, body { margin: 0; background: var(--ui-bg-editor); font-family: -apple-system, BlinkMacSystemFont, "Inter", sans-serif; color: var(--ui-text-primary); }
   * { box-sizing: border-box; }
+  :root[data-theme="dark"] [data-radix-popper-content-wrapper] > div { background: #c5c9cf !important; color: #1b1c1f !important; }
 </style>
 </head>
-<body><div id="root"></div><script src="incele.bundle.js"></script></body>
+<body><div id="root"></div><script src="badge-panel.bundle.js"></script></body>
 </html>

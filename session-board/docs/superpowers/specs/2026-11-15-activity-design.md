@@ -20,18 +20,17 @@ results (✓ ✗ ⟳ ?); `‖` replaces ⏸ for subagents.
 
 ## What is visible
 **Sidebar badge (narrow, ~110 px):** while the agent works, `symbol + target` instead of the substate text, plus
-`· 3/5` when there is a plan: `plugin.js · 3/5`, `119/119 ✓`, `store.py`, `git commit`, `GLiNER Türkçe`. Waiting
+`· 3/5` when there is a plan: `plugin.js · 3/5`, `119/119 ✓`, `store.py`, `git commit`, `model comparison` (search query). Waiting
 states (approval?/info?/access?) and review/approved states **take precedence** — they look exactly as they do today.
 When the turn ends the badge returns to the substate (review, no tests…).
 
 **Kanban card:** three lines.
 ```
-düzenliyor: desktop/plugin.js            (while working; otherwise "son: 119/119 ✓ · 3 dk önce")
-Plan ●●●◐○  3/5 · Görev 4: Masaüstü listesi  (when there is a todo_list)
-Bu tur: 4 dosya · 119/119 ✓ · 18 araç · 12 dk
+editing: desktop/plugin.js            (while working; otherwise "last: 119/119 ✓ · 3 min ago")
+Plan ●●●◐○  3/5 · Task 4: desktop list  (when there is a todo_list)
+This turn: 4 files · 119/119 ✓ · 18 tools · 12 min
 ```
-(editing: desktop/plugin.js / last: … · 3 min ago; Plan … · Task 4: desktop list; This turn: 4 files · … · 18 tools
-· 12 min.)
+(English UI shown; the Turkish UI uses the same layout.)
 
 **Tooltip (badge and card):** substate + the full list of plan steps (●/◐/○/✕) + a timeline of the last 8 actions.
 

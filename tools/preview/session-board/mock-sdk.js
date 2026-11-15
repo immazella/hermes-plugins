@@ -71,7 +71,7 @@ const SETTINGS = {
   language: LANG_PREF
 }
 
-// Other preview pages (e.g. incele.js) load their own demo data; arrays/objects are replaced in place.
+// Other preview pages (e.g. review-badge.js) load their own demo data; arrays/objects are replaced in place.
 export const demoCard = c
 export function setDemo({ rows, cards, meta = {}, subagents = {}, settings = {} }) {
   ROWS.splice(0, ROWS.length, ...rows)

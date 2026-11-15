@@ -81,5 +81,5 @@ reconciliation and returns a `subagents` field. The desktop draws a list on the 
 
 - [ ] README "Subagents" section + a row in the state table; next to the "subagents open no card" note in design.md, the list information.
 - [ ] All tests: `$PY -m unittest discover -s tests -v`, node smoke, `hermes plugins doctor`, `hermes plugins validate` → clean.
-- [ ] Reload the plugin in the gateway; call `/board` against the real `state.db` and verify that 4 subagents come back for the BüsProje session.
+- [ ] Reload the plugin in the gateway; call `/board` against the real `state.db` and verify that 4 subagents come back for a real session that used subagents.
 - [ ] Commit `docs: subagents`.

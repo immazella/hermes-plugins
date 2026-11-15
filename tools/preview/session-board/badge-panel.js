@@ -1,4 +1,4 @@
-// Badge panel preview: data produced by the real core (gen-ipucu-data.py → ipucu-data.json) + the real plugin code.
+// Badge panel preview: data produced by the real core (gen-badge-panel-data.py → badge-panel-data.json) + the real plugin code.
 // Hover a row's badge → hover panel; click → menu.
 // URL parameters: ?theme=light|dark  &locale=en|tr (app locale)  &lang=auto|tr|en (settings.language)
 import { createRoot } from 'react-dom/client'
@@ -6,7 +6,7 @@ import { QueryClientProvider } from '@tanstack/react-query'
 import { jsx, jsxs } from 'react/jsx-runtime'
 import plugin from 'sb-plugin'
 import { queryClient, mockRest, setDemo, DEMO_LANG, LOCALE } from './mock-sdk.js'
-import DATA from './ipucu-data.json'
+import DATA from './badge-panel-data.json'
 
 const theme = new URLSearchParams(location.search).get('theme') === 'light' ? 'light' : 'dark'
 document.documentElement.dataset.theme = theme

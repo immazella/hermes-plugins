@@ -61,7 +61,7 @@ const plan = (done, total, cancelled = 0) => [
   })),
   ...Array.from({ length: cancelled }, (_, i) => ({ id: `x${i}`, content: X.dropped, status: 'cancelled' }))
 ]
-const incele = (id, over = {}) => demoCard(id, {
+const reviewCard = (id, over = {}) => demoCard(id, {
   stage: 'incelemede', substate: 'yazildi-incelenmedi', delegation: 'yz-yapar-ben-onaylarim', risk: 'orta',
   verification: 'goz', work_type: 'kod', rounds: 1, model_tool: 'claude-opus-5-5 · terminal',
   substate_changed_at: now - 1500, ...over
@@ -143,8 +143,8 @@ const sub = (id, n, status) => ({
 
 setDemo({
   rows: CASES.map((k, i) => ({ id: k.id, title: `${String(i + 1).padStart(2, '0')} · ${k.title}`, preview: '' })),
-  cards: Object.fromEntries(CASES.map(k => [k.id, incele(k.id, k.card)])),
-  meta: Object.fromEntries(CASES.map(k => [k.id, { project: 'incele-test' }])),
+  cards: Object.fromEntries(CASES.map(k => [k.id, reviewCard(k.id, k.card)])),
+  meta: Object.fromEntries(CASES.map(k => [k.id, { project: 'review-test' }])),
   subagents: { i10: [sub('i10', 1, 'running'), sub('i10', 2, 'running'), sub('i10', 3, 'completed')] },
   settings: { badge_text: P.mode, badge_activity: P.activity === 'on', wip_limit_review: 3, language: P.lang }
 })

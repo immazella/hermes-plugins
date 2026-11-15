@@ -1,7 +1,7 @@
-# Produces sample sessions with the real session-board core (Store + Deriver + hooks) → ipucu-data.json.
-# The preview (ipucu.html) shows this JSON: the groups in the badge panel are not hand-written, they are the output
+# Produces sample sessions with the real session-board core (Store + Deriver + hooks) → badge-panel-data.json.
+# The preview (badge-panel.html) shows this JSON: the groups in the badge panel are not hand-written, they are the output
 # of the real derivation. Row titles carry an English `title` and a Turkish `title_tr` (fixture data only).
-# Usage: python3 gen-ipucu-data.py [plugin root]  (default: the monorepo copy, ../../../session-board)
+# Usage: python3 gen-badge-panel-data.py [plugin root]  (default: the monorepo copy, ../../../session-board)
 import json
 import time
 import os
@@ -75,7 +75,7 @@ tool(s, "read_file", {"path": "/r/desktop/plugin.js"})
 tool(s, "search_files", {"pattern": "tooltipLines"})
 think(s, 9)
 tool(s, "patch", {"path": "/r/desktop/plugin.js", "old_string": "a\nb\nc", "new_string": "a\nB\nc\nd\ne"})
-tool(s, "write_file", {"path": "/r/tools/preview/incele.js", "content": "x\n" * 210})
+tool(s, "write_file", {"path": "/r/tools/preview/review-badge.js", "content": "x\n" * 210})
 tool(s, "patch", {"path": "/r/tests/desktop_smoke.test.mjs", "old_string": "x", "new_string": "x\ny\nz"})
 tool(s, "terminal", {"command": "node --import ./tests/desktop/register.mjs --test tests/desktop_smoke.test.mjs"},
      json.dumps({"output": "ℹ pass 21\nℹ fail 0", "exit_code": 0}), sec=0.4)
@@ -182,7 +182,7 @@ for sid, *_ in ROWS:
                            "ended_at": store.turn(sid)["ended_at"]}}
 out = {"now": now, "rows": [{"id": i, "title": t, "title_tr": t_tr} for i, t, t_tr in ROWS], "cards": cards,
        "subagents": store.subagents_for([r[0] for r in ROWS])}
-path = os.path.join(HERE, "ipucu-data.json")
+path = os.path.join(HERE, "badge-panel-data.json")
 with open(path, "w") as f:
     json.dump(out, f, ensure_ascii=False, indent=1, default=str)
 for sid, *_ in ROWS:

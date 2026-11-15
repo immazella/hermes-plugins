@@ -1,6 +1,6 @@
 # Action groups — in the badge tooltip (design)
 
-Approved visual draft: `~/hermes-plugins/tools/preview/session-board/islem-gruplari-ipucu.html`.
+Approved visual draft: `~/hermes-plugins/tools/preview/session-board/badge-panel.html`.
 
 ## User decisions (2026-11-15)
 - The Kanban board stays the same. Details only in the badge's hover tooltip: a grouped view instead of the flat
