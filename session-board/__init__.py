@@ -14,9 +14,9 @@ _GUIDANCE = (
     "Sessions are tracked by session-board. RULE: when starting work, if the session is not classified yet, call "
     "session_classify(delegation, risk, verification, work_type) before your first reply; then write verifiable "
     "acceptance criteria with session_define(acceptance_criteria, context_refs). If unsure, pick risk 'yuksek' "
-    "(high); delegation cannot be 'otonom' then. While waiting for information call "
+    "(high); delegation can never be 'otonom' while risk is 'yuksek'. When waiting for info call "
     "session_set_substate('bilgi-bekliyor'). For work with 3+ steps use todo_list and keep step statuses current "
-    "(the Kanban plan bar reads it). Details: skill_view('session-board:session-board')."
+    "(the plan bar reads it). Details: skill_view('session-board:session-board')."
 )
 
 

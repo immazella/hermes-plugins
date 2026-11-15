@@ -101,7 +101,12 @@ export const MESSAGES = {
       unknownStage: 'bilinmeyen aşama: {value}',
       unknownSubstate: 'bilinmeyen alt durum: {value}',
       unknownLabel: 'bilinmeyen etiket: {value}',
-      invalidValue: '{key} için geçersiz değer: {value} (geçerli: {valid})'
+      invalidValue: '{key} için geçersiz değer: {value} (geçerli: {valid})',
+      unknownSetting: 'bilinmeyen ayar: {key}',
+      mustBool: '{key} true/false olmalı',
+      mustList: '{key} bir metin listesi olmalı',
+      mustPositive: '{key} pozitif bir sayı olmalı',
+      mustOneOf: '{key} şunlardan biri olmalı: {valid}'
     },
     subagent: {
       running: 'çalışıyor', completed: 'tamamlandı', failed: 'başarısız', interrupted: 'kesildi', unknown: 'bilinmiyor'
@@ -235,7 +240,12 @@ export const MESSAGES = {
       unknownStage: 'unknown stage: {value}',
       unknownSubstate: 'unknown substate: {value}',
       unknownLabel: 'unknown label: {value}',
-      invalidValue: 'invalid value for {key}: {value} (valid: {valid})'
+      invalidValue: 'invalid value for {key}: {value} (valid: {valid})',
+      unknownSetting: 'unknown setting: {key}',
+      mustBool: '{key} must be true/false',
+      mustList: '{key} must be a list of strings',
+      mustPositive: '{key} must be a positive number',
+      mustOneOf: '{key} must be one of: {valid}'
     },
     subagent: {
       running: 'running', completed: 'completed', failed: 'failed', interrupted: 'interrupted', unknown: 'unknown'
@@ -557,11 +567,21 @@ function spanText(seconds, lang) {
   return s < 60 ? `${s} ${unit(lang, 's')}` : formatDuration(s, lang)
 }
 
+// A subagent's last tool is stored as act.label(..., 'long'): "<verb>" or "<verb>: <target>"; only the verb is
+// translated, the target (file name / command) is user data.
+function lastToolLabel(text, lang) {
+  const s = String(text)
+  if (has(EN_VERB, s) || /^araç: /.test(s)) return verbLabel(s, lang)
+  const i = s.indexOf(': ')
+  if (i > 0 && has(EN_VERB, s.slice(0, i))) return `${verbLabel(s.slice(0, i), lang)}: ${s.slice(i + 2)}`
+  return s
+}
+
 export function subagentLine(row, now, lang = DEFAULT_LANG) {
   const icon = SUBAGENT_ICON[row.status] || SUBAGENT_ICON.unknown
   let tail = ''
   if (row.status === 'running') {
-    tail = row.last_tool || (row.started_at ? spanText(now - row.started_at, lang) : '')
+    tail = row.last_tool ? lastToolLabel(row.last_tool, lang) : (row.started_at ? spanText(now - row.started_at, lang) : '')
   } else if (row.duration_ms != null) {
     tail = spanText(row.duration_ms / 1000, lang)
   } else if (row.started_at && row.ended_at) {
@@ -1359,8 +1379,10 @@ const textToList = text => String(text).split(/[\n,]/).map(s => s.trim()).filter
 const toDraft = s => ({ ...s, read_tools: listToText(s.read_tools), write_tools: listToText(s.write_tools), test_patterns: listToText(s.test_patterns) })
 
 // Draft → PUT /settings body. 'language' is always one of auto|tr|en.
-export function settingsPayload(draft) {
-  return {
+// `server` = settings as loaded from the backend: a gateway still running an older plugin version rejects unknown
+// keys with 422, so `language` is sent only when the backend already has that setting.
+export function settingsPayload(draft, server = { language: 'auto' }) {
+  const body = {
     wip_limit_review: Number(draft.wip_limit_review), stale_minutes: Number(draft.stale_minutes),
     read_tools: textToList(draft.read_tools), write_tools: textToList(draft.write_tools),
     test_patterns: String(draft.test_patterns ?? '').split('\n').map(s => s.trim()).filter(Boolean),
@@ -1368,6 +1390,8 @@ export function settingsPayload(draft) {
     badge_activity: draft.badge_activity !== false,
     language: LANGUAGES.includes(draft.language) ? draft.language : 'auto'
   }
+  if (!server || !('language' in server)) delete body.language
+  return body
 }
 
 function Field({ label, hint, children }) {
@@ -1396,7 +1420,7 @@ function SettingsPage() {
   const save = async () => {
     setStatus(null)
     try {
-      await CTX.rest('/settings', { method: 'PUT', body: settingsPayload(draft) })
+      await CTX.rest('/settings', { method: 'PUT', body: settingsPayload(draft, q.data?.settings) })
       setStatus({ ok: true, key: 'settings.saved' })
       invalidate()
     } catch (e) {

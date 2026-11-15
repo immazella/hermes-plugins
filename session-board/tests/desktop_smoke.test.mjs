@@ -798,3 +798,37 @@ test('settings payload: language is sent as auto|tr|en with the other fields', (
   assert.equal(sb.settingsPayload(draft).language, 'auto')
   assert.equal(sb.settingsPayload({ ...draft, language: 'de' }).language, 'auto')
 })
+
+// ── review fixes ─────────────────────────────────────────────────────────────────────────────
+test('subagent line translates the stored verb of a running subagent', () => {
+  const row = sub({ status: 'running', last_tool: 'düşünüyor', ended_at: null, duration_ms: null })
+  assert.equal(sb.subagentLine(row, 160, 'en'), '⟳ Write the tests · thinking')
+  assert.equal(sb.subagentLine(row, 160, 'tr'), '⟳ Write the tests · düşünüyor')
+  assert.equal(sb.subagentLine(sub({ status: 'running', last_tool: 'test yazıyor: t.py' }), 160, 'en'), '⟳ Write the tests · writing tests: t.py')
+})
+
+test('settings errors from old (Turkish) and new (English) backends are shown in the UI language', () => {
+  const cases = [
+    ['bilinmeyen ayar: language', 'unknown setting: language'],
+    ['wip_limit_review pozitif bir sayı olmalı', 'wip_limit_review must be a positive number'],
+    ['badge_activity true/false olmalı', 'badge_activity must be true/false'],
+    ['read_tools bir metin listesi olmalı', 'read_tools must be a list of strings'],
+    ['language şunlardan biri olmalı: auto, tr, en', 'language must be one of: auto, tr, en']
+  ]
+  for (const [tr, en] of cases) {
+    assert.equal(sb.backendText(en, 'tr'), tr)
+    assert.equal(sb.backendText(tr, 'en'), en)
+  }
+})
+
+test('settings payload sends language only when the backend knows the setting (old gateway)', () => {
+  const draft = { ...SETTINGS, read_tools: '', write_tools: '', test_patterns: '', language: 'en' }
+  assert.equal('language' in sb.settingsPayload(draft, { badge_text: 'short' }), false)
+  assert.equal(sb.settingsPayload(draft, { language: 'auto' }).language, 'en')
+})
+
+test('host without useI18n falls back to navigator / English without throwing', () => {
+  assert.equal(sb.resolveLang('auto', undefined), 'en')
+  assert.equal(sb.resolveLang('auto', ''), 'en')
+  assert.equal(sb.resolveLang('tr', undefined), 'tr')
+})
