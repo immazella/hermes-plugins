@@ -24,7 +24,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "test_patterns": [
         r"\bpytest\b", r"\bunittest\b", r"\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?test\b", r"\bgo\s+test\b",
         r"\bcargo\s+test\b", r"\bvitest\b", r"\bjest\b", r"\bmake\s+(?:test|check)\b",
-        r"\bmanage\.py\s+test\b", r"\btox\b", r"\bplaywright\s+test\b", r"\bnode\s+--test\b",
+        r"\bmanage\.py\s+test\b", r"\btox\b", r"\bplaywright\s+test\b", r"\bnode\b[^|;&\n]*\s--test\b",
     ],
     "access_error_patterns": [
         r"\b401\b", r"\b403\b", r"unauthori[sz]ed", r"forbidden", r"permission denied",
@@ -32,6 +32,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     ],
     "default_grouping": "none",
     "badge_text": "short",
+    "badge_activity": True,  # rozette ajan çalışırken anlık iş ("test yazıyor") gösterilsin
 }
 
 _SETTING_CHOICES = {
@@ -42,10 +43,15 @@ _SETTING_CHOICES = {
 _CARD_COLUMNS = (
     "session_id", "stage", "substate", "delegation", "risk", "verification", "work_type",
     "acceptance_criteria", "context_refs", "model_tool", "rounds", "substate_changed_at",
-    "manual_override", "needs_rewrite", "note", "created_at", "updated_at", "classify_nudges",
+    "manual_override", "needs_rewrite", "note", "created_at", "updated_at", "classify_nudges", "activity", "plan",
 )
+_JSON_CARD_COLUMNS = ("activity", "plan")  # gösterim: {kind, verb, target, active, at, result?} / [{id, content, status}]
 _BOOL_COLUMNS = ("manual_override", "needs_rewrite")
-_TURN_COLUMNS = ("saw_read", "saw_write", "saw_test", "tests_passed", "text_seen", "waiting")
+_TURN_COLUMNS = ("saw_read", "saw_write", "saw_test", "tests_passed", "text_seen", "waiting",
+                 "files", "tool_count", "last_test", "started_at", "ended_at")
+_TURN_BOOLS = ("saw_read", "saw_write", "saw_test", "text_seen")
+_TURN_JSON = {"waiting": "{}", "files": "[]", "last_test": "null"}
+ACTIVITY_LOG_LIMIT = 50
 _UNSET = object()
 
 _SCHEMA = """
@@ -90,7 +96,19 @@ CREATE TABLE IF NOT EXISTS subagents (
     started_at REAL, ended_at REAL, duration_ms INTEGER
 );
 CREATE INDEX IF NOT EXISTS subagents_root ON subagents (root_id);
+CREATE TABLE IF NOT EXISTS activity_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL, at REAL, kind TEXT, verb TEXT, target TEXT, result TEXT,
+    grp TEXT, ms INTEGER, ok INTEGER, added INTEGER, removed INTEGER
+);
+CREATE INDEX IF NOT EXISTS activity_log_session ON activity_log (session_id, id);
 """
+_MIGRATIONS = {  # tablo → {kolon: tanım}; eski veritabanlarına eksik kolonlar eklenir
+    "cards": {"classify_nudges": "INTEGER NOT NULL DEFAULT 0", "activity": "TEXT", "plan": "TEXT"},
+    "turns": {"files": "TEXT NOT NULL DEFAULT '[]'", "tool_count": "INTEGER NOT NULL DEFAULT 0",
+              "last_test": "TEXT", "started_at": "REAL", "ended_at": "REAL"},
+    "activity_log": {"grp": "TEXT", "ms": "INTEGER", "ok": "INTEGER", "added": "INTEGER", "removed": "INTEGER"},
+}
 
 SUBAGENT_STATUSES = ("running", "completed", "failed", "interrupted", "unknown")
 _STATUS_ALIASES = {"error": "failed", "failure": "failed", "timeout": "failed"}  # Hermes hata girdileri
@@ -110,9 +128,11 @@ class Store:
         self.lock = threading.RLock()
         with self.lock:
             self.conn.executescript(_SCHEMA)
-            columns = {row[1] for row in self.conn.execute("PRAGMA table_info(cards)")}
-            if "classify_nudges" not in columns:  # v0.1 veritabanı göçü
-                self.conn.execute("ALTER TABLE cards ADD COLUMN classify_nudges INTEGER NOT NULL DEFAULT 0")
+            for table, wanted in _MIGRATIONS.items():
+                columns = {row[1] for row in self.conn.execute(f"PRAGMA table_info({table})")}
+                for column, spec in wanted.items():
+                    if column not in columns:
+                        self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {spec}")
             self.conn.commit()
 
     # ── kimlik ────────────────────────────────────────────────────────────────────────────────
@@ -128,6 +148,10 @@ class Store:
                 current = row[0]
         return current
 
+    def aliases_of(self, root_id: str) -> list[str]:
+        with self.lock:
+            return [r[0] for r in self.conn.execute("SELECT alias_id FROM aliases WHERE root_id = ?", (root_id,))]
+
     def add_alias(self, new_id: str, old_id: str) -> None:
         if not new_id or not old_id or new_id == old_id:
             return
@@ -140,6 +164,8 @@ class Store:
     def _row_to_card(self, row) -> dict:
         card = dict(zip(_CARD_COLUMNS, row))
         card["context_refs"] = json.loads(card["context_refs"] or "[]")
+        for col in _JSON_CARD_COLUMNS:
+            card[col] = json.loads(card[col]) if card[col] else None
         for col in _BOOL_COLUMNS:
             card[col] = bool(card[col])
         return card
@@ -178,6 +204,9 @@ class Store:
             raise ValueError(f"unknown card fields: {sorted(unknown)}")
         if "context_refs" in fields:
             fields["context_refs"] = json.dumps(list(fields["context_refs"] or []), ensure_ascii=False)
+        for col in _JSON_CARD_COLUMNS:
+            if col in fields:
+                fields[col] = None if fields[col] is None else json.dumps(fields[col], ensure_ascii=False)
         for col in _BOOL_COLUMNS:
             if col in fields:
                 fields[col] = int(bool(fields[col]))
@@ -341,14 +370,14 @@ class Store:
         self._changed(row["root_id"])
         return row
 
-    def subagent_tool(self, child_id: str, tool_name: str) -> bool:
+    def subagent_tool(self, child_id: str, tool_name: str, *, count: bool = True) -> bool:
         """Son aracı yazar; yayın yapmaz (her araçta panoyu yeniletmemek için; masaüstü 5 sn'de bir yoklar)."""
         with self.lock:
             row = self._subagent_row(self.resolve(child_id)) if child_id else None
             if row is None:
                 return False
-            self.conn.execute("UPDATE subagents SET last_tool = ?, tool_count = tool_count + 1 "
-                              "WHERE child_session_id = ?", (tool_name, row["child_session_id"]))
+            self.conn.execute("UPDATE subagents SET last_tool = ?, tool_count = tool_count + ? "
+                              "WHERE child_session_id = ?", (tool_name, 1 if count else 0, row["child_session_id"]))
             self.conn.commit()
         return True
 
@@ -410,31 +439,103 @@ class Store:
                                     (sid,)).fetchone()
         if not row:
             return {"saw_read": False, "saw_write": False, "saw_test": False, "tests_passed": None,
-                    "text_seen": False, "waiting": {}}
-        t = dict(zip(_TURN_COLUMNS, row))
-        for k in ("saw_read", "saw_write", "saw_test", "text_seen"):
+                    "text_seen": False, "waiting": {}, "files": [], "tool_count": 0, "last_test": None,
+                    "started_at": None, "ended_at": None}
+        t: dict[str, Any] = dict(zip(_TURN_COLUMNS, row))
+        for k in _TURN_BOOLS:
             t[k] = bool(t[k])
         t["tests_passed"] = None if t["tests_passed"] is None else bool(t["tests_passed"])
-        t["waiting"] = json.loads(t["waiting"] or "{}")
+        for k, empty in _TURN_JSON.items():
+            t[k] = json.loads(t[k] or empty)
+        t["tool_count"] = int(t["tool_count"] or 0)
         return t
 
     def set_turn(self, session_id: str, **fields) -> dict:
         sid = self.resolve(session_id)
-        current = self.turn(sid)
-        current.update(fields)
-        values = [int(current[k]) if isinstance(current[k], bool) else current[k] for k in _TURN_COLUMNS[:-1]]
         with self.lock:
-            self.conn.execute(
-                f"INSERT OR REPLACE INTO turns (session_id, {', '.join(_TURN_COLUMNS)}) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (sid, *values, json.dumps(current["waiting"])))
+            current = self.turn(sid)
+            current.update(fields)
+            values = []
+            for k in _TURN_COLUMNS:
+                v = current[k]
+                values.append(json.dumps(v, ensure_ascii=False) if k in _TURN_JSON else int(v) if isinstance(v, bool) else v)
+            marks = ", ".join("?" * (len(_TURN_COLUMNS) + 1))
+            self.conn.execute(f"INSERT OR REPLACE INTO turns (session_id, {', '.join(_TURN_COLUMNS)}) VALUES ({marks})",
+                              (sid, *values))
             self.conn.commit()
         return current
 
     def reset_turn(self, session_id: str) -> None:
+        """Yeni tur: sayaçlar sıfırlanır, başlangıç zamanı yazılır."""
         sid = self.resolve(session_id)
         with self.lock:
             self.conn.execute("DELETE FROM turns WHERE session_id = ?", (sid,))
             self.conn.commit()
+        self.set_turn(sid, started_at=self.now())
+
+    # ── etkinlik günlüğü ──────────────────────────────────────────────────────────────────────
+    def log_activity(self, session_id: str, entry: dict) -> int:
+        """Günlüğe bir işlem yazar; satır kimliğini döndürür (süre / sonuç sonradan ``update_log`` ile)."""
+        sid = self.resolve(session_id)
+        ok = entry.get("ok")
+        with self.lock:
+            cur = self.conn.execute(
+                "INSERT INTO activity_log (session_id, at, kind, verb, target, result, grp, ms, ok, added, removed) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (sid, entry.get("at"), entry.get("kind"), entry.get("verb"), entry.get("target"),
+                 json.dumps(entry["result"]) if entry.get("result") is not None else None,
+                 entry.get("group"), entry.get("ms"), None if ok is None else int(bool(ok)),
+                 entry.get("added"), entry.get("removed")))
+            row_id = int(cur.lastrowid)
+            self.conn.execute(
+                "DELETE FROM activity_log WHERE session_id = ? AND id NOT IN "
+                "(SELECT id FROM activity_log WHERE session_id = ? ORDER BY id DESC LIMIT ?)",
+                (sid, sid, ACTIVITY_LOG_LIMIT))
+            self.conn.commit()
+        return row_id
+
+    def update_log(self, row_id: int, **fields) -> None:
+        """``ms`` / ``ok`` / ``result`` alanlarını günceller (satır sınır nedeniyle silinmişse sessizce geçer)."""
+        sets, values = [], []
+        for key in ("ms", "ok", "result", "added", "removed"):
+            if key in fields:
+                v = fields[key]
+                if key == "ok":
+                    v = None if v is None else int(bool(v))
+                elif key == "result":
+                    v = json.dumps(v) if v is not None else None
+                sets.append(f"{key} = ?")
+                values.append(v)
+        if not sets:
+            return
+        with self.lock:
+            self.conn.execute(f"UPDATE activity_log SET {', '.join(sets)} WHERE id = ?", (*values, int(row_id)))
+            self.conn.commit()
+
+    def last_log(self, session_id: str) -> Optional[dict]:
+        sid = self.resolve(session_id)
+        with self.lock:
+            row = self.conn.execute("SELECT id, at, kind, ms FROM activity_log WHERE session_id = ? "
+                                    "ORDER BY id DESC LIMIT 1", (sid,)).fetchone()
+        return None if row is None else {"id": row[0], "at": row[1], "kind": row[2], "ms": row[3]}
+
+    def set_last_log_result(self, session_id: str, result: dict) -> None:
+        sid = self.resolve(session_id)
+        with self.lock:
+            self.conn.execute(
+                "UPDATE activity_log SET result = ? WHERE id = (SELECT MAX(id) FROM activity_log WHERE session_id = ?)",
+                (json.dumps(result), sid))
+            self.conn.commit()
+
+    def activity_log(self, session_id: str, limit: int = 8) -> list[dict]:
+        sid = self.resolve(session_id)
+        with self.lock:
+            rows = self.conn.execute(
+                "SELECT at, kind, verb, target, result, grp, ms, ok, added, removed FROM activity_log "
+                "WHERE session_id = ? ORDER BY id DESC LIMIT ?", (sid, int(limit))).fetchall()
+        return [{"at": at, "kind": kind, "verb": verb, "target": target, "result": json.loads(res) if res else None,
+                 "grp": grp, "ms": ms, "ok": None if ok is None else bool(ok), "added": added, "removed": removed}
+                for at, kind, verb, target, res, grp, ms, ok, added, removed in reversed(rows)]
 
     # ── ayarlar ───────────────────────────────────────────────────────────────────────────────
     def settings(self) -> dict:
@@ -448,7 +549,10 @@ class Store:
             if key not in DEFAULT_SETTINGS:
                 return self.settings(), f"bilinmeyen ayar: {key}"
             default = DEFAULT_SETTINGS[key]
-            if isinstance(default, list):
+            if isinstance(default, bool):
+                if not isinstance(value, bool):
+                    return self.settings(), f"{key} true/false olmalı"
+            elif isinstance(default, list):
                 if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
                     return self.settings(), f"{key} bir metin listesi olmalı"
             elif isinstance(default, int):

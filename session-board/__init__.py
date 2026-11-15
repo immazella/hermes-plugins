@@ -12,7 +12,8 @@ _GUIDANCE = (
     "Oturumlar session-board ile izlenir. KURAL: bir işe başlarken, ilk yanıtından önce oturum sınıflandırılmamışsa "
     "session_classify(delegation, risk, verification, work_type) çağır; ardından session_define(acceptance_criteria, "
     "context_refs) ile doğrulanabilir kabul kriterini yaz. Emin değilsen riski yüksek seç; risk yüksekken delegation "
-    "otonom olamaz. Bilgi beklerken session_set_substate('bilgi-bekliyor'). "
+    "otonom olamaz. Bilgi beklerken session_set_substate('bilgi-bekliyor'). 3+ adımlı işte todo_list kullan, "
+    "adım durumlarını güncel tut (Kanban plan çubuğu buradan okur). "
     "Ayrıntı: skill_view('session-board:session-board')."
 )
 

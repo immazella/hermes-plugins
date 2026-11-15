@@ -2,7 +2,7 @@
 // Düz ESM, derleme yok. Tek içe aktarma yüzeyi @hermes/plugin-sdk + react. Kurallar arka uçta
 // (dashboard/plugin_api.py → session_board_core.rules); burada yalnızca 409 nedenleri gösterilir.
 import * as sdk from '@hermes/plugin-sdk'
-import { useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { jsx, jsxs } from 'react/jsx-runtime'
 
 const { host } = sdk
@@ -63,11 +63,29 @@ export function substateText(card, mode = 'short') {
   return (STAGE_LABEL[card.stage] || card.stage || '').toLocaleLowerCase('tr')
 }
 
-export function chipTone(card) {
-  if (!card || !card.classified) return { varName: '--ui-text-quaternary', faint: true, attention: false }
-  if (card.substate === 'erisim-bekliyor') return { varName: '--ui-red', faint: false, attention: true }
-  if (WAITING.includes(card.substate)) return { varName: '--ui-yellow', faint: false, attention: true }
-  return { varName: STAGE_VAR[card.stage] || '--ui-text-tertiary', faint: false, attention: false }
+// ── işlem grupları: her grubun kendi rengi (session_board_core/activity.GROUPS ile aynı adlar) ──────────
+export const GROUP_COLOR = {
+  Okuma: '#7f8ea3', Kod: '#4f86f7', 'Sınama': '#7cb518', Test: '#22a55a', Belge: '#c9a400', Git: '#a87a52',
+  Commit: '#f2762e', Derleme: '#6f9a7a', 'Çalıştırma': '#14a3b8', Web: '#c74fd0', 'Görsel': '#5aa9e6',
+  'Düşünme': '#ec6fa0', Plan: '#16a394', Soru: '#d9b21c', Ajan: '#7068f0', 'Hafıza': '#a46ee8', 'Diğer': '#9a9ea6'
+}
+export const FAIL_COLOR = 'var(--ui-red)'
+export const groupColor = name => GROUP_COLOR[name] || GROUP_COLOR['Diğer']
+
+const tone = (varName, extra = {}) => ({ varName, color: `var(${varName})`, faint: false, attention: false, ...extra })
+
+// Rozet rengi: bekleme > hata > anlık işin grubu (model çalışırken) > aşama.
+export function chipTone(card, settings = {}) {
+  if (!card || !card.classified) return tone('--ui-text-quaternary', { faint: true })
+  if (card.substate === 'erisim-bekliyor') return tone('--ui-red', { attention: true })
+  if (WAITING.includes(card.substate)) return tone('--ui-yellow', { attention: true })
+  const base = tone(STAGE_VAR[card.stage] || '--ui-text-tertiary')
+  if (activityText(card, 'short', settings)) {
+    const a = card.activity
+    if (a.kind === 'test' && a.result && a.result.ok === false) return { ...base, color: FAIL_COLOR }
+    if (a.group) return { ...base, color: groupColor(a.group) }
+  }
+  return base
 }
 
 export function formatDuration(seconds) {
@@ -80,8 +98,74 @@ export function formatDuration(seconds) {
   return `${Math.floor(hrs / 24)} g`
 }
 
+// ── anlık iş, plan, tur ───────────────────────────────────────────────────────────────────────
+const PLAN_MARK = { completed: '●', in_progress: '◐', pending: '○', cancelled: '✕' }
+
+export function activityLabel(a, mode = 'short') {
+  if (!a) return ''
+  let text = a.verb || ''
+  if (mode === 'long' && a.target && a.target !== text) text = `${text}: ${a.target}`
+  if (a.kind === 'test' && a.result) {
+    const mark = a.result.ok ? '✓' : '✗'
+    text += a.result.total != null ? ` ${a.result.passed}/${a.result.total} ${mark}` : ` ${mark}`
+  }
+  return text
+}
+
+export function planSymbols(plan) {
+  return (plan || []).map(s => PLAN_MARK[s.status] || '○').join('')
+}
+
+export function planProgress(plan) {
+  const items = (plan || []).filter(s => s.status !== 'cancelled')
+  const current = items.find(s => s.status === 'in_progress') || items.find(s => s.status === 'pending')
+  return { done: items.filter(s => s.status === 'completed').length, total: items.length, current: current?.content || '' }
+}
+
+export function activityText(card, mode = 'short', settings = {}) {
+  if (settings?.badge_activity === false) return null
+  const a = card?.activity
+  if (!a?.active || WAITING.includes(card.substate)) return null  // model çalışıyor; yalnız beklemeler önde
+  const text = activityLabel(a, mode)
+  const p = planProgress(card.plan)
+  return p.total ? `${text} · ${p.done}/${p.total}` : text
+}
+
+// Rozet metni: anlık iş (sayacı içinde) ya da alt durum + plan sayacı ("incele · 2/4").
+export function badgeText(card, mode = 'short', settings = {}) {
+  const live = activityText(card, mode, settings)
+  if (live) return live
+  if (card && !card.classified) return 'sınıflandırılmamış'
+  const base = substateText(card, mode)
+  const p = planProgress(card?.plan)
+  return p.total ? `${base} · ${p.done}/${p.total}` : base
+}
+
+const ago = s => (s < 60 ? 'az önce' : `${formatDuration(s)} önce`)
+
+export function turnSummary(card, now) {
+  const t = card?.turn
+  if (!t || !t.tool_count) return null
+  const parts = []
+  const files = t.file_count ?? t.files?.length ?? 0
+  if (files) parts.push(`${files} dosya`)
+  if (t.last_test) {
+    const mark = t.last_test.ok ? '✓' : '✗'
+    parts.push(t.last_test.total != null ? `test ${t.last_test.passed}/${t.last_test.total} ${mark}` : `test ${mark}`)
+  }
+  parts.push(`${t.tool_count} araç`)
+  if (t.started_at) parts.push(formatDuration((t.ended_at || now) - t.started_at))
+  return `Bu tur: ${parts.join(' · ')}`
+}
+
+function clock(at) {
+  if (!at) return ''
+  const d = new Date(at * 1000)
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+}
+
 // ── alt ajanlar ───────────────────────────────────────────────────────────────────────────────
-export const SUBAGENT_ICON = { running: '⟳', completed: '✓', failed: '✗', interrupted: '⏸', unknown: '?' }
+export const SUBAGENT_ICON = { running: '⟳', completed: '✓', failed: '✗', interrupted: '‖', unknown: '?' }
 export const SUBAGENT_LABEL = {
   running: 'çalışıyor', completed: 'tamamlandı', failed: 'başarısız', interrupted: 'kesildi', unknown: 'bilinmiyor'
 }
@@ -270,8 +354,10 @@ export function wipState(items, limit) {
   return { n, limit, over: n > limit }
 }
 
-function tooltipLines(card, mode) {
-  if (!card) return ['Sınıflandırılmamış oturum', 'Menüden alt durum ya da etiket seçebilirsin.']
+const clipText = (t, n) => (String(t).length > n ? `${String(t).slice(0, n - 1).trimEnd()}…` : String(t))
+
+export function tooltipLines(card, mode) {
+  if (!card) return ['Sınıflandırılmamış oturum', 'Menüden aşama ya da alt durum seçebilirsin.']
   const lines = [
     `Aşama: ${STAGE_LABEL[card.stage] || card.stage}${card.substate ? ` · ${substateText(card, 'long')}` : ''}`,
     `Etiketler: ${Object.keys(LABELS).map(k => card[k] ? VALUE_TEXT[card[k]] : '—').join(' / ')}`,
@@ -282,6 +368,11 @@ function tooltipLines(card, mode) {
   if (card.needs_rewrite) lines.push(`⚠ ${card.note || 'kriter yeniden yazılmalı'}`)
   else if (card.note) lines.push(`Not: ${card.note}`)
   if (card.manual_override) lines.push('Elle ayarlandı (sonraki mesaja kadar otomatik güncelleme yok)')
+  if (card.activity) lines.push(`${card.activity.active ? 'Şu an' : 'Son'}: ${activityLabel(card.activity, 'long')}`)
+  if (card.plan?.length) {  // ipucunda adım listesi yok: tek satır sayaç + şu anki adım
+    const p = planProgress(card.plan)
+    lines.push(p.done === p.total ? `Plan tamam ${p.done}/${p.total}` : `Plan ${p.done}/${p.total}${p.current ? ` · ${clipText(p.current, 60)}` : ''}`)
+  }
   void mode
   return lines
 }
@@ -296,6 +387,7 @@ function h(type, props, ...children) {
 }
 
 const tint = (v, pct) => `color-mix(in srgb, var(${v}) ${pct}%, transparent)`
+const tintC = (color, pct) => `color-mix(in srgb, ${color} ${pct}%, transparent)`
 const stop = e => e.stopPropagation()
 
 // ── veri ──────────────────────────────────────────────────────────────────────────────────────
@@ -333,24 +425,27 @@ async function post(path, body) {
 const enc = encodeURIComponent
 
 // ── rozet ─────────────────────────────────────────────────────────────────────────────────────
-function Chip({ card, mode, compact = false }) {
-  const tone = chipTone(card)
+function Chip({ card, mode, compact = false, settings }) {
+  const tone = chipTone(card, settings)
   const waiting = tone.attention
+  const text = badgeText(card, mode, settings)
+  const wide = text.length > 10
   return h('span', {
     style: {
-      display: 'inline-flex', alignItems: 'center', gap: 3, maxWidth: compact ? 96 : 200,
+      display: 'inline-flex', alignItems: 'center', gap: 3, maxWidth: compact ? (wide ? 150 : 96) : 220,
       padding: '0 6px', height: 16, borderRadius: 8, fontSize: 10.5, lineHeight: '16px',
       fontWeight: waiting ? 600 : 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
-      color: `var(${tone.varName})`,
-      background: tone.faint ? 'transparent' : tint(tone.varName, waiting ? 26 : 14),
-      border: `1px ${tone.faint ? 'dashed' : 'solid'} ${tint(tone.varName, tone.faint ? 60 : 45)}`,
+      // grup rengi (hex) temanın yazı rengiyle karışır: açık zeminde sarı/gri de okunur
+      color: tone.color.startsWith('#') ? `color-mix(in srgb, ${tone.color} 78%, var(--ui-text-primary))` : tone.color,
+      background: tone.faint ? 'transparent' : tintC(tone.color, waiting ? 26 : 14),
+      border: `1px ${tone.faint ? 'dashed' : 'solid'} ${tintC(tone.color, tone.faint ? 60 : 45)}`,
       opacity: tone.faint ? 0.7 : 1
     }
   },
   waiting ? h('span', { 'aria-hidden': true }, '●') : null,
   card?.stale ? h('span', { 'aria-hidden': true }, '⚠') : null,
   h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis' } },
-    card && !card.classified ? 'sınıflandırılmamış' : substateText(card, mode)))
+    text))
 }
 
 function OptionButton({ active, onClick, children, tone }) {
@@ -373,7 +468,9 @@ function Section({ title, children }) {
     h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 4 } }, children))
 }
 
-function CardMenu({ sessionId, card }) {
+// Rozet menüsü: yalnız aşama + alt durum. Etiketler (delegasyon/risk/doğrulama/iş türü) veride ve
+// kurallarda kalır; ajan session_classify ile yazar, menüde gösterilmez.
+export function CardMenu({ sessionId, card }) {
   const [error, setError] = useState('')
   const run = async (path, body) => {
     setError('')
@@ -393,31 +490,180 @@ function CardMenu({ sessionId, card }) {
       key: s, active: card?.substate === s, tone: chipTone({ classified: true, substate: s, stage: 'yapay-zekada' }).varName,
       onClick: () => run('/substate', { substate: s })
     }, SUBSTATE_TEXT.long[s]))),
-    ...Object.entries(LABELS).map(([key, def]) => h(Section, { key, title: def.title }, def.values.map(v => h(OptionButton, {
-      key: v, active: card?.[key] === v,
-      onClick: () => run('/labels', { [key]: card?.[key] === v ? null : v })
-    }, VALUE_TEXT[v])))),
     error ? h('div', { role: 'alert', style: { fontSize: 11.5, color: 'var(--ui-red)' } }, error) : null)
 }
 
-function Badge({ sessionId, card, mode, compact }) {
-  const [open, setOpen] = useState(false)
-  const { Popover, PopoverTrigger, PopoverContent, Tip } = sdk
+// ── rozet ipucu: üst satırlar + gruplu son işlemler ─────────────────────────────────────────────
+export function formatMs(ms) {
+  if (ms == null || !Number.isFinite(Number(ms))) return ''
+  const s = Number(ms) / 1000
+  if (s < 10) return `${s.toFixed(1).replace('.', ',')} sn`
+  if (s < 60) return `${Math.round(s)} sn`
+  const m = Math.floor(s / 60)
+  const rest = Math.round(s - m * 60)
+  if (m < 60) return rest ? `${m} dk ${rest} sn` : `${m} dk`
+  return formatDuration(s)
+}
+
+const delta = (a, r) => (a || r ? [a ? `+${a}` : '', r ? `−${r}` : ''].filter(Boolean).join(' ') : '')
+const mark = ok => (ok === true ? '✓' : ok === false ? '✗' : '')
+
+export function itemExtra(item) {
+  const r = item.result
+  return [
+    delta(item.added, item.removed),
+    r && r.total != null ? `${r.passed}/${r.total}` : '',
+    formatMs(item.ms),
+    mark(item.ok)
+  ].filter(Boolean).join(' · ')
+}
+
+export function groupStat(g) {
+  if (g.group === 'Düşünme') return formatMs(g.ms)
+  return [delta(g.added, g.removed), g.failed ? `✗${g.failed}` : ''].filter(Boolean).join(' · ')
+}
+
+export function testPill(t) {
+  const color = t.ok === false ? FAIL_COLOR : GROUP_COLOR.Test
+  if (t.ok == null && t.ms == null && t.total == null) return { text: 'test · …', color }
+  return { text: t.total != null ? `test · ${t.passed}/${t.total}` : `test · ${mark(t.ok) || '✓'}`, color }
+}
+
+export function agentPill(list) {
+  if (!list?.length) return null
+  const c = subagentCounts(list)
+  let text = `ajan · ${c.done}/${c.total}`
+  if (c.running) text += ` ⟳${c.running}`
+  if (c.failed) text += ` ✗${c.failed}`
+  return { text, color: c.failed ? FAIL_COLOR : GROUP_COLOR.Ajan }
+}
+
+// İpucu zemini temaya göre açık/koyu olabilir: metin rengi grubun tonuyla mevcut yazı renginin karışımı.
+function Pill({ color, children, dot = true }) {
+  return h('span', {
+    style: {
+      display: 'inline-flex', alignItems: 'center', gap: 3, height: 17, lineHeight: '17px', padding: '0 6px',
+      borderRadius: 9, fontSize: 10.5, fontWeight: 600, whiteSpace: 'nowrap',
+      color: `color-mix(in srgb, ${color} 72%, currentColor)`, background: tintC(color, 20), border: `1px solid ${tintC(color, 55)}`
+    }
+  }, dot ? h('span', { 'aria-hidden': true }, '●') : null, children)
+}
+
+const markColor = text => (text.endsWith('✗') ? FAIL_COLOR : text.endsWith('✓') ? 'var(--ui-green)' : undefined)
+
+const textStyle = group => (group === 'Düşünme'  // düşünme özeti kesilmesin: en çok 2 satır
+  ? { overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }
+  : { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' })
+
+// Zaman çizelgesi satırı: saat · grup adı (grubun renginde) · ne yapıldı · ek bilgi.
+function TimelineRow({ it }) {
+  const extra = itemExtra(it)
+  const color = groupColor(it.group)
+  return h('div', {
+    style: { display: 'grid', gridTemplateColumns: '38px 58px minmax(0, 1fr) auto', gap: 6, fontSize: 11.5 }
+  },
+  h('span', { style: { opacity: 0.72, fontVariantNumeric: 'tabular-nums' } }, clock(it.at)),
+  h('span', {
+    style: { fontSize: 10.5, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+      color: `color-mix(in srgb, ${color} 72%, currentColor)` }
+  }, it.group),
+  h('span', { title: it.text, style: textStyle(it.group) }, it.text),
+  h('span', { style: { fontSize: 11, fontVariantNumeric: 'tabular-nums', color: markColor(extra), opacity: markColor(extra) ? 1 : 0.72 } }, extra))
+}
+
+function ActivityGroups({ groups, subagents }) {
+  if (!groups?.total && !subagents?.length) return null
+  const tests = (groups?.tests || []).map(testPill)
+  const agent = agentPill(subagents)
+  const sum = [`${groups?.total || 0} işlem`, groups?.span ? formatMs(groups.span * 1000) : '', groups?.failed ? `✗${groups.failed}` : '']
+    .filter(Boolean).join(' · ')
+  const muted = { opacity: 0.72 }
+  const timeline = groups?.timeline
+  return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 3, marginTop: 4, paddingTop: 5, borderTop: '1px solid color-mix(in srgb, currentColor 18%, transparent)', minWidth: 300, maxWidth: 440 } },
+    h('div', { style: muted }, `Son işlemler · ${sum}`),
+    tests.length || agent ? h('div', { style: { display: 'flex', gap: 4, flexWrap: 'wrap', margin: '1px 0' } },
+      ...tests.map((t, i) => h(Pill, { key: `t${i}`, color: t.color }, t.text)),
+      groups?.tests_more ? h('span', { key: 'tm', style: muted }, `+${groups.tests_more}`) : null,
+      agent ? h(Pill, { key: 'a', color: agent.color }, agent.text) : null) : null,
+    // yeni sunucu: tek liste, zamana göre (yeniden eskiye); eski sunucu yanıtı için gruplu görünüm kalır
+    ...(Array.isArray(timeline) ? [
+      ...timeline.map((it, i) => h(TimelineRow, { key: i, it })),
+      groups.total > timeline.length ? h('div', { key: 'more', style: { fontSize: 11, ...muted } }, `+${groups.total - timeline.length} eski işlem`) : null
+    ] : (groups?.groups || []).map(g => h('div', { key: g.group, style: { display: 'flex', flexDirection: 'column', gap: 1, marginTop: 3 } },
+      h('div', { style: { display: 'flex', alignItems: 'center', gap: 6 } },
+        h(Pill, { color: groupColor(g.group), dot: false }, `${g.group} ${g.count}`),
+        groupStat(g) ? h('span', { style: { fontSize: 11, ...muted } }, groupStat(g)) : null),
+      ...g.items.map((it, i) => {
+        const extra = itemExtra(it)
+        return h('div', {
+          key: i, style: { display: 'grid', gridTemplateColumns: '38px minmax(0, 1fr) auto', gap: 6, paddingLeft: 8, fontSize: 11.5 }
+        },
+        h('span', { style: { ...muted, fontVariantNumeric: 'tabular-nums' } }, clock(it.at)),
+        h('span', { title: it.text, style: textStyle(g.group) }, it.text),
+        h('span', { style: { fontSize: 11, fontVariantNumeric: 'tabular-nums', color: markColor(extra), opacity: markColor(extra) ? 1 : 0.72 } }, extra))
+      }),
+      g.count > g.items.length ? h('div', { style: { paddingLeft: 8, fontSize: 11, ...muted } }, `+${g.count - g.items.length} daha`) : null))),
+    !Array.isArray(timeline) && groups?.hidden?.length ? h('div', { style: { fontSize: 11, marginTop: 3, ...muted } },
+      `+${groups.hidden.length} grup daha (${groups.hidden.map(x => `${x.group} ${x.count}`).join(' · ')})`) : null)
+}
+
+export function TipBody({ card, subagents = [], mode }) {
+  return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 2, fontSize: 11.5 } },
+    ...tooltipLines(card, mode).map((l, i) => h('div', { key: i }, l)),
+    card ? h(ActivityGroups, { groups: card.groups, subagents }) : null)
+}
+
+// Rozet paneli: fare üstüne gelince "ipucu" (geçmiş, kaydırılabilir), tıklayınca menü. Fare rozetten panele
+// geçerken panel kapanmaz; ikisinden de çıkınca kısa gecikmeyle kapanır.
+export const HOVER_OPEN_MS = 250
+export const HOVER_CLOSE_MS = 220
+export function nextBadgeMode(mode, event) {
+  if (event === 'click') return mode === 'menu' ? null : 'menu'
+  if (event === 'dismiss') return null
+  if (mode === 'menu') return mode  // menü açıkken hover değiştirmez
+  if (event === 'hover') return 'hover'
+  if (event === 'leave') return null
+  return mode
+}
+
+export const TIP_MAX_HEIGHT = 460
+
+function Badge({ sessionId, card, mode, compact, settings, subagents = [] }) {
+  const [panel, setPanel] = useState(null)  // null | 'hover' | 'menu'
+  const timer = useRef(null)
+  const { Popover, PopoverTrigger, PopoverContent } = sdk
+  const clear = () => { if (timer.current) { clearTimeout(timer.current); timer.current = null } }
+  const later = (event, ms) => { clear(); timer.current = setTimeout(() => setPanel(m => nextBadgeMode(m, event)), ms) }
+  useEffect(() => clear, [])
+  const hoverIn = () => { if (panel === 'hover') clear(); else if (panel !== 'menu') later('hover', HOVER_OPEN_MS) }
+  const hoverOut = () => { if (panel === 'menu') return; later('leave', HOVER_CLOSE_MS) }
   const trigger = h('button', {
     type: 'button',
     'aria-label': `session-board: ${card && !card.classified ? 'sınıflandırılmamış' : substateText(card, 'long')}`,
     style: { background: 'none', border: 0, padding: 0, cursor: 'pointer', display: 'inline-flex' },
-    onClick: e => { e.stopPropagation(); e.preventDefault(); setOpen(o => !o) },
+    onClick: e => { e.stopPropagation(); e.preventDefault(); clear(); setPanel(m => nextBadgeMode(m, 'click')) },
+    onPointerEnter: hoverIn, onPointerLeave: hoverOut,
     onPointerDown: stop, onMouseDown: stop, onDoubleClick: stop
-  }, h(Chip, { card, mode, compact }))
-  const tipLabel = h('div', { style: { display: 'flex', flexDirection: 'column', gap: 2, fontSize: 11.5 } },
-    tooltipLines(card, mode).map((l, i) => h('div', { key: i }, l)))
-  const withTip = Tip ? h(Tip, { label: tipLabel }, trigger) : trigger
-  if (!Popover) return withTip
+  }, h(Chip, { card, mode, compact, settings }))
+  if (!Popover) return trigger
+  const hover = panel === 'hover'
+  const body = hover
+    ? h('div', {
+      'data-sb-tip': '',
+      style: { maxHeight: TIP_MAX_HEIGHT, overflowY: 'auto', overscrollBehavior: 'contain', paddingRight: 4 }
+    }, h(TipBody, { card, subagents, mode }))
+    : h(CardMenu, { sessionId, card })
   return h('span', { onClick: stop, onPointerDown: stop, style: { display: 'inline-flex' } },
-    h(Popover, { open, onOpenChange: setOpen },
-      h(PopoverTrigger, { asChild: true }, h('span', { style: { display: 'inline-flex' } }, withTip)),
-      h(PopoverContent, { align: 'start', side: 'right', onClick: stop }, h(CardMenu, { sessionId, card }))))
+    h(Popover, { open: panel !== null, onOpenChange: o => { if (!o) { clear(); setPanel(null) } } },
+      h(PopoverTrigger, { asChild: true }, h('span', { style: { display: 'inline-flex' } }, trigger)),
+      h(PopoverContent, {
+        align: 'start', side: 'right', onClick: stop,
+        onPointerEnter: hover ? clear : undefined, onPointerLeave: hover ? hoverOut : undefined,
+        // hover paneli odağı sohbet kutusundan çalmasın
+        onOpenAutoFocus: hover ? e => e.preventDefault() : undefined,
+        onCloseAutoFocus: e => e.preventDefault(),
+        style: hover ? { width: 'auto', minWidth: 300, maxWidth: 460, fontSize: 11.5 } : undefined
+      }, body)))
 }
 
 function RowBadge({ sessionId }) {
@@ -427,8 +673,9 @@ function RowBadge({ sessionId }) {
   const ids = [sessionId, ...(q.data.idsByRoot?.[sessionId] || [])]
   const hit = ids.find(id => cards[id])
   const card = hit ? cards[hit] : null
-  const badge = h(Badge, { sessionId, card, mode: q.data.settings?.badge_text || 'short', compact: true })
-  const running = subagentCounts(subagentsOf(q.data, ids)).running
+  const subagents = subagentsOf(q.data, ids)
+  const badge = h(Badge, { sessionId, card, mode: q.data.settings?.badge_text || 'short', compact: true, settings: q.data.settings, subagents })
+  const running = subagentCounts(subagents).running
   if (!running) return badge
   return h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 3 } }, badge,
     h('span', {
@@ -502,7 +749,22 @@ function SubagentList({ list, now }) {
   }, open ? 'daha az' : `+${hidden} daha`) : null)
 }
 
-function KanbanCard({ item, mode, rejected, onDragStart, now }) {
+function ActivityLines({ card, now }) {
+  if (!card) return null
+  const line = { fontSize: 10.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }
+  const a = card.activity
+  const p = planProgress(card.plan)
+  const summary = turnSummary(card, now)
+  return h(Fragment, null,
+    a ? h('div', { style: { ...line, color: a.active ? 'var(--ui-text-primary)' : 'var(--ui-text-tertiary)' } },
+      a.active ? activityLabel(a, 'long') : `son: ${activityLabel(a, 'long')} · ${ago(now - (a.at || now))}`) : null,
+    p.total ? h('div', { style: { ...line, color: 'var(--ui-text-secondary)' } },
+      h('span', { style: { letterSpacing: 1 } }, `Plan ${planSymbols(card.plan)}`),
+      p.done === p.total ? `  tamam ${p.done}/${p.total}` : `  ${p.done}/${p.total} · ${p.current}`) : null,
+    summary ? h('div', { style: { ...line, color: 'var(--ui-text-tertiary)' } }, summary) : null)
+}
+
+function KanbanCard({ item, mode, rejected, onDragStart, now, settings }) {
   const c = item.card
   const labelBadges = c ? Object.keys(LABELS).filter(k => c[k]).map(k => h('span', {
     key: k, title: LABELS[k].title,
@@ -534,7 +796,7 @@ function KanbanCard({ item, mode, rejected, onDragStart, now }) {
     style: { fontSize: 12.5, fontWeight: 500, color: 'var(--ui-text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }
   }, item.title),
   h('div', { style: { display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' } },
-    h(Badge, { sessionId: item.id, card: c, mode }), ...labelBadges),
+    h(Badge, { sessionId: item.id, card: c, mode, settings, subagents: item.subagents }), ...labelBadges),
   h('div', { style: { display: 'flex', gap: 8, fontSize: 10.5, color: 'var(--ui-text-tertiary)', flexWrap: 'wrap' } },
     c?.model_tool || item.meta?.model ? h('span', { title: 'Model · son araç' }, c?.model_tool || item.meta.model) : null,
     c ? h('span', null, `tur ${c.rounds ?? 0}`) : null,
@@ -542,6 +804,7 @@ function KanbanCard({ item, mode, rejected, onDragStart, now }) {
     item.archived ? h('span', null, 'arşivli') : null),
   c?.stale ? h('div', { style: { fontSize: 10.5, color: 'var(--ui-orange)' } }, '⚠ 15 dk+ okundu, yazılmadı') : null,
   c?.needs_rewrite ? h('div', { style: { fontSize: 10.5, color: 'var(--ui-orange)' } }, `⚠ ${c.note || 'kriter yeniden yazılmalı'}`) : null,
+  h(ActivityLines, { card: c, now: now ?? Date.now() / 1000 }),
   h(SubagentList, { list: item.subagents, now: now ?? Date.now() / 1000 }))
 }
 
@@ -653,7 +916,7 @@ function BoardPage() {
           background: dragOver === cellId ? tint('--ui-accent', 10) : tint('--ui-text-quaternary', 5)
         }
       }, lane.items.filter(i => stageOf(i) === stage).map(item => h(KanbanCard, {
-        key: item.id, item, mode, rejected: rejected[item.id], onDragStart, now: q.data?.now
+        key: item.id, item, mode, rejected: rejected[item.id], onDragStart, now: q.data?.now, settings
       })))
     }))))
 
@@ -703,7 +966,8 @@ function SettingsPage() {
           wip_limit_review: Number(draft.wip_limit_review), stale_minutes: Number(draft.stale_minutes),
           read_tools: textToList(draft.read_tools), write_tools: textToList(draft.write_tools),
           test_patterns: String(draft.test_patterns).split('\n').map(s => s.trim()).filter(Boolean),
-          default_grouping: draft.default_grouping, badge_text: draft.badge_text
+          default_grouping: draft.default_grouping, badge_text: draft.badge_text,
+          badge_activity: draft.badge_activity !== false
         }
       })
       setStatus('Kaydedildi.')
@@ -728,7 +992,15 @@ function SettingsPage() {
     h(Field, { label: 'Test / doğrulama komut desenleri', hint: 'Satır başına bir düzenli ifade; terminal komutuyla eşleşir.' },
       h('textarea', { rows: 5, value: draft.test_patterns, onChange: e => set('test_patterns', e.target.value), style: { ...inputStyle, fontFamily: 'var(--font-mono, monospace)' } })),
     h(Field, { label: 'Varsayılan gruplama' }, seg('default_grouping', GROUPINGS)),
-    h(Field, { label: 'Rozet metni' }, seg('badge_text', [{ id: 'short', label: 'Kısa' }, { id: 'long', label: 'Uzun' }])),
+    h(Field, { label: 'Rozet metni', hint: 'Uzun: anlık işte dosya / hedef de yazılır ("test yazıyor: test_api.py").' },
+      seg('badge_text', [{ id: 'short', label: 'Kısa' }, { id: 'long', label: 'Uzun' }])),
+    h(Field, { label: 'Rozette anlık iş', hint: 'Ajan çalışırken alt durum yerine ne yaptığını gösterir; bekleme ve inceleme durumları önde kalır.' },
+      sdk.SegmentedControl
+        ? h(sdk.SegmentedControl, {
+          options: [{ id: 'on', label: 'Açık' }, { id: 'off', label: 'Kapalı' }],
+          value: draft.badge_activity === false ? 'off' : 'on', onChange: v => set('badge_activity', v === 'on'), sizing: 'content'
+        })
+        : h('input', { type: 'checkbox', checked: draft.badge_activity !== false, onChange: e => set('badge_activity', e.target.checked) })),
     h('div', { style: { display: 'flex', alignItems: 'center', gap: 10 } },
       sdk.Button ? h(sdk.Button, { onClick: save, size: 'sm' }, 'Kaydet') : h('button', { type: 'button', onClick: save }, 'Kaydet'),
       status ? h('span', { style: { fontSize: 12, color: status.startsWith('Hata') ? 'var(--ui-red)' : 'var(--ui-text-tertiary)' } }, status) : null))

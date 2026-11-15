@@ -30,6 +30,13 @@ def make_state_db(path):
         ("s2", "İkinci", "gpt", "/tmp/notlar", None, 0, 2.0),
         ("old", "Arşivli", "claude", "/tmp", None, 1, 0.5),
     ])
+    conn.execute("CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT, "
+                 "timestamp REAL, reasoning TEXT, reasoning_content TEXT)")
+    conn.executemany("INSERT INTO messages (session_id, role, timestamp, reasoning) VALUES (?,?,?,?)", [
+        ("s1", "assistant", 103.0, "Checking whether the tooltip can stay open. More text."),
+        ("s1", "assistant", 110.0, None),
+        ("s1-alias", "assistant", 205.0, "Working out the API key api_key=abc123 handling."),
+    ])
     conn.commit()
     conn.close()
 
@@ -111,6 +118,54 @@ class Api(ApiBase):
         self.assertEqual(r.status_code, 422)
         self.assertEqual(self.client.get("/api/plugins/session-board/settings").json()["settings"]["wip_limit_review"], 4)
 
+    def test_badge_activity_setting_is_bool(self):
+        get = lambda: self.client.get("/api/plugins/session-board/settings").json()["settings"]  # noqa: E731
+        self.assertIs(get()["badge_activity"], True)
+        r = self.client.put("/api/plugins/session-board/settings", json={"badge_activity": False})
+        self.assertIs(r.json()["settings"]["badge_activity"], False)
+        r = self.client.put("/api/plugins/session-board/settings", json={"badge_activity": "x"})
+        self.assertEqual(r.status_code, 422)
+
+    def test_board_card_has_activity_plan_turn_and_log(self):
+        self.store.ensure("s1")
+        self.store.update("s1", activity={"kind": "edit", "verb": "test yazıyor", "target": "a.py", "active": True,
+                                          "at": 5.0}, plan=[{"id": "1", "content": "x", "status": "pending"}])
+        self.store.set_turn("s1", files=["a.py"], tool_count=2, started_at=1.0)
+        for i in range(10):
+            self.store.log_activity("s1", {"kind": "read", "verb": "okuyor", "target": f"f{i}.py", "at": float(i)})
+        card = self.post("/board", {"ids": ["s1"]}).json()["cards"]["s1"]
+        self.assertEqual(card["activity"]["verb"], "test yazıyor")
+        self.assertEqual(card["plan"][0]["status"], "pending")
+        self.assertEqual((card["turn"]["file_count"], card["turn"]["tool_count"], card["turn"]["started_at"]),
+                         (1, 2, 1.0))
+        self.assertNotIn("files", card["turn"])  # tam yollar ön yüze gitmez
+        self.assertNotIn("log", card)  # düz liste yerine grup özeti
+        okuma = card["groups"]["groups"][0]
+        self.assertEqual((card["groups"]["total"], okuma["group"], okuma["count"]), (10, "Okuma", 10))
+        self.assertEqual([i["text"] for i in okuma["items"]], [f"f{i}.py" for i in range(9, -1, -1)])  # tüm geçmiş (kaydırılır)
+
+    def test_board_think_rows_get_reasoning_snippet(self):
+        self.store.ensure("s1")
+        self.store.add_alias("s1-alias", "s1")
+        for at, ms in ((100.0, 3000), (108.0, 2000), (200.0, 5000), (300.0, 1000)):
+            self.store.log_activity("s1", {"kind": "think", "verb": "düşündü", "target": "", "at": at, "ms": ms,
+                                           "group": "Düşünme"})
+        g = self.post("/board", {"ids": ["s1"]}).json()["cards"]["s1"]["groups"]
+        texts = [i["text"] for i in g["groups"][0]["items"]]
+        self.assertEqual(texts[3], "Checking whether the tooltip can stay open.")
+        self.assertEqual(texts[2], "düşündü")  # mesajda düşünme metni yok
+        self.assertNotIn("abc123", texts[1])
+        self.assertTrue(texts[1].startswith("Working out the API"), texts[1])
+        self.assertEqual(texts[0], "düşündü")  # eşleşen mesaj yok
+
+    def test_board_groups_cover_last_50(self):
+        self.store.ensure("s1")
+        for i in range(60):
+            self.store.log_activity("s1", {"kind": "edit", "verb": "kod yazıyor", "target": f"f{i}.py", "at": float(i),
+                                           "group": "Kod", "added": 1, "removed": 0, "ok": True, "ms": 5})
+        g = self.post("/board", {"ids": ["s1"]}).json()["cards"]["s1"]["groups"]
+        self.assertEqual((g["total"], g["groups"][0]["added"], g["failed"]), (50, 50, 0))
+
     def test_missing_state_db_degrades(self):
         self.api.state_db_path = lambda: Path("/nonexistent/state.db")
         self.store.ensure("s1")
@@ -127,7 +182,7 @@ def add_children(path, children, messages=()):
     conn.execute("ALTER TABLE sessions ADD COLUMN ended_at REAL")
     conn.execute("ALTER TABLE sessions ADD COLUMN model_config TEXT")
     conn.execute("ALTER TABLE sessions ADD COLUMN end_reason TEXT")
-    conn.execute("CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT)")
+    conn.execute("CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT)")
     conn.executemany("INSERT INTO sessions (id, parent_session_id, title, started_at, ended_at, model_config) "
                      "VALUES (?,?,?,?,?,?)", children)
     conn.executemany("INSERT INTO messages (session_id, role, content) VALUES (?,?,?)", messages)

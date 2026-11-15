@@ -38,6 +38,7 @@ def core(name: str):
 rules = core("rules")
 runtime = core("runtime")
 backfill = core("backfill")
+activity = core("activity")
 router = APIRouter()
 
 
@@ -91,9 +92,54 @@ def _subagents(store, ids: list[str]) -> dict[str, list[dict]]:
     return store.subagents_for(ids)
 
 
-def _decorate(card: dict, settings: dict, now: float) -> dict:
+def _open_state_ro():
+    path = state_db_path()
+    if not path.exists():
+        return None
+    try:
+        return sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=2)
+    except sqlite3.Error:
+        return None
+
+
+def _attach_thoughts(store, sid: str, entries: list[dict], state) -> list[dict]:
+    """Düşünme satırlarına ne düşünüldüğünün kısa özeti: aynı oturumun (ve sıkıştırma takma adlarının) model
+    mesajındaki düşünme metni, mesaj zamanı düşünme aralığının sonuna düşer. Salt okunur; hata olursa olduğu gibi."""
+    thinks = [e for e in entries if e.get("kind") == "think" and not e.get("target") and e.get("at") is not None]
+    if not thinks or state is None:
+        return entries
+    ends = [float(e["at"]) + float(e.get("ms") or 0) / 1000 for e in thinks]
+    lo, hi = min(float(e["at"]) for e in thinks), max(ends) + 2
+    ids = [sid] + store.aliases_of(sid)
+    marks = ",".join("?" * len(ids))
+    try:
+        rows = state.execute(
+            f"SELECT timestamp, substr(coalesce(nullif(reasoning, ''), reasoning_content, ''), 1, 600) FROM messages "
+            f"WHERE session_id IN ({marks}) AND role = 'assistant' AND timestamp BETWEEN ? AND ? ORDER BY timestamp",
+            (*ids, lo, hi)).fetchall()
+    except sqlite3.Error:
+        return entries
+    for e, end in zip(thinks, ends):
+        for ts, text in rows:
+            if float(e["at"]) <= float(ts or 0) <= end + 2:
+                snippet = activity.thought_snippet(text)
+                if snippet:
+                    e["target"] = snippet
+                break
+    return entries
+
+
+def _decorate(card: dict, settings: dict, now: float, state=None) -> dict:
+    store = runtime.get_store()
+    turn = store.turn(card["session_id"])
     return {
         **card,
+        # tam dosya yolları ön yüze gitmez; yalnız sayı
+        "turn": {"file_count": len(turn["files"]), **{k: turn[k] for k in ("tool_count", "last_test", "started_at",
+                                                                          "ended_at")}},
+        # rozet ipucu: son işlemler gruplu (düz liste değil); store sınırı kadar (50) kayıt özetlenir
+        "groups": activity.summarize(_attach_thoughts(store, card["session_id"],
+                                                      store.activity_log(card["session_id"], 50), state)),
         "classified": rules.is_classified(card),
         "stale": rules.is_stale(card, now=now, minutes=settings["stale_minutes"]),
         "time_in_state": max(0.0, now - float(card.get("substate_changed_at") or now)),
@@ -118,7 +164,12 @@ async def board(body: dict = Body(default={})) -> dict[str, Any]:
     settings = store.settings()
     now = time.time()
     ids = [str(i) for i in (body.get("ids") or []) if i][:2000]
-    cards = {raw: _decorate(card, settings, now) for raw, card in store.cards_for(ids).items()}
+    state = _open_state_ro()
+    try:
+        cards = {raw: _decorate(card, settings, now, state) for raw, card in store.cards_for(ids).items()}
+    finally:
+        if state is not None:
+            state.close()
     archived: list[dict] = []
     if body.get("include_archived"):
         all_cards = {c["session_id"]: c for c in store.all_cards()}

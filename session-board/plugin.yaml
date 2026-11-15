@@ -24,3 +24,6 @@ provides_hooks:
   - post_compaction
   - subagent_start
   - subagent_stop
+  - pre_api_request
+  - post_api_request
+  - agent_loop_stopped

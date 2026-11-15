@@ -74,6 +74,7 @@ class Register(unittest.TestCase):
         self.assertIn("session_define", text)
         self.assertIn("ilk yanıt", text.lower())
         self.assertLessEqual(len(text), 600)
+        self.assertIn("todo_list", text)
 
 
 if __name__ == "__main__":

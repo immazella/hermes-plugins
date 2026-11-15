@@ -7,14 +7,36 @@ her adaptör kendi hatasını yutup ``None`` döndürür. Yalnız ``pre_llm_call
 from __future__ import annotations
 
 import logging
-from typing import Callable
+from typing import Callable, Optional
 
 from .deriver import Deriver
 
 log = logging.getLogger("session-board")
 
 
-def make_hooks(get_deriver: Callable[[], Deriver]) -> dict[str, Callable[..., None]]:
+def state_db_session_for_key(session_key: str) -> Optional[str]:
+    """agent_loop_stopped yalnız session_key verir; state.db'den (salt okunur) en yeni oturum kimliği."""
+    if not session_key:
+        return None
+    try:
+        import sqlite3
+
+        from hermes_constants import get_hermes_home
+        path = get_hermes_home() / "state.db"
+        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=1)
+        try:
+            row = conn.execute("SELECT id FROM sessions WHERE session_key = ? ORDER BY started_at DESC LIMIT 1",
+                               (session_key,)).fetchone()
+        finally:
+            conn.close()
+        return row[0] if row else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def make_hooks(get_deriver: Callable[[], Deriver],
+               resolve_session_key: Callable[[str], Optional[str]] = state_db_session_for_key,
+               ) -> dict[str, Callable[..., None]]:
     def safe(fn):
         def wrapper(**kw):  # functools.wraps değil: imza **kwargs olarak görünmeli (plugins doctor)
             try:
@@ -28,8 +50,21 @@ def make_hooks(get_deriver: Callable[[], Deriver]) -> dict[str, Callable[..., No
     def sid(kw) -> str:
         return kw.get("session_id") or kw.get("task_id") or ""
 
+    # Canlı tur kimliği: pre_llm_call yalnız gerçek turda gelir. Hermes'in arka plan inceleme çatalı aynı
+    # session_id'yi farklı turn_id ile kullanır ve pre_llm_call tetiklemez; onun olayları rozeti "düşünüyor"da
+    # bırakmasın, günlüğe hayalet satır yazmasın. Tur bilinmiyorsa (eklenti tur ortasında yüklendi) olay geçer.
+    live_turns: dict[str, str] = {}
+
+    def foreign(kw) -> bool:
+        turn = str(kw.get("turn_id") or "")
+        live = live_turns.get(sid(kw))
+        return bool(turn and live and turn != live)
+
     @safe
     def pre_llm_call(d, kw):
+        if kw.get("turn_id") and sid(kw):
+            live_turns[sid(kw)] = str(kw["turn_id"])
+            d.on_review_end(sid(kw))  # yeni canlı tur süren arka plan incelemesini keser
         # Tek bağlam döndüren kanca: sınıflandırılmamış oturumda ana ajana kısa hatırlatma (kullanıcı
         # mesajına eklenir, sistem istemi değişmez → önbellek güvenli).
         text = d.on_user_message(sid(kw), parent_session_id=kw.get("parent_session_id"), model=kw.get("model"))
@@ -37,21 +72,54 @@ def make_hooks(get_deriver: Callable[[], Deriver]) -> dict[str, Callable[..., No
 
     @safe
     def pre_tool_call(d, kw):
-        d.on_tool_start(sid(kw), kw.get("tool_name") or "", kw.get("args") or {})
+        if foreign(kw):  # arka plan hafıza/skill incelemesi: Hafıza grubunda, alt duruma dokunmadan
+            d.on_review_tool_start(sid(kw), kw.get("tool_name") or "", kw.get("args") or {},
+                                   tool_call_id=kw.get("tool_call_id"))
+            return
+        d.on_tool_start(sid(kw), kw.get("tool_name") or "", kw.get("args") or {}, tool_call_id=kw.get("tool_call_id"))
 
     @safe
     def post_tool_call(d, kw):
+        if foreign(kw):
+            d.on_review_tool_end(sid(kw), kw.get("tool_name") or "", kw.get("args") or {}, kw.get("result"),
+                                 status=kw.get("status"), tool_call_id=kw.get("tool_call_id"),
+                                 duration_ms=kw.get("duration_ms"))
+            return
         d.on_tool_end(sid(kw), kw.get("tool_name") or "", kw.get("args") or {}, kw.get("result"),
-                      status=kw.get("status"), error_message=kw.get("error_message"))
+                      status=kw.get("status"), error_message=kw.get("error_message"),
+                      tool_call_id=kw.get("tool_call_id"), duration_ms=kw.get("duration_ms"))
 
     @safe
     def on_stream_delta(d, kw):
-        if kw.get("kind") == "text" and str(kw.get("delta") or "").strip():
+        if not str(kw.get("delta") or "").strip() or foreign(kw):
+            return
+        if kw.get("kind") == "text":
             d.on_text(sid(kw))
+        elif kw.get("kind") == "reasoning":
+            d.on_reasoning(sid(kw))
+
+    @safe
+    def pre_api_request(d, kw):
+        if foreign(kw):
+            d.on_review_start(sid(kw))
+            return
+        d.on_thinking(sid(kw))
+
+    @safe
+    def post_api_request(d, kw):
+        # Arka plan incelemesinin bitiş kancası yok: araç çağrısı içermeyen model yanıtı son adımdır.
+        if foreign(kw) and str(kw.get("finish_reason") or "") not in ("tool_calls", "tool_use", "function_call"):
+            d.on_review_end(sid(kw))
+
+    @safe
+    def agent_loop_stopped(d, kw):
+        session_id = kw.get("session_id") or resolve_session_key(str(kw.get("session_key") or ""))
+        if session_id:
+            d.on_loop_stopped(session_id)
 
     @safe
     def on_interim_message(d, kw):
-        if str(kw.get("text") or "").strip():
+        if str(kw.get("text") or "").strip() and not foreign(kw):
             d.on_text(sid(kw))
 
     @safe
@@ -64,10 +132,14 @@ def make_hooks(get_deriver: Callable[[], Deriver]) -> dict[str, Callable[..., No
 
     @safe
     def api_request_error(d, kw):
+        if foreign(kw):
+            return
         d.on_api_error(sid(kw), kw.get("status_code"))
 
     @safe
     def post_llm_call(d, kw):
+        if foreign(kw):
+            return
         d.on_turn_end(sid(kw))
 
     @safe
@@ -92,6 +164,9 @@ def make_hooks(get_deriver: Callable[[], Deriver]) -> dict[str, Callable[..., No
         "pre_tool_call": pre_tool_call,
         "post_tool_call": post_tool_call,
         "on_stream_delta": on_stream_delta,
+        "pre_api_request": pre_api_request,
+        "post_api_request": post_api_request,
+        "agent_loop_stopped": agent_loop_stopped,
         "on_interim_message": on_interim_message,
         "on_human_input_request": on_human_input_request,
         "on_human_input_resolved": on_human_input_resolved,

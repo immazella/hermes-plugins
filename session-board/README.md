@@ -4,7 +4,9 @@
 > `fikir → tanimli → yapay-zekada → incelemede → duzeltmede → bitti` (idea → defined → with the AI → in review → fixing → done)
 > and set a sub-state such as "reading", "writing", "written, not tested" or "waiting for approval". A badge shows that state
 > on every sidebar row. Labels (delegation, risk, verification, work type) and a few rules decide what the card may skip.
-> Subagents are listed inside their parent card. The UI is Turkish; the rest of this file is the Turkish reference.
+> Subagents are listed inside their parent card. Hovering a badge opens a scrollable panel with the session's last 50
+> actions in time order, each tagged with one of 17 colour-coded groups (read, code, test, git, thinking, memory, …),
+> plus duration, ✓/✗ and line delta. The UI is Turkish; the rest of this file is the Turkish reference.
 >
 > Install: `hermes plugins install immazella/hermes-plugins/session-board --enable` → restart the gateway →
 > **Capabilities → Plugins → Rescan** → turn on **Session Board**.
@@ -17,7 +19,7 @@
 
 | | |
 |---|---|
-| **Oturum satırı rozeti, üzerine gelince.** Aşama, alt durum, etiketler, tur sayısı ve durumda geçen süre. ![rozet ipucu](docs/screenshots/badge-tooltip.png) | **Rozete tıklayınca.** Aşama, alt durum ve dört etiket tek menüden değişir. Kurala aykırı seçim reddedilir. ![rozet menüsü](docs/screenshots/badge-menu.png) |
+| **Rozetin üzerine gelince.** Durum satırları ve son işlemler: zaman sırasında, renkli grup adı, hedef, satır farkı, süre, ✓/✗; test sonuçları hap olarak. Fare panele geçince açık kalır, kaydırılır. ![rozet paneli](docs/screenshots/badge-tooltip.png) | **Rozete tıklayınca.** Aşama ve alt durum tek menüden değişir. Kurala aykırı seçim reddedilir. ![rozet menüsü](docs/screenshots/badge-menu.png) |
 | **Risk kulvarları.** "Grupla" ile iş türü / delegasyon / risk / proje kulvarları. ![risk gruplama](docs/screenshots/group-risk.png) | **Beni bekleyenler.** Yalnız onay bekleyen, bilgi bekleyen ve incelenmemiş kartlar. ![beni bekleyenler](docs/screenshots/waiting-on-me.png) |
 | **Alt ajanlar.** `Alt ajanlar 2/4 · ⟳1 · ✗1` özeti, satır başına durum, görev ve süre. İç içe alt ajan girintili gösterilir. ![alt ajanlar](docs/screenshots/subagents.png) | **Ayarlar** (Settings → Plugins → Session Board). WIP limiti, süre eşiği, araç listeleri, test desenleri, varsayılan gruplama, rozet metni. ![ayarlar](docs/screenshots/settings.png) |
 
@@ -27,8 +29,9 @@ Hermes Desktop için oturum Kanban'ı. Birim **oturumdur** (sohbet). İki yüzey
 
 1. **Oturum satırı rozeti:** sol kenar çubuğundaki her oturum satırında alt durum çipi. Rengi aşamadan
    gelir; onay, bilgi ya da erişim bekleyen oturumlar sarı/kırmızı ve kalın gösterilir. Durum renk
-   olmadan, metinden de okunur. Üzerine gelince aşama, etiketler, tur sayısı ve durumda geçen süre
-   görünür. Tıklayınca aşama, alt durum ve etiketleri değiştiren bir menü açılır.
+   olmadan, metinden de okunur. Model çalışırken rozet anlık işi yazar ("test yazıyor · 2/4") ve o işin
+   grup rengini alır. Üzerine gelince son işlemler paneli açılır (aşağıda). Tıklayınca aşama ve alt
+   durumu değiştiren bir menü açılır.
 2. **Kanban sayfası:** sol menüde `Kanban` satırı açar (rota `/session-board`). Altı aşama kolonu,
    gruplama kulvarları (yok / iş türü / delegasyon / risk / proje), filtreler, "Beni bekleyenler" hazır
    filtresi ve sürükle-bırak vardır. Kuralları ihlal eden bırakma reddedilir ve nedeni kartın üstünde
@@ -48,6 +51,26 @@ Sınıflandırmayı ana ajan yapar; ayrı bir model çağrısı yoktur.
   da çalışır. En çok 3 tur gösterilir (`classify_nudges`); sınıflandırma yapılınca hemen kesilir. Alt
   ajan oturumlarına eklenmez.
 - Ajanın ya da kullanıcının koyduğu etiketi hiçbir otomatik süreç değiştirmez.
+
+### Son işlemler paneli
+
+Rozetin üzerine gelince açılan panel; fare panele geçince kapanmaz, en çok 460 px yüksekliğindedir ve
+kaydırılır. Kanban kartı değişmez, ayrıntı yalnız bu paneldedir.
+
+- Üstte aşama, etiketler, tur, anlık iş ve tek satırlık plan (`Plan 6/8 · şu anki adım`).
+- Altında oturumun son 50 işlemi zaman sırasında. Her satır: saat, renkli grup adı, hedef (dosya adı ya da
+  komutun ilk iki kelimesi), satır farkı (`+12 −9`), süre ve ✓/✗. Test koşuları ve alt ajanlar ayrıca hap olarak
+  (`● test · 21/21`, `● ajan · 1/3 ⟳2`).
+- 17 tek kelimelik grup: Okuma, Kod, Sınama (test dosyası yazma), Test (test koşusu), Belge, Git (bakış),
+  Commit (değişiklik + push/pull), Derleme, Çalıştırma, Web, Görsel, Düşünme, Plan, Soru, Ajan, Hafıza, Diğer.
+- **Düşünme:** her model çağrısının süresi; satırda modelin düşünme metninin ilk cümlesi (`state.db`'den salt
+  okunur, ≤90 karakter, gizli görünen kelimeler maskeli). Metin modelin dilindedir.
+- **Hafıza:** vault / memory / skill yazımı ve Hermes'in arka plan hafıza/skill incelemesi. İnceleme aynı
+  `session_id` ile ayrı bir `turn_id`'de çalışır; rozeti "hafıza inceliyor" yapar, alt durumu ve tur sayaçlarını
+  değiştirmez, bitince `hafıza incelemesi · süre` satırı yazılır.
+- Gizlilik: komuttan en çok ilk iki kelime, dosyadan yalnız ad; heredoc gövdesi, tırnak içi metin ve `\` devam
+  satırları komut sayılmaz; `token`/`key`/`password` benzeri kelimeler ve ardındaki değer yazılmaz. Dosya
+  içeriği saklanmaz, satır farkı yalnız sayıdır.
 
 ### Alt ajanlar
 
@@ -130,7 +153,7 @@ dostu, oturum boyunca sabit).
 | Kanban sayfası "404" ya da boş | REST arka ucu yüklenmemiş: `hermes plugins enable session-board` ve gateway restart. |
 | Sol menüde Kanban yok, rozetler yok | Masaüstü yarısı kapalı: Capabilities → Plugins → Rescan → Session Board anahtarı. |
 | Kartlar hareket etmiyor | Kancalar gateway başlangıcında yüklenir; etkinleştirmeden sonra restart gerekir. Kartı elle değiştirdiysen (`manual_override`) bir sonraki kullanıcı mesajına kadar kancalar dokunmaz. |
-| Eski oturumlar "sınıflandırılmamış" | Normal. Rozet menüsünden etiketle ya da oturumda ajanın `session_classify` çağırmasını bekle (en çok 3 tur hatırlatılır). |
+| Eski oturumlar "sınıflandırılmamış" | Normal. Oturumda ajanın `session_classify` çağırmasını bekle (en çok 3 tur hatırlatılır). |
 | Sürükle-bırak reddedildi | Kart üstündeki kırmızı metin hangi kuralın engellediğini söyler (ör. yüksek riskli kart incelemeyi atlayamaz). |
 
 ## Durum modeli
@@ -179,7 +202,7 @@ Alt ajan oturumları (`parent_session_id` dolu ve alias yok) kart açmaz.
 
 | Yöntem | Yol | Gövde |
 |---|---|---|
-| POST | `/board` | `{ids: [...], include_archived?: bool}` → kartlar, üst veri, arşivliler, ayarlar, `subagents: {id: [satır]}` |
+| POST | `/board` | `{ids: [...], include_archived?: bool}` → kartlar (her kartta `groups` / `timeline`: son işlemler özeti), üst veri, arşivliler, ayarlar, `subagents: {id: [satır]}` |
 | POST | `/cards/{id}/stage` | `{stage}`; kural ihlalinde 409 `{detail}` |
 | POST | `/cards/{id}/substate` | `{substate}` |
 | POST | `/cards/{id}/labels` | `{delegation?, risk?, verification?, work_type?}` (`null` temizler) |

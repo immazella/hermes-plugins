@@ -203,7 +203,7 @@ class HookSubagents(unittest.TestCase):
         self.hooks["pre_tool_call"](session_id="c1", tool_name="terminal", args={"command": "ls"})
         self.assertIsNone(self.store.get("c1"))
         self.assertEqual(self.store.get("p1")["substate"], "yazildi-incelenmedi")
-        self.assertEqual(self.store.subagents_for(["p1"])["p1"][0]["last_tool"], "terminal")
+        self.assertEqual(self.store.subagents_for(["p1"])["p1"][0]["last_tool"], "komut: ls")
 
 
 if __name__ == "__main__":
