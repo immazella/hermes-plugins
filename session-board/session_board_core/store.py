@@ -1,7 +1,10 @@
-"""SQLite deposu — tek doğruluk kaynağı. Oturum içeriği tutulmaz; yalnızca kimlik + üst veri.
+"""SQLite store — the single source of truth. No session content is kept; only identity + metadata.
 
-Kart anahtarı oturumun durable lineage köküdür; sıkıştırmanın ürettiği yeni id'ler ``aliases`` ile köke
-bağlanır. Tüm aşama/alt durum değişiklikleri ``set_state`` üzerinden geçer (kurallar tek yerde).
+The card key is the session's durable lineage root; new ids produced by compaction are linked to the root via
+``aliases``. Every stage/substate change goes through ``set_state`` (rules live in one place).
+
+Stage / substate / label values are Turkish stored identifiers (see ``rules``); they are data keys, translated only
+in the desktop UI.
 """
 
 from __future__ import annotations
@@ -32,12 +35,14 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     ],
     "default_grouping": "none",
     "badge_text": "short",
-    "badge_activity": True,  # rozette ajan çalışırken anlık iş ("test yazıyor") gösterilsin
+    "badge_activity": True,  # show the live action (e.g. "test yazıyor") on the badge while the agent works
+    "language": "auto",  # UI language: auto (follow the Hermes Desktop locale) | tr | en
 }
 
 _SETTING_CHOICES = {
     "default_grouping": ("none", "work_type", "delegation", "risk", "project"),
     "badge_text": ("short", "long"),
+    "language": ("auto", "tr", "en"),
 }
 
 _CARD_COLUMNS = (
@@ -45,7 +50,7 @@ _CARD_COLUMNS = (
     "acceptance_criteria", "context_refs", "model_tool", "rounds", "substate_changed_at",
     "manual_override", "needs_rewrite", "note", "created_at", "updated_at", "classify_nudges", "activity", "plan",
 )
-_JSON_CARD_COLUMNS = ("activity", "plan")  # gösterim: {kind, verb, target, active, at, result?} / [{id, content, status}]
+_JSON_CARD_COLUMNS = ("activity", "plan")  # display: {kind, verb, target, active, at, result?} / [{id, content, status}]
 _BOOL_COLUMNS = ("manual_override", "needs_rewrite")
 _TURN_COLUMNS = ("saw_read", "saw_write", "saw_test", "tests_passed", "text_seen", "waiting",
                  "files", "tool_count", "last_test", "started_at", "ended_at")
@@ -79,10 +84,10 @@ CREATE TABLE IF NOT EXISTS turns (
     text_seen INTEGER NOT NULL DEFAULT 0,
     waiting TEXT NOT NULL DEFAULT '{}'
 );
--- classify_nudges: sınıflandırma hatırlatması kaç turda enjekte edildi (en çok rules.CLASSIFY_NUDGE_LIMIT)
+-- classify_nudges: in how many turns the classification reminder was injected (at most rules.CLASSIFY_NUDGE_LIMIT)
 CREATE TABLE IF NOT EXISTS aliases (alias_id TEXT PRIMARY KEY, root_id TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
--- Alt ajanlar: kart açmaz; root_id = en üstteki ana oturumun lineage kökü.
+-- Subagents: never open a card; root_id = lineage root of the top-level parent session.
 CREATE TABLE IF NOT EXISTS subagents (
     child_session_id TEXT PRIMARY KEY,
     root_id TEXT NOT NULL,
@@ -103,7 +108,7 @@ CREATE TABLE IF NOT EXISTS activity_log (
 );
 CREATE INDEX IF NOT EXISTS activity_log_session ON activity_log (session_id, id);
 """
-_MIGRATIONS = {  # tablo → {kolon: tanım}; eski veritabanlarına eksik kolonlar eklenir
+_MIGRATIONS = {  # table → {column: definition}; missing columns are added to older databases
     "cards": {"classify_nudges": "INTEGER NOT NULL DEFAULT 0", "activity": "TEXT", "plan": "TEXT"},
     "turns": {"files": "TEXT NOT NULL DEFAULT '[]'", "tool_count": "INTEGER NOT NULL DEFAULT 0",
               "last_test": "TEXT", "started_at": "REAL", "ended_at": "REAL"},
@@ -111,7 +116,7 @@ _MIGRATIONS = {  # tablo → {kolon: tanım}; eski veritabanlarına eksik kolonl
 }
 
 SUBAGENT_STATUSES = ("running", "completed", "failed", "interrupted", "unknown")
-_STATUS_ALIASES = {"error": "failed", "failure": "failed", "timeout": "failed"}  # Hermes hata girdileri
+_STATUS_ALIASES = {"error": "failed", "failure": "failed", "timeout": "failed"}  # Hermes error inputs
 SUMMARY_LIMIT = 300
 _SUBAGENT_COLUMNS = (
     "child_session_id", "root_id", "parent_session_id", "subagent_id", "parent_subagent_id", "depth", "goal",
@@ -135,7 +140,7 @@ class Store:
                         self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {spec}")
             self.conn.commit()
 
-    # ── kimlik ────────────────────────────────────────────────────────────────────────────────
+    # ── identity ──────────────────────────────────────────────────────────────────────────────
     def resolve(self, session_id: str) -> str:
         seen = set()
         current = session_id
@@ -160,7 +165,7 @@ class Store:
             self.conn.execute("INSERT OR REPLACE INTO aliases (alias_id, root_id) VALUES (?, ?)", (new_id, root))
             self.conn.commit()
 
-    # ── kartlar ───────────────────────────────────────────────────────────────────────────────
+    # ── cards ─────────────────────────────────────────────────────────────────────────────────
     def _row_to_card(self, row) -> dict:
         card = dict(zip(_CARD_COLUMNS, row))
         card["context_refs"] = json.loads(card["context_refs"] or "[]")
@@ -237,17 +242,17 @@ class Store:
         with self.lock:
             return self.conn.execute("SELECT COUNT(*) FROM cards WHERE stage = ?", (stage,)).fetchone()[0]
 
-    # ── merkezi geçiş ─────────────────────────────────────────────────────────────────────────
+    # ── central transition ─────────────────────────────────────────────────────────────────────
     def set_state(self, session_id: str, *, stage: Optional[str] = None, substate: Any = _UNSET,
                   actor: str, tests_passed: bool = False) -> tuple[dict, Optional[str]]:
         with self.lock:
             card = self.ensure(session_id)
             if stage is not None and stage not in rules.STAGES:
-                return card, f"bilinmeyen aşama: {stage}"
+                return card, f"unknown stage: {stage}"
             if substate is _UNSET:
                 substate = rules.DEFAULT_SUBSTATE[stage] if stage is not None else card["substate"]
             if substate is not None and substate not in rules.SUBSTATES:
-                return card, f"bilinmeyen alt durum: {substate}"
+                return card, f"unknown substate: {substate}"
             target = stage if stage is not None else rules.stage_for_substate(card, substate)
             err = rules.validate_transition(card, target, actor=actor, tests_passed=tests_passed)
             if err:
@@ -259,6 +264,7 @@ class Store:
                 rounds += 1
                 fields["rounds"] = rounds
             if rounds >= rules.ROUNDS_LIMIT and target == "duzeltmede":
+                # REWRITE_NOTE is stored text the UI maps; do not translate
                 fields.update(stage="fikir", substate=None, needs_rewrite=True, note=rules.REWRITE_NOTE)
             elif actor == "user" and card["needs_rewrite"]:
                 fields.update(needs_rewrite=False, note=None)
@@ -285,7 +291,7 @@ class Store:
                 fields.update(stage="tanimli", substate=None, substate_changed_at=self.now())
             return self.update(card["session_id"], **fields)
 
-    # ── kullanıcı eylemleri (masaüstü) ─────────────────────────────────────────────────────────
+    # ── user actions (desktop) ─────────────────────────────────────────────────────────────────
     def user_set_stage(self, session_id: str, stage: str) -> tuple[dict, Optional[str]]:
         return self._user(lambda: self.set_state(session_id, stage=stage, actor="user"))
 
@@ -302,15 +308,15 @@ class Store:
                 return card, err
             return self.update(card["session_id"], manual_override=True), None
 
-    # ── alt ajanlar ───────────────────────────────────────────────────────────────────────────
+    # ── subagents ─────────────────────────────────────────────────────────────────────────────
     def _subagent_row(self, child_id: str) -> Optional[dict]:
         row = self.conn.execute(f"SELECT {', '.join(_SUBAGENT_COLUMNS)} FROM subagents WHERE child_session_id = ?",
                                 (child_id,)).fetchone()
         return dict(zip(_SUBAGENT_COLUMNS, row)) if row else None
 
     def _placement(self, parent_id: str) -> tuple[str, int]:
-        """(root_id, depth): ebeveyn bir alt ajansa (sıkıştırılmış olsa da) onun kökü ve derinliği + 1,
-        değilse lineage kökü."""
+        """(root_id, depth): if the parent is a subagent (even a compacted one) its root and depth + 1,
+        otherwise the lineage root."""
         parent = self._subagent_row(parent_id) or self._subagent_row(self.resolve(parent_id))
         if parent:
             return parent["root_id"], int(parent["depth"]) + 1
@@ -346,7 +352,7 @@ class Store:
         status = _STATUS_ALIASES.get(status, status)
         status = status if status in SUBAGENT_STATUSES and status != "running" else "unknown"
         with self.lock:
-            child_id = self.resolve(child_id)  # sıkıştırılan alt ajan yeni kimlikle durur
+            child_id = self.resolve(child_id)  # a compacted subagent stops under its new id
             if self._subagent_row(child_id) is None:
                 if not parent_id:
                     return None
@@ -371,7 +377,8 @@ class Store:
         return row
 
     def subagent_tool(self, child_id: str, tool_name: str, *, count: bool = True) -> bool:
-        """Son aracı yazar; yayın yapmaz (her araçta panoyu yeniletmemek için; masaüstü 5 sn'de bir yoklar)."""
+        """Record the last tool; does not broadcast (to avoid refreshing the board on every tool; the desktop
+        polls every 5 s)."""
         with self.lock:
             row = self._subagent_row(self.resolve(child_id)) if child_id else None
             if row is None:
@@ -382,7 +389,7 @@ class Store:
         return True
 
     def import_subagent(self, row: dict) -> bool:
-        """Geriye dönük doldurma: var olan (canlı) satırı asla ezmez."""
+        """Backfill: never overwrites an existing (live) row."""
         child_id, parent_id = row.get("child_session_id"), row.get("parent_session_id")
         if not child_id or not parent_id:
             return False
@@ -391,7 +398,7 @@ class Store:
             if self._subagent_row(self.resolve(child_id)) is not None:
                 return False
             root, depth = self._placement(parent_id)
-            cur = self.conn.execute(  # OR IGNORE: ajan süreci aynı anda start yazmış olabilir
+            cur = self.conn.execute(  # OR IGNORE: the agent process may have written start concurrently
                 "INSERT OR IGNORE INTO subagents (child_session_id, root_id, parent_session_id, depth, goal, role, status, "
                 "summary, tool_count, started_at, ended_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (child_id, root, parent_id, depth, row.get("goal") or "", row.get("role"), status,
@@ -431,7 +438,7 @@ class Store:
                     out[raw] = [dict(zip(_SUBAGENT_COLUMNS, r)) for r in rows]
         return out
 
-    # ── tur durumu ────────────────────────────────────────────────────────────────────────────
+    # ── turn state ────────────────────────────────────────────────────────────────────────────
     def turn(self, session_id: str) -> dict:
         sid = self.resolve(session_id)
         with self.lock:
@@ -466,16 +473,16 @@ class Store:
         return current
 
     def reset_turn(self, session_id: str) -> None:
-        """Yeni tur: sayaçlar sıfırlanır, başlangıç zamanı yazılır."""
+        """New turn: counters are reset and the start time is written."""
         sid = self.resolve(session_id)
         with self.lock:
             self.conn.execute("DELETE FROM turns WHERE session_id = ?", (sid,))
             self.conn.commit()
         self.set_turn(sid, started_at=self.now())
 
-    # ── etkinlik günlüğü ──────────────────────────────────────────────────────────────────────
+    # ── activity log ──────────────────────────────────────────────────────────────────────────
     def log_activity(self, session_id: str, entry: dict) -> int:
-        """Günlüğe bir işlem yazar; satır kimliğini döndürür (süre / sonuç sonradan ``update_log`` ile)."""
+        """Append one action to the log and return its row id (duration / result are set later via ``update_log``)."""
         sid = self.resolve(session_id)
         ok = entry.get("ok")
         with self.lock:
@@ -495,7 +502,7 @@ class Store:
         return row_id
 
     def update_log(self, row_id: int, **fields) -> None:
-        """``ms`` / ``ok`` / ``result`` alanlarını günceller (satır sınır nedeniyle silinmişse sessizce geçer)."""
+        """Update ``ms`` / ``ok`` / ``result`` (silently skipped if the row was already trimmed by the limit)."""
         sets, values = [], []
         for key in ("ms", "ok", "result", "added", "removed"):
             if key in fields:
@@ -537,7 +544,7 @@ class Store:
                  "grp": grp, "ms": ms, "ok": None if ok is None else bool(ok), "added": added, "removed": removed}
                 for at, kind, verb, target, res, grp, ms, ok, added, removed in reversed(rows)]
 
-    # ── ayarlar ───────────────────────────────────────────────────────────────────────────────
+    # ── settings ──────────────────────────────────────────────────────────────────────────────
     def settings(self) -> dict:
         with self.lock:
             rows = self.conn.execute("SELECT key, value FROM settings").fetchall()
@@ -547,19 +554,19 @@ class Store:
     def set_settings(self, changes: dict) -> tuple[dict, Optional[str]]:
         for key, value in changes.items():
             if key not in DEFAULT_SETTINGS:
-                return self.settings(), f"bilinmeyen ayar: {key}"
+                return self.settings(), f"unknown setting: {key}"
             default = DEFAULT_SETTINGS[key]
             if isinstance(default, bool):
                 if not isinstance(value, bool):
-                    return self.settings(), f"{key} true/false olmalı"
+                    return self.settings(), f"{key} must be true/false"
             elif isinstance(default, list):
                 if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
-                    return self.settings(), f"{key} bir metin listesi olmalı"
+                    return self.settings(), f"{key} must be a list of strings"
             elif isinstance(default, int):
                 if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 1:
-                    return self.settings(), f"{key} pozitif bir sayı olmalı"
+                    return self.settings(), f"{key} must be a positive number"
             elif key in _SETTING_CHOICES and value not in _SETTING_CHOICES[key]:
-                return self.settings(), f"{key} şunlardan biri olmalı: {', '.join(_SETTING_CHOICES[key])}"
+                return self.settings(), f"{key} must be one of: {', '.join(_SETTING_CHOICES[key])}"
         with self.lock:
             for key, value in changes.items():
                 self.conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
@@ -572,5 +579,5 @@ class Store:
         if self.on_change:
             try:
                 self.on_change(sid)
-            except Exception:  # noqa: BLE001 — yayın hatası depoyu bozmaz
+            except Exception:  # noqa: BLE001 — a broadcast failure never breaks the store
                 pass

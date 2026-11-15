@@ -1,4 +1,4 @@
-"""REST: /api/plugins/session-board/* — board okuma, elle değişiklik (kurallar 409), ayarlar."""
+"""REST: /api/plugins/session-board/* — reading the board, manual changes (rules → 409), settings."""
 
 import importlib.util
 import os
@@ -118,6 +118,19 @@ class Api(ApiBase):
         self.assertEqual(r.status_code, 422)
         self.assertEqual(self.client.get("/api/plugins/session-board/settings").json()["settings"]["wip_limit_review"], 4)
 
+    def test_language_setting_roundtrip_and_validation(self):
+        url = "/api/plugins/session-board/settings"
+        self.assertEqual(self.client.get(url).json()["settings"]["language"], "auto")
+        r = self.client.put(url, json={"language": "en"})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["settings"]["language"], "en")
+        self.assertEqual(self.client.get(url).json()["settings"]["language"], "en")
+        self.assertEqual(self.post("/board", {"ids": []}).json()["settings"]["language"], "en")
+        r = self.client.put(url, json={"language": "de"})
+        self.assertEqual(r.status_code, 422)
+        self.assertIn("language", r.json()["detail"])
+        self.assertEqual(self.client.get(url).json()["settings"]["language"], "en")
+
     def test_badge_activity_setting_is_bool(self):
         get = lambda: self.client.get("/api/plugins/session-board/settings").json()["settings"]  # noqa: E731
         self.assertIs(get()["badge_activity"], True)
@@ -138,11 +151,11 @@ class Api(ApiBase):
         self.assertEqual(card["plan"][0]["status"], "pending")
         self.assertEqual((card["turn"]["file_count"], card["turn"]["tool_count"], card["turn"]["started_at"]),
                          (1, 2, 1.0))
-        self.assertNotIn("files", card["turn"])  # tam yollar ön yüze gitmez
-        self.assertNotIn("log", card)  # düz liste yerine grup özeti
+        self.assertNotIn("files", card["turn"])  # full paths never reach the front end
+        self.assertNotIn("log", card)  # a group summary instead of a flat list
         okuma = card["groups"]["groups"][0]
         self.assertEqual((card["groups"]["total"], okuma["group"], okuma["count"]), (10, "Okuma", 10))
-        self.assertEqual([i["text"] for i in okuma["items"]], [f"f{i}.py" for i in range(9, -1, -1)])  # tüm geçmiş (kaydırılır)
+        self.assertEqual([i["text"] for i in okuma["items"]], [f"f{i}.py" for i in range(9, -1, -1)])  # full history (scrollable)
 
     def test_board_think_rows_get_reasoning_snippet(self):
         self.store.ensure("s1")
@@ -153,10 +166,10 @@ class Api(ApiBase):
         g = self.post("/board", {"ids": ["s1"]}).json()["cards"]["s1"]["groups"]
         texts = [i["text"] for i in g["groups"][0]["items"]]
         self.assertEqual(texts[3], "Checking whether the tooltip can stay open.")
-        self.assertEqual(texts[2], "düşündü")  # mesajda düşünme metni yok
+        self.assertEqual(texts[2], "düşündü")  # the message has no reasoning text
         self.assertNotIn("abc123", texts[1])
         self.assertTrue(texts[1].startswith("Working out the API"), texts[1])
-        self.assertEqual(texts[0], "düşündü")  # eşleşen mesaj yok
+        self.assertEqual(texts[0], "düşündü")  # no matching message
 
     def test_board_groups_cover_last_50(self):
         self.store.ensure("s1")
@@ -176,7 +189,7 @@ class Api(ApiBase):
 
 
 def add_children(path, children, messages=()):
-    """state.db'ye alt ajan oturumları: (id, parent, title, started_at, ended_at, model_config)."""
+    """Add subagent sessions to state.db: (id, parent, title, started_at, ended_at, model_config)."""
     conn = sqlite3.connect(path)
     conn.execute("ALTER TABLE sessions ADD COLUMN parent_session_id TEXT")
     conn.execute("ALTER TABLE sessions ADD COLUMN ended_at REAL")
@@ -214,7 +227,7 @@ class ApiSubagents(ApiBase):
     def test_board_backfills_subagents_from_state_db(self):
         self.store.ensure("s1")
         rows = {r["child_session_id"]: r for r in self.post("/board", {"ids": ["s1"]}).json()["subagents"]["s1"]}
-        self.assertEqual(set(rows), {"c1", "c2", "g1"})  # sıkıştırma devamı alt ajan değil
+        self.assertEqual(set(rows), {"c1", "c2", "g1"})  # a compaction continuation is not a subagent
         self.assertEqual(rows["c1"]["goal"], "Testleri yaz")
         self.assertEqual(rows["c1"]["status"], "completed")
         self.assertEqual(rows["c1"]["summary"], ("Son özet " + "x" * 400)[:300])
@@ -235,7 +248,7 @@ class ApiSubagents(ApiBase):
 
     def test_closed_child_awaiting_batch_finalize_stays_running(self):
         from unittest import mock
-        patcher = mock.patch.object(self.api.time, "time", return_value=20.0 + 60)  # bitti, kardeşler sürüyor (1 dk)
+        patcher = mock.patch.object(self.api.time, "time", return_value=20.0 + 60)  # finished, siblings still running (1 min)
         patcher.start()
         self.addCleanup(patcher.stop)
         state_exec(self.db, "UPDATE sessions SET end_reason = 'agent_close' WHERE id = 'c1'")
@@ -247,7 +260,7 @@ class ApiSubagents(ApiBase):
         state_exec(self.db, "UPDATE sessions SET end_reason = 'agent_close' WHERE id = 'c1'")
         self.store.subagent_started("c1", parent_id="s1", goal="Testleri yaz")
         rows = {r["child_session_id"]: r for r in self.post("/board", {"ids": ["s1"]}).json()["subagents"]["s1"]}
-        self.assertEqual(rows["c1"]["status"], "unknown")  # ended_at=20 → çok eski
+        self.assertEqual(rows["c1"]["status"], "unknown")  # ended_at=20 → long ago
 
     def test_compression_continuation_of_child_is_not_a_subagent(self):
         state_exec(self.db, "UPDATE sessions SET end_reason = 'compression' WHERE id = 'c1'")

@@ -1,8 +1,8 @@
-"""Ajan kancalarından alt durum / aşama türetme.
+"""Substate / stage derivation from agent hooks.
 
-Kanca adaptörü (``__init__.py``) Hermes kanca kwargs'ını bu metotlara çevirir; burada Hermes'e bağımlılık yok.
-Kart yalnızca bir kullanıcı mesajıyla (``on_user_message``) açılır; diğer olaylar var olan kartı günceller.
-``manual_override`` ya da ``needs_rewrite`` taşıyan kartlara türetme dokunmaz.
+The hook adapter (``hooks.py``) turns Hermes hook kwargs into calls on these methods; no Hermes dependency here.
+A card is only opened by a user message (``on_user_message``); other events update an existing card.
+Derivation never touches cards carrying ``manual_override`` or ``needs_rewrite``.
 """
 
 from __future__ import annotations
@@ -19,18 +19,19 @@ from . import rules
 from .store import Store
 
 _PLAN_DONE = ("completed", "cancelled")
+# Stored activity verbs / group ids: stored identifier / UI maps this text; do not translate.
 _THINK = {"kind": "think", "verb": "düşünüyor", "target": "", "group": "Düşünme"}
 _REPLY = {"kind": "reply", "verb": "yanıt yazıyor", "target": "", "group": "Düşünme"}
 _MODEL_DONE = {"think": "düşündü", "reply": "yanıt yazdı"}
 _REVIEW = {"kind": "review", "verb": "hafıza inceliyor", "target": "", "group": "Hafıza"}
-_MODEL_MIN_MS = 500  # daha kısa düşünme/yanıt günlüğü doldurmasın
-_MERGE_GAP_S = 2.0   # aynı türden iki düşünme/yanıt arası bu kadar kısaysa tek satır
+_MODEL_MIN_MS = 500  # shorter thinking/reply spans do not clutter the log
+_MERGE_GAP_S = 2.0   # two thinking/reply spans of the same kind closer than this become one row
 _VAULT_ENV = ("BEYIN_VAULT", "OBSIDIAN_VAULT_PATH")
 log = logging.getLogger("session-board")
 
 
 def _is_background(parsed: dict) -> bool:
-    """terminal(background=true) hemen döner: çıkış kodu 0 ama test henüz koşmadı."""
+    """terminal(background=true) returns at once: exit code 0, but the tests have not run yet."""
     return bool(parsed.get("session_id") or parsed.get("pid") or parsed.get("process_id")
                 or str(parsed.get("status") or "") == "yielded_to_background"
                 or str(parsed.get("output") or "").startswith("Background process"))
@@ -55,13 +56,13 @@ class Deriver:
         self.store = store
         self._texting: set[str] = set()
         self._requests: dict[str, str] = {}
-        self._calls: dict[str, tuple[int, float, str]] = {}       # tool_call_id → (günlük satırı, başlangıç, oturum)
-        self._fifo: dict[tuple[str, str], list[tuple[int, float]]] = {}  # kimliksiz çağrılar: (oturum, araç) sırası
-        self._model: dict[str, dict] = {}                          # oturum → {kind, start} (düşünme / yanıt)
-        self._review: dict[str, float] = {}                        # oturum → arka plan incelemesi başlangıcı
+        self._calls: dict[str, tuple[int, float, str]] = {}       # tool_call_id → (log row, start, session)
+        self._fifo: dict[tuple[str, str], list[tuple[int, float]]] = {}  # calls without id: (session, tool) queue
+        self._model: dict[str, dict] = {}                          # session → {kind, start} (thinking / reply)
+        self._review: dict[str, float] = {}                        # session → background review start
         self._lock = threading.RLock()
 
-    # ── yardımcılar ───────────────────────────────────────────────────────────────────────────
+    # ── helpers ───────────────────────────────────────────────────────────────────────────────
     def _card(self, session_id: Optional[str]) -> Optional[dict]:
         if not session_id:
             return None
@@ -76,16 +77,16 @@ class Deriver:
     def _is_test(self, tool_name: str, args: dict) -> bool:
         if tool_name != "terminal":
             return False
-        # tırnak içi (commit mesajı) ve heredoc gövdesi test sayılmaz
+        # quoted text (commit messages) and heredoc bodies do not count as tests
         return act.is_test_command(str((args or {}).get("command") or ""), self.store.settings()["test_patterns"])
 
     def _looks_like_access_error(self, text: str) -> bool:
         return any(re.search(p, text, re.IGNORECASE) for p in self.store.settings()["access_error_patterns"])
 
-    # ── kullanıcı mesajı (tur başı) ────────────────────────────────────────────────────────────
+    # ── user message (turn start) ──────────────────────────────────────────────────────────────
     def on_user_message(self, session_id: str, *, parent_session_id: Optional[str] = None,
                         model: Optional[str] = None) -> Optional[str]:
-        """Tur başı türetmesi; ana ajana enjekte edilecek sınıflandırma hatırlatmasını döndürür."""
+        """Turn-start derivation; returns the classification reminder to inject for the main agent."""
         if not session_id:
             return None
         with self._lock:
@@ -104,7 +105,7 @@ class Deriver:
             card = self.store.get(session_id)
             if card is None:
                 if parent_session_id or self.store.is_subagent(session_id):
-                    return False  # alt ajan / dal oturumu: kart açma
+                    return False  # subagent / branch session: open no card
                 card = self.store.ensure(session_id)
             sid = card["session_id"]
             self._texting.difference_update((session_id, sid))
@@ -113,7 +114,7 @@ class Deriver:
             fields: dict[str, Any] = {}
             plan = card.get("plan")
             if plan and all(item.get("status") in _PLAN_DONE for item in plan):
-                fields["plan"] = None  # biten plan yeni turda gizlenir
+                fields["plan"] = None  # a finished plan is hidden on the next turn
             if card["manual_override"]:
                 fields["manual_override"] = False
             if model:
@@ -128,13 +129,13 @@ class Deriver:
                 self._set(card, substate="okunuyor")
             return True
 
-    # ── araçlar ───────────────────────────────────────────────────────────────────────────────
-    # ── etkinlik (gösterim; aşama kurallarından bağımsız, manual_override'da da yazılır) ────────
+    # ── tools ─────────────────────────────────────────────────────────────────────────────────
+    # ── activity (display; independent of stage rules, written even under manual_override) ────
     def _describe(self, tool_name: str, args: Optional[dict]) -> dict:
         return act.describe(tool_name, args or {}, self.store.settings()["test_patterns"])
 
     def _forget_pending(self, sid: str) -> None:
-        """Yeni tur: kapanmamış model durumu ve sonucu gelmemiş çağrılar düşer (boşta geçen süre sayılmasın)."""
+        """New turn: drop an unclosed model state and calls without a result (idle time must not be counted)."""
         self._model.pop(sid, None)
         for key in [k for k, v in self._calls.items() if v[2] == sid]:
             del self._calls[key]
@@ -197,7 +198,7 @@ class Deriver:
                 and duration_ms > 0 else (self.store.now() - started) * 1000
             ok = act.outcome(status, parsed)
             fields = {"ms": int(round(ms)), "ok": ok}
-            if ok is False:  # başarısız düzenleme dosyayı değiştirmedi
+            if ok is False:  # a failed edit did not change the file
                 fields.update(added=None, removed=None)
             self.store.update_log(row_id, **fields)
         if tool_name == "todo_list":
@@ -222,7 +223,7 @@ class Deriver:
                 self.store.update(sid, activity={**current, "result": result})
 
     def _set_activity(self, session_id: str, info: dict) -> None:
-        """Model durumu (düşünüyor / yanıt yazıyor): günlüğe yazılmaz; aynı durum tekrar yazılmaz."""
+        """Model state (thinking / writing a reply): not logged; the same state is not rewritten."""
         card = self.store.get(session_id) if session_id else None
         if card is None:
             return
@@ -231,7 +232,7 @@ class Deriver:
             return
         self.store.update(card["session_id"], activity={**info, "active": True, "at": self.store.now()})
 
-    # ── arka plan hafıza/skill incelemesi (Hafıza grubu; alt durum ve tur sayaçlarına dokunmaz) ─────────
+    # ── background memory/skill review (Hafıza group; never touches substate or turn counters) ─────────
     def _review_card(self, session_id: str) -> Optional[dict]:
         if not session_id or self.store.is_subagent(session_id):
             return None
@@ -293,13 +294,14 @@ class Deriver:
             if started is None:
                 return
             now = self.store.now()
+            # "hafıza incelemesi" is a stored verb / UI maps this text; do not translate
             self.store.log_activity(sid, {"kind": "review", "verb": "hafıza incelemesi", "target": "", "at": started,
                                           "group": "Hafıza", "ms": int(round((now - started) * 1000))})
             current = card.get("activity") or {}
             if current.get("kind") == "review" and current.get("active"):
                 self.store.update(sid, activity={**current, "active": False, "target": ""})
 
-    # ── düşünme / yanıt süreleri (Düşünme grubu) ──────────────────────────────────────────────────
+    # ── thinking / reply durations (Düşünme group) ────────────────────────────────────────────────
     def _model_begin(self, session_id: str, kind: str) -> None:
         card = self.store.get(session_id) if session_id else None
         if card is None:
@@ -312,7 +314,7 @@ class Deriver:
         self._model[sid] = {"kind": kind, "start": self.store.now()}
 
     def _model_close(self, session_id: str) -> None:
-        """Süren düşünme/yanıt durumunu günlüğe yazar; bir önceki kayıt aynı türdense ona eklenir."""
+        """Log the running thinking/reply state; merged into the previous row when that has the same kind."""
         if not session_id:
             return
         sid = self.store.resolve(session_id)
@@ -326,14 +328,14 @@ class Deriver:
         last = self.store.last_log(sid)
         if last and last["kind"] == current["kind"] and last["at"] is not None:
             last_end = float(last["at"]) + float(last["ms"] or 0) / 1000
-            if current["start"] - last_end <= _MERGE_GAP_S:  # yalnız gerçekten art arda olanlar birleşir
+            if current["start"] - last_end <= _MERGE_GAP_S:  # only truly consecutive spans merge
                 self.store.update_log(last["id"], ms=int(round((now - float(last["at"])) * 1000)))
                 return
         self.store.log_activity(sid, {"kind": current["kind"], "verb": _MODEL_DONE[current["kind"]], "target": "",
                                       "at": current["start"], "group": "Düşünme", "ms": int(round(ms))})
 
     def on_thinking(self, session_id: str) -> None:
-        """Model çağrısı başlıyor (pre_api_request): yeni akış, düşünüyor."""
+        """A model call starts (pre_api_request): new stream, thinking."""
         with self._lock:
             if not session_id:
                 return
@@ -351,7 +353,7 @@ class Deriver:
                 self._display(self._model_begin, session_id, "think")
 
     def on_loop_stopped(self, session_id: str) -> None:
-        """Tur yarıda kesildi (/stop): etkinlik pasif, tur süresi donar."""
+        """The turn was interrupted (/stop): activity goes inactive, the turn duration freezes."""
         with self._lock:
             card = self.store.get(session_id) if session_id else None
             if card is None:
@@ -363,7 +365,7 @@ class Deriver:
 
     @staticmethod
     def _display(fn, *args) -> None:
-        """Gösterim yazımı başarısız olsa da (ör. DB kilidi) alt durum türetmesi sürer."""
+        """Substate derivation continues even if a display write fails (e.g. a DB lock)."""
         try:
             fn(*args)
         except Exception:  # noqa: BLE001
@@ -372,7 +374,7 @@ class Deriver:
     def on_tool_start(self, session_id: str, tool_name: str, args: Optional[dict],
                       tool_call_id: Optional[str] = None) -> None:
         with self._lock:
-            if self.store.is_subagent(session_id):  # alt ajan: yalnız ana karttaki satırın son işi güncellenir
+            if self.store.is_subagent(session_id):  # subagent: only its row's last action on the parent card changes
                 self.store.subagent_tool(session_id, act.label(self._describe(tool_name, args), "long"))
                 return
             self._display(self._model_close, session_id)
@@ -423,7 +425,7 @@ class Deriver:
 
     def on_text(self, session_id: str) -> None:
         with self._lock:
-            if not session_id or session_id in self._texting:  # akış başına bir kez; DB'ye token başına gitme
+            if not session_id or session_id in self._texting:  # once per stream; never hit the DB per token
                 return
             sid = self.store.resolve(session_id)
             self._texting.update((session_id, sid))
@@ -435,7 +437,7 @@ class Deriver:
             if card["substate"] == "okunuyor" and not self.store.turn(sid)["saw_write"]:
                 self._set(card, substate="okundu-yazilmadi")
 
-    # ── beklemeler ────────────────────────────────────────────────────────────────────────────
+    # ── waiting ───────────────────────────────────────────────────────────────────────────────
     def on_human_input(self, session_id: str, kind: str, request_id: str) -> None:
         waiting = {"approval": "onay-bekliyor", "sudo": "onay-bekliyor", "clarify": "bilgi-bekliyor"}.get(kind)
         with self._lock:
@@ -446,7 +448,7 @@ class Deriver:
             turn = self.store.turn(sid)
             pending = dict(turn["waiting"])
             prev = card["substate"]
-            if prev in rules.WAITING_SUBSTATES:  # iç içe bekleme: ilk gerçek durumu koru
+            if prev in rules.WAITING_SUBSTATES:  # nested waits: keep the first real state
                 prev = next(iter(pending.values()), prev)
             pending[request_id] = prev
             self.store.set_turn(sid, waiting=pending)
@@ -479,7 +481,7 @@ class Deriver:
             if card is not None:
                 self._set(card, substate="erisim-bekliyor")
 
-    # ── tur sonu ──────────────────────────────────────────────────────────────────────────────
+    # ── turn end ──────────────────────────────────────────────────────────────────────────────
     def on_turn_end(self, session_id: str) -> None:
         with self._lock:
             raw = self.store.get(session_id) if session_id else None
@@ -487,7 +489,7 @@ class Deriver:
                 self._display(self._model_close, raw["session_id"])
                 if (raw.get("activity") or {}).get("active"):
                     self.store.update(raw["session_id"], activity={**raw["activity"], "active": False})
-                self.store.set_turn(raw["session_id"], ended_at=self.store.now())  # tur süresi donar
+                self.store.set_turn(raw["session_id"], ended_at=self.store.now())  # the turn duration freezes
             card = self._card(session_id)
             if card is None:
                 return
@@ -503,7 +505,7 @@ class Deriver:
             else:
                 self._set(card, substate="yazildi-incelenmedi")
 
-    # ── alt ajanlar (ana kartın aşamasına dokunmaz) ─────────────────────────────────────────────
+    # ── subagents (never touch the parent card's stage)──────────────────────────────────────────
     def on_subagent_start(self, *, parent_session_id: Optional[str], child_session_id: Optional[str],
                           child_subagent_id: Optional[str] = None, parent_subagent_id: Optional[str] = None,
                           child_role: Optional[str] = None, child_goal: Optional[str] = None) -> None:

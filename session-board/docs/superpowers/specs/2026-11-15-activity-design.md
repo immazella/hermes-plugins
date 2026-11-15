@@ -1,80 +1,87 @@
-# Anlık iş, ilerleme ve plan aşaması — kısa tasarım
+# Live action, progress and plan step — short design
 
-## Amaç (kullanıcının sözleriyle)
-"Cidden ne yaptığını bilmek istiyorum": oturumun **şu an ne yaptığı**, **ne kadar ilerlediği** ve bir plana göre
-çalışıyorsa **planın hangi aşamasında olduğu** sembolik olarak görünsün — Kanban kartında **ve** kenar çubuğundaki
-oturum rozetinde. Bugün rozet yalnız 10 sabit alt durumdan birini gösteriyor ("yazıyor", "test yok"…).
+## Goal (in the user's words)
+"I really want to know what it is doing": what the session is doing **right now**, **how far it has got** and, if it
+works from a plan, **which step of the plan it is on** should be visible symbolically — on the Kanban card **and** on
+the session badge in the sidebar. Today the badge only shows one of 10 fixed substates ("writing", "no tests"…).
 
-## Yaklaşımlar
-- **A — Araç olayları + Hermes `todo_list` (seçilen, kullanıcı kararı 2026-11-15).** Anlık iş araç argümanlarından,
-  plan `todo_list` sonucundan türetilir; ajanın ek bir şey bildirmesi gerekmez.
-- B — A + `docs/superpowers/plans/*.md` ayrıştırma: eklentiyi bir dosya biçimine bağlar; superpowers zaten görev başına
-  todo açtırıyor.
-- C — Ajanın `session_progress` aracıyla bildirmesi: ajan unutursa bilgi bayatlar, her bildirim ek araç çağrısı.
+## Approaches
+- **A — Tool events + Hermes `todo_list` (chosen, user decision 2026-11-15).** The live action is derived from the
+  tool arguments and the plan from the `todo_list` result; the agent does not need to report anything extra.
+- B — A + parsing `docs/superpowers/plans/*.md`: ties the plugin to a file format; superpowers already makes the
+  agent open a todo per task.
+- C — The agent reports via a `session_progress` tool: if the agent forgets, the information goes stale, and every
+  report is an extra tool call.
 
-## Biçim (kullanıcı kararı 2026-11-15: emoji yok)
-Etkinlikler düz metin: `test yazıyor: test_api.py`, `test koşuyor 119/119 ✓`. Yalnız plan adımları (●◐○✕) ve
-test/alt ajan sonucu (✓ ✗ ⟳ ?) için tek karakterlik tipografik işaretler kalır; alt ajandaki ⏸ yerine `‖`.
+## Format (user decision 2026-11-15: no emoji)
+Activities are plain text: `test yazıyor: test_api.py` (writing tests: test_api.py), `test koşuyor 119/119 ✓`
+(running tests 119/119 ✓). Only single-character typographic marks remain for plan steps (●◐○✕) and test/subagent
+results (✓ ✗ ⟳ ?); `‖` replaces ⏸ for subagents.
 
-## Ne görünür
-**Kenar çubuğu rozeti (dar, ~110 px):** ajan çalışırken alt durum metni yerine `simge + hedef`, plan varsa `· 3/5`:
-`plugin.js · 3/5`, `119/119 ✓`, `store.py`, `git commit`, `GLiNER Türkçe`. Bekleme durumları
-(onay?/bilgi?/erişim?) ve inceleme/onaylı durumları **öncelikli** kalır — aynen bugünkü gibi görünür.
-Tur bitince rozet alt duruma döner (incele, test yok…).
+## What is visible
+**Sidebar badge (narrow, ~110 px):** while the agent works, `symbol + target` instead of the substate text, plus
+`· 3/5` when there is a plan: `plugin.js · 3/5`, `119/119 ✓`, `store.py`, `git commit`, `GLiNER Türkçe`. Waiting
+states (approval?/info?/access?) and review/approved states **take precedence** — they look exactly as they do today.
+When the turn ends the badge returns to the substate (review, no tests…).
 
-**Kanban kartı:** üç satır.
+**Kanban card:** three lines.
 ```
-düzenliyor: desktop/plugin.js            (çalışırken; değilse "son: 119/119 ✓ · 3 dk önce")
-Plan ●●●◐○  3/5 · Görev 4: Masaüstü listesi  (todo_list varsa)
+düzenliyor: desktop/plugin.js            (while working; otherwise "son: 119/119 ✓ · 3 dk önce")
+Plan ●●●◐○  3/5 · Görev 4: Masaüstü listesi  (when there is a todo_list)
 Bu tur: 4 dosya · 119/119 ✓ · 18 araç · 12 dk
 ```
-**İpucu (rozet ve kart):** alt durum + plan adımlarının tam listesi (●/◐/○/✕) + son 8 işlemin zaman akışı.
+(editing: desktop/plugin.js / last: … · 3 min ago; Plan … · Task 4: desktop list; This turn: 4 files · … · 18 tools
+· 12 min.)
 
-## "Yazıyor" ne yazıyor? (kullanıcı isteği 2026-11-15: "test yazıyor gibi")
-Düzenleme (patch, write_file) dosya yoluna göre fiile çevrilir; ilk eşleşen kazanır:
-| Yol | Rozet |
+**Tooltip (badge and card):** substate + the full list of plan steps (●/◐/○/✕) + a timeline of the last 8 actions.
+
+## What is "writing" writing? (user request 2026-11-15: "like 'writing tests'")
+Edits (patch, write_file) are turned into a verb by file path; the first match wins:
+| Path | Badge (stored verb → English) |
 |---|---|
-| `tests/`, `test_*.py`, `*_test.py`, `*.test.*`, `*.spec.*`, `__tests__/` | test yazıyor |
-| `docs/**/plans/**` | plan yazıyor |
-| `docs/**/specs/**`, `*design*.md` | tasarım yazıyor |
-| `*.md`, `*.txt`, `*.rst`, `README*` | doküman yazıyor |
-| `*.json`, `*.yaml`, `*.yml`, `*.toml`, `*.ini`, `*.cfg`, `.env*`, `Dockerfile` | ayar yazıyor |
-| `*.css`, `*.scss`, `*.html`, `*.svg` | arayüz yazıyor |
-| diğer kod uzantıları (py, js, ts, tsx, go, rs, …) | kod yazıyor |
-| geri kalan | dosya yazıyor |
+| `tests/`, `test_*.py`, `*_test.py`, `*.test.*`, `*.spec.*`, `__tests__/` | test yazıyor (writing tests) |
+| `docs/**/plans/**` | plan yazıyor (writing a plan) |
+| `docs/**/specs/**`, `*design*.md` | tasarım yazıyor (writing a design) |
+| `*.md`, `*.txt`, `*.rst`, `README*` | doküman yazıyor (writing docs) |
+| `*.json`, `*.yaml`, `*.yml`, `*.toml`, `*.ini`, `*.cfg`, `.env*`, `Dockerfile` | ayar yazıyor (writing config) |
+| `*.css`, `*.scss`, `*.html`, `*.svg` | arayüz yazıyor (writing UI) |
+| other code extensions (py, js, ts, tsx, go, rs, …) | kod yazıyor (writing code) |
+| everything else | dosya yazıyor (writing a file) |
 
-Aynı ayrım komutlarda: test deseni → test koşuyor (bitince `119/119 ✓`), `git` → git commit/push…, derleme
-(`build`, `tsc`, `vite build`) → derliyor, kurulum (`pip/npm install`) → kuruyor, sunucu başlatma
-(`run`, `dev`, `serve`, `uvicorn`) → başlatıyor, diğer → ilk iki kelime.
-Rozet metni ayarı (`kısa`/`uzun`, mevcut ayar): **kısa** → `test yazıyor · 3/5`; **uzun** → `test yazıyor: test_api.py · 3/5`.
-Kartın ilk satırı her zaman hedefi de gösterir.
+The same distinction applies to commands: test pattern → test koşuyor (running tests; `119/119 ✓` when done),
+`git` → git commit/push…, build (`build`, `tsc`, `vite build`) → derliyor (building), install
+(`pip/npm install`) → kuruyor (installing), server start (`run`, `dev`, `serve`, `uvicorn`) → başlatıyor
+(starting), otherwise → the first two words.
+Badge text setting (`short`/`long`, existing setting): **short** → `test yazıyor · 3/5`; **long** →
+`test yazıyor: test_api.py · 3/5`. The first line of the card always shows the target as well.
 
-## Etkinlik sınıfları (simge → kaynak)
-okuyor (read_file, search_files: dosya adı / desen) · düzenliyor (patch, write_file: dosya adı) ·
-test (terminal'de test deseni; bitince `geçen/toplam ✓|✗`, sayı çıkmazsa çıkış koduna göre ✓/✗) ·
-komut (terminal: ilk 1–2 kelime, ör. `git commit`, `npm run build`) · kod çalıştırıyor (execute_code) ·
-araştırıyor (web_search/web_extract: sorgu ya da alan adı) · tarayıcı (browser_*) · alt ajan (delegate_task) ·
-soru (clarify) · skill (skill_view: ad) · plan (todo_list) · diğer araçlar: araç adı.
-Test sonucu ayrıştırma: unittest (`Ran N` + `OK`/`FAILED (failures=, errors=)`), pytest (`x passed, y failed`),
+## Activity classes (symbol → source)
+reading (read_file, search_files: file name / pattern) · editing (patch, write_file: file name) ·
+test (a test pattern in terminal; when done `passed/total ✓|✗`, if no counts are found ✓/✗ by exit code) ·
+command (terminal: first 1–2 words, e.g. `git commit`, `npm run build`) · running code (execute_code) ·
+researching (web_search/web_extract: query or domain) · browser (browser_*) · subagent (delegate_task) ·
+question (clarify) · skill (skill_view: name) · plan (todo_list) · other tools: the tool name.
+Test result parsing: unittest (`Ran N` + `OK`/`FAILED (failures=, errors=)`), pytest (`x passed, y failed`),
 node:test (`ℹ pass/fail`), jest/vitest (`Tests: … passed, … total`).
 
-## Hedef dışı / istenmeyenler
-- Komutun ya da dosyanın içeriği saklanmaz; komuttan yalnız ilk iki kelime, hedeflerden yalnız dosya adı / ≤40 karakter.
-  `KEY=`, `token`, `--password` vb. içeren parçalar hiç yazılmaz.
-- Aşama/alt durum kuralları değişmez; etkinlik yalnız gösterimdir.
-- Pano her araçta ek yenilenmez (mevcut kart güncellemesi zaten yayın yapıyor; ek yayın yok).
+## Out of scope / unwanted
+- Command or file contents are never stored; only the first two words of a command, only the file name / ≤40
+  characters for targets. Pieces containing `KEY=`, `token`, `--password` etc. are never written.
+- Stage/substate rules do not change; activity is display only.
+- The board is not refreshed extra on every tool (the existing card update already broadcasts; no extra broadcast).
 
-## Benim kararlarım (düzeltilebilir)
-- **Plan kaynağı:** `todo_list`'in *sonucu* (liste + durumlar; merge'ü doğru kapsar). Liste tamamen bitince/boşalınca
-  plan satırı "✓ plan tamam 5/5" olarak tur sonuna kadar kalır, sonraki kullanıcı mesajında boş liste gizlenir.
-- **Ajan kuralı:** sistem istemi bölümüne "3+ adımlı işte todo_list kullan, adım durumlarını güncel tut" eklenir
-  (600 karakter sınırı içinde; yeni oturumlarda etkili).
-- **Depo:** kartlara `activity` (son işlem JSON) ve `plan` (JSON) kolonları; `turns` tablosuna tur sayaçları
-  (dosyalar, araç sayısı, son test, tur başı); yeni `activity_log` tablosu (oturum başına son 20 kayıt).
-- **Alt ajanlar:** alt ajan satırındaki "son araç" da aynı simge+hedef biçimini kullanır.
-- **Ayar:** "Rozette anlık işi göster" (varsayılan açık).
+## My decisions (can be corrected)
+- **Plan source:** the *result* of `todo_list` (list + statuses; covers merge correctly). When the list is fully
+  done/emptied the plan line stays as "✓ plan done 5/5" until the end of the turn; on the next user message the
+  finished list is hidden.
+- **Agent rule:** "for work with 3+ steps use todo_list and keep step statuses current" is added to the
+  system-prompt section (within the 600-character limit; effective in new sessions).
+- **Store:** `activity` (last action JSON) and `plan` (JSON) columns on cards; turn counters on the `turns` table
+  (files, tool count, last test, turn start); a new `activity_log` table (last 20 rows per session).
+- **Subagents:** the "last tool" on a subagent row uses the same symbol+target format.
+- **Setting:** "Show the live action on the badge" (on by default).
 
-## Testler
-Sınıflandırıcı (araç + argüman → simge/hedef, gizli bilgi maskeleme), test çıktısı ayrıştırıcı, deriver/kanca
-(todo sonucu → plan; tur sayaçları; tur sonu temizliği), API (`/board` alanları), node (rozet önceliği, kart satırları,
-ipucu). Mevcut 119 Python + 15 node testi geçmeye devam eder.
+## Tests
+Classifier (tool + arguments → symbol/target, secret masking), test output parser, deriver/hooks (todo result →
+plan; turn counters; turn-end cleanup), API (`/board` fields), node (badge precedence, card lines, tooltip). The
+existing 119 Python + 15 node tests keep passing.

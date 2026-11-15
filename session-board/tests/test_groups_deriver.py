@@ -1,4 +1,4 @@
-"""İşlem grupları — kancalardan günlüğe: grup, süre, ✓/✗, satır farkı, düşünme/yanıt kayıtları."""
+"""Action groups — from hooks to the log: group, duration, ✓/✗, line delta, thinking/reply rows."""
 
 import json
 import os
@@ -184,7 +184,7 @@ class ReviewFixesDeriver(Base):
 
     def test_new_turn_drops_unclosed_model_state_and_stale_calls(self):
         self.h["pre_api_request"](session_id="s1")
-        self.d.on_tool_start("s1", "terminal", {"command": "ls"})  # post gelmedi
+        self.d.on_tool_start("s1", "terminal", {"command": "ls"})  # no post call arrived
         self.clock.t = 1600.0
         self.d.on_user_message("s1")
         self.d.on_tool_start("s1", "terminal", {"command": "pwd"})
@@ -211,9 +211,10 @@ class ReviewFixesDeriver(Base):
 
 
 class BackgroundReviewFork(Base):
-    """Hermes'in arka plan hafıza/skill incelemesi aynı session_id, farklı turn_id ile çalışır ve pre_llm_call /
-    post_llm_call tetiklemez. Rozette Hafıza grubu olarak görünür; alt durumu ve tur sayaçlarını değiştirmez;
-    düşünmesi Düşünme'ye yazılmaz; son model yanıtı (araçsız) gelince biter."""
+    """Hermes' background memory/skill review runs with the same session_id and a different turn_id and fires no
+    pre_llm_call / post_llm_call. It appears on the badge as the Hafıza (memory) group; it does not change the
+    substate or turn counters; its thinking is not logged under Düşünme; it ends with the last (tool-free) model
+    response."""
 
     def live_turn(self):
         self.h["pre_llm_call"](session_id="s1", turn_id="T1", user_message="merhaba")
@@ -267,7 +268,7 @@ class BackgroundReviewFork(Base):
 
     def test_review_does_not_hide_waiting_or_live_turn_post_ignored(self):
         self.live_turn()
-        self.h["post_llm_call"](session_id="s1", turn_id="R9")  # çatal tur sonu gönderse bile canlı tur bozulmaz
+        self.h["post_llm_call"](session_id="s1", turn_id="R9")  # a turn end from the fork does not break the live turn
         self.h["pre_api_request"](session_id="s1", turn_id="R9")
         self.assertTrue(self.store.get("s1")["activity"]["active"])
 
@@ -283,6 +284,6 @@ class BackgroundReviewFork(Base):
         self.h["pre_api_request"](session_id="s1", turn_id="T1")
         self.assertEqual(self.store.get("s1")["activity"]["verb"], "düşünüyor")
 
-    def test_unknown_live_turn_allows_events(self):  # eklenti tur ortasında yeniden yüklendi
+    def test_unknown_live_turn_allows_events(self):  # the plugin was reloaded mid-turn
         self.h["pre_api_request"](session_id="s1", turn_id="X")
         self.assertEqual(self.store.get("s1")["activity"]["verb"], "düşünüyor")

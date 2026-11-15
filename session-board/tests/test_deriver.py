@@ -1,4 +1,4 @@
-"""Otomatik türetme: her kural için bir senaryo + override, alt ajan, alias, yeniden yazım kilidi."""
+"""Automatic derivation: one scenario per rule + override, subagent, alias, rewrite lock."""
 
 import json
 import os

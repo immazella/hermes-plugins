@@ -1,17 +1,19 @@
-"""Alt ajanları ``state.db``'den geriye dönük doldurma + takılı ``running`` satırları uzlaştırma.
+"""Backfill subagents from ``state.db`` + reconcile stuck ``running`` rows.
 
-Saf: bağlantıyı çağıran açar (salt okunur ``state.db``). Var olan (canlı kancalarla yazılmış) satırlara dokunmaz.
+Pure: the caller opens the connection (read-only ``state.db``). Existing rows (written by live hooks) are never
+touched.
 
-Bir çocuk oturum (``parent_session_id`` dolu) şöyle sınıflanır:
-- ``model_config._delegate_from`` ebeveyne eşit → alt ajan.
-- ``_delegate_from`` başka bir oturumu gösteriyor → sıkıştırma devamı (devam, model_config'i aynen miras alır).
-- işaret yok + ebeveyn ``end_reason='compression'`` → sıkıştırma devamı (ana oturumun devamı dahil).
-- işaret yok + başlık ``Subagent:`` → eski alt ajan.
-Devamlar alt ajan sayılmaz; ama taranır (onlardan doğan alt ajanlar bulunur) ve ebeveynlerine alias'lanır.
+A child session (``parent_session_id`` set) is classified as:
+- ``model_config._delegate_from`` equals the parent → subagent.
+- ``_delegate_from`` points at another session → compaction continuation (a continuation inherits model_config).
+- no marker + parent ``end_reason='compression'`` → compaction continuation (incl. continuations of the main session).
+- no marker + title ``Subagent:`` → legacy subagent.
+Continuations are not subagents, but they are scanned (to find subagents spawned from them) and aliased to their
+parent.
 
-Uzlaştırma: ``running`` satırın (son devam) oturumu bitmişse ``unknown`` olur. ``compression`` ile biten oturum
-devam ettiği için sayılmaz. ``agent_close`` ile kapanan çocuk paralel kardeşleri bitene kadar ``subagent_stop``
-almaz; ona ``FINALIZE_GRACE`` kadar süre tanınır.
+Reconciliation: a ``running`` row whose (latest continuation) session has ended becomes ``unknown``. A session that
+ended with ``compression`` continues, so it does not count. A child closed with ``agent_close`` gets no
+``subagent_stop`` until its parallel siblings finish; it is given ``FINALIZE_GRACE`` of slack.
 """
 
 from __future__ import annotations
@@ -25,7 +27,7 @@ from .store import Store
 
 _PREFIX = "Subagent:"
 _MAX_CHILDREN = 1000
-FINALIZE_GRACE = 30 * 60  # sn
+FINALIZE_GRACE = 30 * 60  # seconds
 
 
 def _columns(conn: sqlite3.Connection) -> set[str]:

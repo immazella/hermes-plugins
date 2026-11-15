@@ -1,7 +1,7 @@
-"""Hermes kanca kwargs'ını ``Deriver`` çağrılarına çeviren adaptörler.
+"""Adapters that turn Hermes hook kwargs into ``Deriver`` calls.
 
-Hiçbiri istisna fırlatmaz: ``pre_tool_call`` içinde bir istisna aracı BLOKLAR (fail-closed), bu yüzden
-her adaptör kendi hatasını yutup ``None`` döndürür. Yalnız ``pre_llm_call`` değer döndürür (bağlam).
+None of them raises: an exception inside ``pre_tool_call`` BLOCKS the tool (fail-closed), so every adapter
+swallows its own error and returns ``None``. Only ``pre_llm_call`` returns a value (context).
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ log = logging.getLogger("session-board")
 
 
 def state_db_session_for_key(session_key: str) -> Optional[str]:
-    """agent_loop_stopped yalnız session_key verir; state.db'den (salt okunur) en yeni oturum kimliği."""
+    """agent_loop_stopped only provides session_key; look up the newest session id in state.db (read-only)."""
     if not session_key:
         return None
     try:
@@ -38,7 +38,7 @@ def make_hooks(get_deriver: Callable[[], Deriver],
                resolve_session_key: Callable[[str], Optional[str]] = state_db_session_for_key,
                ) -> dict[str, Callable[..., None]]:
     def safe(fn):
-        def wrapper(**kw):  # functools.wraps değil: imza **kwargs olarak görünmeli (plugins doctor)
+        def wrapper(**kw):  # not functools.wraps: the signature must look like **kwargs (plugins doctor)
             try:
                 return fn(get_deriver(), kw)
             except Exception:  # noqa: BLE001
@@ -50,9 +50,9 @@ def make_hooks(get_deriver: Callable[[], Deriver],
     def sid(kw) -> str:
         return kw.get("session_id") or kw.get("task_id") or ""
 
-    # Canlı tur kimliği: pre_llm_call yalnız gerçek turda gelir. Hermes'in arka plan inceleme çatalı aynı
-    # session_id'yi farklı turn_id ile kullanır ve pre_llm_call tetiklemez; onun olayları rozeti "düşünüyor"da
-    # bırakmasın, günlüğe hayalet satır yazmasın. Tur bilinmiyorsa (eklenti tur ortasında yüklendi) olay geçer.
+    # Live turn id: pre_llm_call only fires for real turns. Hermes' background review fork reuses the same
+    # session_id with a different turn_id and never fires pre_llm_call; its events must not leave the badge stuck
+    # on "thinking" or write ghost rows to the log. If the turn is unknown (plugin loaded mid-turn) events pass.
     live_turns: dict[str, str] = {}
 
     def foreign(kw) -> bool:
@@ -64,15 +64,15 @@ def make_hooks(get_deriver: Callable[[], Deriver],
     def pre_llm_call(d, kw):
         if kw.get("turn_id") and sid(kw):
             live_turns[sid(kw)] = str(kw["turn_id"])
-            d.on_review_end(sid(kw))  # yeni canlı tur süren arka plan incelemesini keser
-        # Tek bağlam döndüren kanca: sınıflandırılmamış oturumda ana ajana kısa hatırlatma (kullanıcı
-        # mesajına eklenir, sistem istemi değişmez → önbellek güvenli).
+            d.on_review_end(sid(kw))  # a new live turn ends any running background review
+        # The only hook that returns context: a short reminder to the main agent in an unclassified session
+        # (appended to the user message; the system prompt is unchanged → prompt-cache safe).
         text = d.on_user_message(sid(kw), parent_session_id=kw.get("parent_session_id"), model=kw.get("model"))
         return {"context": text} if text else None
 
     @safe
     def pre_tool_call(d, kw):
-        if foreign(kw):  # arka plan hafıza/skill incelemesi: Hafıza grubunda, alt duruma dokunmadan
+        if foreign(kw):  # background memory/skill review: logged in the Hafıza (memory) group, substate untouched
             d.on_review_tool_start(sid(kw), kw.get("tool_name") or "", kw.get("args") or {},
                                    tool_call_id=kw.get("tool_call_id"))
             return
@@ -107,7 +107,7 @@ def make_hooks(get_deriver: Callable[[], Deriver],
 
     @safe
     def post_api_request(d, kw):
-        # Arka plan incelemesinin bitiş kancası yok: araç çağrısı içermeyen model yanıtı son adımdır.
+        # The background review has no end hook: a model response without tool calls is its last step.
         if foreign(kw) and str(kw.get("finish_reason") or "") not in ("tool_calls", "tool_use", "function_call"):
             d.on_review_end(sid(kw))
 

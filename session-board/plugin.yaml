@@ -4,8 +4,8 @@ manifest_version: 2
 api_version: 1
 license: MIT
 description: >-
-  Oturum başına aşama / alt durum / etiket takibi. Kancalar alt durumu otomatik türetir; masaüstünde
-  oturum satırı rozeti ve /session-board Kanban sayfası.
+  Per-session stage / substate / label tracking. Hooks derive the substate automatically; on the desktop
+  a session-row badge and a /session-board Kanban page. UI in Turkish or English (follows the app language).
 tags: [desktop, kanban, sessions, workflow]
 provides_tools:
   - session_set_substate

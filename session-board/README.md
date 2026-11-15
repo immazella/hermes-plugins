@@ -1,221 +1,264 @@
 # session-board
 
-> **English summary.** A Kanban for Hermes Desktop where the unit is a *session*. Agent hooks move each card through
-> `fikir → tanimli → yapay-zekada → incelemede → duzeltmede → bitti` (idea → defined → with the AI → in review → fixing → done)
-> and set a sub-state such as "reading", "writing", "written, not tested" or "waiting for approval". A badge shows that state
-> on every sidebar row. Labels (delegation, risk, verification, work type) and a few rules decide what the card may skip.
-> Subagents are listed inside their parent card. Hovering a badge opens a scrollable panel with the session's last 50
-> actions in time order, each tagged with one of 17 colour-coded groups (read, code, test, git, thinking, memory, …),
-> plus duration, ✓/✗ and line delta. The UI is Turkish; the rest of this file is the Turkish reference.
->
-> Install: `hermes plugins install immazella/hermes-plugins/session-board --enable` → restart the gateway →
-> **Capabilities → Plugins → Rescan** → turn on **Session Board**.
+A Kanban for Hermes Desktop where the unit is a *session*. Agent hooks move each card through
+`fikir → tanimli → yapay-zekada → incelemede → duzeltmede → bitti` (idea → defined → with the AI → in review → fixing → done)
+and set a substate such as "reading", "writing", "written, not tested" or "waiting for approval". A badge shows that state
+on every sidebar row. Labels (delegation, risk, verification, work type) and a few rules decide what a card may skip.
+Subagents are listed inside their parent card. Hovering a badge opens a scrollable panel with the session's last 50
+actions in time order, each tagged with one of 17 colour-coded groups (reading, code, tests, git, thinking, memory, …),
+plus duration, ✓/✗ and line delta. The UI is available in Turkish and English (see [Language](#language)).
+
+Install: `hermes plugins install immazella/hermes-plugins/session-board --enable` → restart the gateway →
+**Capabilities → Plugins → Rescan** → turn on **Session Board**.
 
 ![Kanban](docs/screenshots/board.png)
 
-<sub>Ekran görüntüleri demo verisiyle alınmıştır: eklentinin gerçek `desktop/plugin.js` dosyası sahte bir SDK ve basit bir kenar çubuğuyla tarayıcıda çizildi (`../tools/preview/`). Kenar çubuğu ve pencere çerçevesi gerçek uygulamadan sadedir.</sub>
+<sub>The screenshots use demo data: the plugin's real `desktop/plugin.js` was rendered in a browser with a fake SDK and a simple sidebar (`../tools/preview/`). The sidebar and window frame are plainer than in the real app.</sub>
 
-## Ekran görüntüleri
+## Screenshots
 
 | | |
 |---|---|
-| **Rozetin üzerine gelince.** Durum satırları ve son işlemler: zaman sırasında, renkli grup adı, hedef, satır farkı, süre, ✓/✗; test sonuçları hap olarak. Fare panele geçince açık kalır, kaydırılır. ![rozet paneli](docs/screenshots/badge-tooltip.png) | **Rozete tıklayınca.** Aşama ve alt durum tek menüden değişir. Kurala aykırı seçim reddedilir. ![rozet menüsü](docs/screenshots/badge-menu.png) |
-| **Risk kulvarları.** "Grupla" ile iş türü / delegasyon / risk / proje kulvarları. ![risk gruplama](docs/screenshots/group-risk.png) | **Beni bekleyenler.** Yalnız onay bekleyen, bilgi bekleyen ve incelenmemiş kartlar. ![beni bekleyenler](docs/screenshots/waiting-on-me.png) |
-| **Alt ajanlar.** `Alt ajanlar 2/4 · ⟳1 · ✗1` özeti, satır başına durum, görev ve süre. İç içe alt ajan girintili gösterilir. ![alt ajanlar](docs/screenshots/subagents.png) | **Ayarlar** (Settings → Plugins → Session Board). WIP limiti, süre eşiği, araç listeleri, test desenleri, varsayılan gruplama, rozet metni. ![ayarlar](docs/screenshots/settings.png) |
+| **Hovering the badge.** Status lines and recent actions: in time order, coloured group name, target, line delta, duration, ✓/✗; test results as pills. Stays open when the pointer moves onto the panel, and scrolls. ![badge panel](docs/screenshots/badge-tooltip.png) | **Clicking the badge.** Stage and substate change from a single menu. A choice that breaks a rule is rejected. ![badge menu](docs/screenshots/badge-menu.png) |
+| **Risk swimlanes.** "Group by" gives work type / delegation / risk / project lanes. ![risk grouping](docs/screenshots/group-risk.png) | **Waiting on me.** Only cards awaiting approval, awaiting information, or not yet reviewed. ![waiting on me](docs/screenshots/waiting-on-me.png) |
+| **Subagents.** A `Subagents 2/4 · ⟳1 · ✗1` summary, status, goal and duration per row. Nested subagents are indented. ![subagents](docs/screenshots/subagents.png) | **Settings** (Settings → Plugins → Session Board). WIP limit, staleness threshold, tool lists, test patterns, default grouping, badge text, language. ![settings](docs/screenshots/settings.png) |
 
-## Ne yapar
+## What it does
 
-Hermes Desktop için oturum Kanban'ı. Birim **oturumdur** (sohbet). İki yüzey:
+A session Kanban for Hermes Desktop. The unit is the **session** (conversation). Two surfaces:
 
-1. **Oturum satırı rozeti:** sol kenar çubuğundaki her oturum satırında alt durum çipi. Rengi aşamadan
-   gelir; onay, bilgi ya da erişim bekleyen oturumlar sarı/kırmızı ve kalın gösterilir. Durum renk
-   olmadan, metinden de okunur. Model çalışırken rozet anlık işi yazar ("test yazıyor · 2/4") ve o işin
-   grup rengini alır. Üzerine gelince son işlemler paneli açılır (aşağıda). Tıklayınca aşama ve alt
-   durumu değiştiren bir menü açılır.
-2. **Kanban sayfası:** sol menüde `Kanban` satırı açar (rota `/session-board`). Altı aşama kolonu,
-   gruplama kulvarları (yok / iş türü / delegasyon / risk / proje), filtreler, "Beni bekleyenler" hazır
-   filtresi ve sürükle-bırak vardır. Kuralları ihlal eden bırakma reddedilir ve nedeni kartın üstünde
-   yazar.
+1. **Session row badge:** a substate chip on every session row in the left sidebar. Its colour comes from the
+   stage; sessions awaiting approval, information or access are shown in yellow/red and bold. The state can be
+   read from the text as well, without colour. While the model works the badge shows the live action
+   ("test yazıyor · 2/4" / "writing tests · 2/4") and takes that action's group colour. Hovering opens the
+   recent-actions panel (below). Clicking opens a menu that changes the stage and substate.
+2. **Kanban page:** the `Kanban` entry in the left menu opens it (route `/session-board`). Six stage columns,
+   grouping swimlanes (none / work type / delegation / risk / project), filters, a ready-made "Waiting on me"
+   filter, and drag and drop. A drop that breaks a rule is rejected and the reason is shown on the card.
 
-Ajan tarafındaki kancalar alt durumu otomatik türetir. `session_classify`, `session_define` ve
-`session_set_substate` araçları ile `session-board:session-board` skill'i ajanı yönlendirir.
+Hooks on the agent side derive the substate automatically. The `session_classify`, `session_define` and
+`session_set_substate` tools and the `session-board:session-board` skill guide the agent.
 
-### Otomatik sınıflandırma (ana ajan)
+### Automatic classification (main agent)
 
-Sınıflandırmayı ana ajan yapar; ayrı bir model çağrısı yoktur.
+The main agent classifies the session; there is no separate model call.
 
-- Sistem istemi kuralı (`session-board.guidance`): ajan bir işe başlarken, ilk yanıtından önce
-  `session_classify` ve `session_define` çağırır.
-- Tur başı hatırlatması: kart sınıflandırılmamışsa ya da kabul kriteri yoksa `pre_llm_call`, kullanıcı
-  mesajına tek satırlık bir not ekler. Sistem istemi değişmez, önbellek bozulmaz. Bu not eski oturumlarda
-  da çalışır. En çok 3 tur gösterilir (`classify_nudges`); sınıflandırma yapılınca hemen kesilir. Alt
-  ajan oturumlarına eklenmez.
-- Ajanın ya da kullanıcının koyduğu etiketi hiçbir otomatik süreç değiştirmez.
+- System-prompt rule (`session-board.guidance`): when the agent starts work it calls `session_classify` and
+  `session_define` before its first reply.
+- Per-turn reminder: if the card is unclassified or has no acceptance criteria, `pre_llm_call` appends a one-line
+  note to the user message. The system prompt does not change, so the prompt cache stays intact. The note also
+  works in old sessions. It is shown for at most 3 turns (`classify_nudges`) and stops as soon as the session is
+  classified. It is never added to subagent sessions.
+- No automatic process ever changes a label set by the agent or the user.
 
-### Son işlemler paneli
+### Recent-actions panel
 
-Rozetin üzerine gelince açılan panel; fare panele geçince kapanmaz, en çok 460 px yüksekliğindedir ve
-kaydırılır. Kanban kartı değişmez, ayrıntı yalnız bu paneldedir.
+The panel that opens when hovering the badge; it does not close when the pointer moves onto it, is at most 460 px
+tall and scrolls. The Kanban card does not change; details live only in this panel.
 
-- Üstte aşama, etiketler, tur, anlık iş ve tek satırlık plan (`Plan 6/8 · şu anki adım`).
-- Altında oturumun son 50 işlemi zaman sırasında. Her satır: saat, renkli grup adı, hedef (dosya adı ya da
-  komutun ilk iki kelimesi), satır farkı (`+12 −9`), süre ve ✓/✗. Test koşuları ve alt ajanlar ayrıca hap olarak
-  (`● test · 21/21`, `● ajan · 1/3 ⟳2`).
-- 17 tek kelimelik grup: Okuma, Kod, Sınama (test dosyası yazma), Test (test koşusu), Belge, Git (bakış),
-  Commit (değişiklik + push/pull), Derleme, Çalıştırma, Web, Görsel, Düşünme, Plan, Soru, Ajan, Hafıza, Diğer.
-- **Düşünme:** her model çağrısının süresi; satırda modelin düşünme metninin ilk cümlesi (`state.db`'den salt
-  okunur, ≤90 karakter, gizli görünen kelimeler maskeli). Metin modelin dilindedir.
-- **Hafıza:** vault / memory / skill yazımı ve Hermes'in arka plan hafıza/skill incelemesi. İnceleme aynı
-  `session_id` ile ayrı bir `turn_id`'de çalışır; rozeti "hafıza inceliyor" yapar, alt durumu ve tur sayaçlarını
-  değiştirmez, bitince `hafıza incelemesi · süre` satırı yazılır.
-- Gizlilik: komuttan en çok ilk iki kelime, dosyadan yalnız ad; heredoc gövdesi, tırnak içi metin ve `\` devam
-  satırları komut sayılmaz; `token`/`key`/`password` benzeri kelimeler ve ardındaki değer yazılmaz. Dosya
-  içeriği saklanmaz, satır farkı yalnız sayıdır.
+- At the top: stage, labels, turn, live action and a one-line plan (`Plan 6/8 · current step`).
+- Below: the session's last 50 actions in time order. Each row: time, coloured group name, target (file name or the
+  first two words of the command), line delta (`+12 −9`), duration and ✓/✗. Test runs and subagents also appear as
+  pills (`● test · 21/21`, `● agent · 1/3 ⟳2`).
+- 17 one-word groups (stored ids → English): Okuma (Reading), Kod (Code), Sınama (writing test files), Test (test
+  runs), Belge (Docs), Git (inspection), Commit (changes + push/pull), Derleme (Build), Çalıştırma (Run), Web,
+  Görsel (Images), Düşünme (Thinking), Plan, Soru (Questions), Ajan (Agents), Hafıza (Memory), Diğer (Other).
+- **Thinking:** the duration of each model call; the row shows the first sentence of the model's thinking text
+  (read-only from `state.db`, ≤90 characters, secret-looking words masked). The text is in the model's language.
+- **Memory:** vault / memory / skill writes and Hermes' background memory/skill review. The review runs with the same
+  `session_id` under a separate `turn_id`; it sets the badge to "reviewing memory", does not change the substate or
+  the turn counters, and when it ends a `memory review · duration` row is written.
+- Privacy: at most the first two words of a command and only the name of a file; heredoc bodies, quoted text and `\`
+  continuation lines are not treated as commands; words like `token`/`key`/`password` and the value after them are
+  never written. File contents are never stored; the line delta is only a count.
 
-### Alt ajanlar
+### Subagents
 
-Bir oturum `delegate_task` ile alt ajan çalıştırırsa alt ajanlar ayrı kart açmaz; ana kartın altında
-listelenir: `Alt ajanlar 2/3` özeti, satır başına durum (⟳ çalışıyor, ✓ tamamlandı, ✗ başarısız, ⏸ kesildi,
-? bilinmiyor), görev ve süre (çalışırken son araç). İlk 5 satır görünür, fazlası `+k daha` ile açılır; satırın
-üstüne gelince rol, araç sayısı ve sonuç özetinin başı (≤300 karakter) çıkar. İç içe alt ajanlar en üstteki ana
-karta girintili bağlanır. Çalışan alt ajan varsa oturum satırı rozetinin yanında `⟳N` görünür.
+When a session runs subagents with `delegate_task`, the subagents do not open their own cards; they are listed under
+the parent card: a `Subagents 2/3` summary, a status per row (⟳ running, ✓ completed, ✗ failed, ⏸ interrupted,
+? unknown), the goal and the duration (the last tool while running). The first 5 rows are visible, the rest open with
+`+k more`; hovering a row shows the role, tool count and the beginning of the result summary (≤300 characters).
+Nested subagents attach, indented, to the top-level parent card. While a subagent is running, `⟳N` appears next to
+the session row badge.
 
-- Kaynak: `subagent_start` / `subagent_stop` kancaları; alt ajan oturumundaki `pre_tool_call` yalnız satırın son
-  aracını günceller. Alt ajan ana kartın aşamasını, alt durumunu ve WIP sayısını değiştirmez.
-- Geçmiş: `/board` her istekte `state.db`'yi salt okunur tarar ve eksik alt ajanları ekler (`parent_session_id`
-  dolu + `model_config._delegate_from` ya da `Subagent:` başlığı). Var olan kayıtları ezmez; oturumu bitmiş ama
-  `running` kalan satırı (gateway çökmesi) `bilinmiyor` yapar. Geçmiş alt ajanlarda kesin sonuç olmadığından
-  oturumu kapanmış olan `tamamlandı` sayılır.
+- Source: the `subagent_start` / `subagent_stop` hooks; `pre_tool_call` in a subagent session only updates the row's
+  last tool. A subagent never changes the parent card's stage, substate or WIP count.
+- History: on every request `/board` scans `state.db` read-only and adds missing subagents (`parent_session_id` set +
+  `model_config._delegate_from` or a `Subagent:` title). It never overwrites existing rows; a row left `running`
+  whose session has ended (gateway crash) becomes `unknown`. Historical subagents have no definite result, so one
+  whose session is closed counts as `completed`.
 
-## Paket yapısı
+## Language
+
+The UI follows the Hermes Desktop language by default (**Auto**). Override it in
+**Settings → Plugins → Session Board → Language** (`Auto / Türkçe / English`); the choice is stored in the backend
+setting `language` (`auto` | `tr` | `en`, default `auto`).
+
+- Internal identifiers — stages such as `yapay-zekada`, substates such as `yazildi-test-edilmedi`, label values such
+  as `yz-destekli`, activity verbs and group ids such as `Okuma` — are Turkish **data keys**. They are stored in
+  `data.db` and used by the tools and REST API unchanged; only the UI translates them. Existing data keeps working.
+- Model thinking snippets, session titles, notes and acceptance criteria appear as written (thinking in the model's
+  own language).
+- Agent-facing text (tool descriptions, skill, system-prompt section, per-turn reminder) is English; the agent still
+  answers the user in the user's language.
+
+## Package layout
 
 ```
 ~/.hermes/plugins/session-board/
-├── plugin.yaml                 ajan yarısı manifest (araçlar + kancalar)
-├── __init__.py                 register(ctx): kancalar, araçlar, skill, kısa sistem istemi bölümü
-├── session_board_core/         saf Python çekirdek (kurallar, SQLite deposu, türetme)
+├── plugin.yaml                 agent-half manifest (tools + hooks)
+├── __init__.py                 register(ctx): hooks, tools, skill, short system-prompt section
+├── session_board_core/         pure Python core (rules, SQLite store, derivation)
 ├── dashboard/
-│   ├── manifest.json           {"api": "plugin_api.py"} — Hermes yalnızca dashboard/ altını mount eder
+│   ├── manifest.json           {"api": "plugin_api.py"} — Hermes only mounts what is under dashboard/
 │   ├── plugin_api.py           /api/plugins/session-board/* REST
-│   └── dist/index.js           web paneli için boş yer tutucu (sekme gizli)
-├── desktop/plugin.js           masaüstü yarısı (düz ESM, derleme yok)
-├── skills/session-board/       ajan yönergesi
+│   └── dist/index.js           empty placeholder for the web dashboard (tab hidden)
+├── desktop/plugin.js           desktop half (plain ESM, no build step)
+├── skills/session-board/       agent guidance
 ├── tests/                      unittest + node:test
-└── docs/                       tasarım ve plan
+└── docs/                       design and plans
 ```
 
-Veri `$HERMES_HOME/plugin-data/session-board/data.db` dosyasında durur (tek doğruluk kaynağı). Oturum
-içeriği kopyalanmaz; yalnızca kimlik ve üst veri tutulur. Başlık, model, klasör ve arşiv bayrağı
-`state.db`'den salt okunur okunur.
+Data lives in `$HERMES_HOME/plugin-data/session-board/data.db` (the single source of truth). Session content is never
+copied; only identity and metadata are kept. Title, model, folder and archived flag are read from `state.db`
+read-only.
 
-## Kurulum ve etkinleştirme
+## Installation and activation
 
-GitHub'dan:
+From GitHub:
 
 ```bash
 hermes plugins install immazella/hermes-plugins/session-board --enable
 ```
 
-Elle (geliştirme):
+By hand (development):
 
-1. Klasör `~/.hermes/plugins/session-board/` altında olmalı (kopya ya da monorepodan symlink).
-2. Ajan yarısını ve REST arka ucunu etkinleştir:
+1. The folder must be under `~/.hermes/plugins/session-board/` (a copy or a symlink from the monorepo).
+2. Enable the agent half and the REST backend:
    ```bash
    hermes plugins enable session-board
    ```
-3. Gateway'i yeniden başlat. Kancalar ve `/api/plugins/session-board` rotaları başlangıçta yüklenir:
-   `hermes gateway restart` (ya da masaüstü uygulamasındaki "Restart gateway" komutu).
-4. Masaüstü yarısını aç. Uygulama `desktop/plugin.js` dosyasını `~/.hermes/desktop-plugins/session-board/`
-   klasörüne kopyalar; bu yarı varsayılan olarak **kapalıdır**:
-   **Capabilities → Plugins → Rescan**, ardından **Session Board** anahtarını aç.
-5. Sol menüde **Kanban** satırı ve oturum satırlarında rozetler görünür. Ayarlar:
-   **Settings → Plugins → Session Board** (WIP limiti, süre eşiği, okuma/yazma araç listeleri, test
-   desenleri, varsayılan gruplama, rozet metni kısa/uzun).
+3. Restart the gateway. The hooks and the `/api/plugins/session-board` routes load at startup:
+   `hermes gateway restart` (or the "Restart gateway" command in the desktop app).
+4. Turn on the desktop half. The app copies `desktop/plugin.js` into `~/.hermes/desktop-plugins/session-board/`;
+   this half is **off** by default:
+   **Capabilities → Plugins → Rescan**, then switch on **Session Board**.
+5. A **Kanban** entry appears in the left menu and badges appear on session rows. Settings:
+   **Settings → Plugins → Session Board** (WIP limit, staleness threshold, read/write tool lists, test patterns,
+   default grouping, short/long badge text, live badge activity, language).
 
-`desktop/plugin.js` düzenlendikten sonra kopyanın yenilenmesi için **Rescan** gerekir. Ya da klasörü bir
-geliştirme kopyasından symlink'le bağlarsan her kayıtta yeniden yüklenir.
+After editing `desktop/plugin.js`, **Rescan** is needed to refresh the copy. Alternatively, symlink the folder from a
+development checkout and it reloads on every save.
 
-## Ajan araçları
+## Agent tools
 
-| Araç | Parametreler | Ne zaman |
+| Tool | Parameters | When |
 |---|---|---|
-| `session_classify` | `delegation` (`ben` / `yz-destekli` / `yz-yapar-ben-onaylarim` / `otonom`), `risk` (`dusuk` / `orta` / `yuksek`), `verification` (`test` / `goz` / `kaynak` / `uzman`), `work_type?` (`kod` / `arastirma` / `veri` / `yazi` / `tasarim`) | Yeni işe başlarken, ilk yanıttan önce. `yuksek` + `otonom` reddedilir. |
-| `session_define` | `acceptance_criteria`, `context_refs[]` | Sınıflandırmadan hemen sonra; doğrulanabilir kabul kriteri. Kart `fikir → tanimli`. |
-| `session_set_substate` | `substate`, `note?` | Kancaların göremediği durumlar: bilgi/erişim bekleme, inceleme için hazır vb. `onaylandi` konamaz. |
+| `session_classify` | `delegation` (`ben` me / `yz-destekli` AI-assisted / `yz-yapar-ben-onaylarim` AI does, I approve / `otonom` autonomous), `risk` (`dusuk` low / `orta` medium / `yuksek` high), `verification` (`test` / `goz` eyeball / `kaynak` sources / `uzman` expert), `work_type?` (`kod` code / `arastirma` research / `veri` data / `yazi` writing / `tasarim` design) | When starting new work, before the first reply. `yuksek` + `otonom` is rejected. |
+| `session_define` | `acceptance_criteria`, `context_refs[]` | Right after classifying; verifiable acceptance criteria. The card goes `fikir → tanimli`. |
+| `session_set_substate` | `substate`, `note?` | States the hooks cannot see: waiting for information/access, ready for review, etc. `onaylandi` cannot be set. |
 
-`skills/session-board/SKILL.md` ajana bu akışı öğretir. Sistem istemine tek paragraflık bir kural eklenir (önbellek
-dostu, oturum boyunca sabit).
+`skills/session-board/SKILL.md` teaches the agent this flow. A one-paragraph rule is added to the system prompt
+(cache friendly, constant for the whole session).
 
-## Sorun giderme
+## Troubleshooting
 
-| Belirti | Neden / çözüm |
+| Symptom | Cause / fix |
 |---|---|
-| Kanban sayfası "404" ya da boş | REST arka ucu yüklenmemiş: `hermes plugins enable session-board` ve gateway restart. |
-| Sol menüde Kanban yok, rozetler yok | Masaüstü yarısı kapalı: Capabilities → Plugins → Rescan → Session Board anahtarı. |
-| Kartlar hareket etmiyor | Kancalar gateway başlangıcında yüklenir; etkinleştirmeden sonra restart gerekir. Kartı elle değiştirdiysen (`manual_override`) bir sonraki kullanıcı mesajına kadar kancalar dokunmaz. |
-| Eski oturumlar "sınıflandırılmamış" | Normal. Oturumda ajanın `session_classify` çağırmasını bekle (en çok 3 tur hatırlatılır). |
-| Sürükle-bırak reddedildi | Kart üstündeki kırmızı metin hangi kuralın engellediğini söyler (ör. yüksek riskli kart incelemeyi atlayamaz). |
+| Kanban page shows "404" or is empty | The REST backend is not loaded: `hermes plugins enable session-board` and restart the gateway. |
+| No Kanban in the left menu, no badges | The desktop half is off: Capabilities → Plugins → Rescan → Session Board switch. |
+| Cards do not move | Hooks load at gateway startup; a restart is needed after enabling. If you changed the card by hand (`manual_override`) the hooks leave it alone until the next user message. |
+| Old sessions are "unclassified" | Normal. Wait for the agent to call `session_classify` in that session (it is reminded for at most 3 turns). |
+| Drag and drop was rejected | The red text on the card says which rule blocked it (e.g. a high-risk card cannot skip review). |
 
-## Durum modeli
+## State model
 
-| Aşama | Alt durumlar |
+Stages (identifier → meaning):
+
+| Stage | Meaning |
 |---|---|
-| fikir, tanimli | — |
-| yapay-zekada, duzeltmede | okunuyor, okundu-yazilmadi, yaziliyor, yazildi-test-edilmedi |
-| (her aşamada, aşama değişmez) | onay-bekliyor, bilgi-bekliyor, erisim-bekliyor |
-| incelemede | yazildi-incelenmedi, duzeltme-istendi |
-| bitti | onaylandi |
+| `fikir` | Idea — not defined yet |
+| `tanimli` | Defined — acceptance criteria written |
+| `yapay-zekada` | With the AI — the agent is working |
+| `incelemede` | In review — waiting for the user's review |
+| `duzeltmede` | Fixing — a correction round after review |
+| `bitti` | Done |
 
-### Otomatik türetme (kancalar)
+Substates (identifier → meaning) and the stages they belong to:
 
-| Olay | Sonuç |
+| Stage | Substate | Meaning |
+|---|---|---|
+| `fikir`, `tanimli` | — | |
+| `yapay-zekada`, `duzeltmede` | `okunuyor` | Reading |
+| | `okundu-yazilmadi` | Read, nothing written |
+| | `yaziliyor` | Writing |
+| | `yazildi-test-edilmedi` | Written, not tested |
+| (any stage; the stage does not change) | `onay-bekliyor` | Awaiting approval |
+| | `bilgi-bekliyor` | Awaiting information |
+| | `erisim-bekliyor` | Awaiting access |
+| `incelemede` | `yazildi-incelenmedi` | Written, not reviewed |
+| | `duzeltme-istendi` | Changes requested |
+| `bitti` | `onaylandi` | Approved |
+
+### Automatic derivation (hooks)
+
+| Event | Result |
 |---|---|
-| Kullanıcı mesajı (`pre_llm_call`) | aktif aşama / okunuyor; `incelemede` iken → `duzeltmede`, `rounds += 1`; `manual_override` kalkar |
-| Okuma aracı (`pre_tool_call`) | okunuyor (henüz yazma yoksa) |
-| Metin akışı başlar, yazma yok (`on_stream_delta`, `on_interim_message`) | okundu-yazilmadi |
-| Yazma / düzenleme / komut aracı | yaziliyor |
-| Tur sonu (`post_llm_call`): yazma var, test yok | yazildi-test-edilmedi (aşama değişmez; incelemeye test koşunca ya da elle geçer) |
-| Tur sonu: risk dusuk + verification test + testler geçti | bitti / onaylandi |
-| Tur sonu: diğer | incelemede / yazildi-incelenmedi |
-| Onay ya da sudo istemi (`on_human_input_request`) | onay-bekliyor → çözülünce önceki alt duruma döner |
-| `clarify` sorusu | bilgi-bekliyor |
-| `api_request_error` 401/403 ya da araç sonucunda yetki/anahtar hatası | erisim-bekliyor (tur sonunda korunur) |
-| `post_compaction` | yeni oturum kimliği lineage köküne bağlanır |
+| User message (`pre_llm_call`) | active stage / `okunuyor`; from `incelemede` → `duzeltmede`, `rounds += 1`; `manual_override` is cleared |
+| Read tool (`pre_tool_call`) | `okunuyor` (if nothing has been written yet) |
+| Text stream starts, no writes (`on_stream_delta`, `on_interim_message`) | `okundu-yazilmadi` |
+| Write / edit / command tool | `yaziliyor` |
+| Turn end (`post_llm_call`): writes, no tests | `yazildi-test-edilmedi` (stage unchanged; moves to review once tests run, or by hand) |
+| Turn end: risk `dusuk` + verification `test` + tests passed | `bitti` / `onaylandi` |
+| Turn end: otherwise | `incelemede` / `yazildi-incelenmedi` |
+| Approval or sudo prompt (`on_human_input_request`) | `onay-bekliyor` → back to the previous substate once resolved |
+| `clarify` question | `bilgi-bekliyor` |
+| `api_request_error` 401/403 or an auth/key error in a tool result | `erisim-bekliyor` (kept at turn end) |
+| `post_compaction` | the new session id is linked to the lineage root |
 
-Okuma ve yazma araç listeleri, test komutu desenleri ve erişim hatası desenleri ayarlardan değiştirilir.
-Alt ajan oturumları (`parent_session_id` dolu ve alias yok) kart açmaz.
+The read and write tool lists, test command patterns and access error patterns can be changed in the settings.
+Subagent sessions (`parent_session_id` set and no alias) do not open cards.
 
-### Kurallar
+### Rules
 
-- risk `yuksek` iken delegation `otonom` olamaz; `yuksek` riskli oturum `incelemede`yi atlayıp `bitti`ye geçemez.
-- risk `dusuk` ve verification `test` ise testler geçince doğrudan `bitti/onaylandi`. Diğer durumlarda
-  `bitti` yalnızca kullanıcı onayıyla olur (sürükle-bırak ya da rozet menüsü). Ajan aracı `onaylandi`
-  koyamaz.
-- `incelemede` WIP limiti 3'tür (ayarlanabilir). Sayı limiti aşınca kolon başlığı uyarı rengine döner.
-- `rounds` 3'e ulaşınca kart `fikir`e döner ve "kriter yeniden yazılmalı" notu çıkar. `session_define`
-  ya da elle bir değişiklik yapılana kadar otomatik türetme kartı ezmez.
-- `okundu-yazilmadi` durumunda süre eşiğinden (15 dk) uzun kalan kart ⚠ ile işaretlenir.
-- Elle değişiklik `manual_override = true` yapar; bir sonraki kullanıcı mesajına kadar kancalar o
-  oturuma dokunmaz.
+- delegation cannot be `otonom` while risk is `yuksek`; a `yuksek`-risk session cannot skip `incelemede` to reach
+  `bitti`.
+- If risk is `dusuk` and verification is `test`, passing tests go straight to `bitti/onaylandi`. Otherwise `bitti`
+  only happens with the user's approval (drag and drop or the badge menu). The agent tool cannot set `onaylandi`.
+- The WIP limit for `incelemede` is 3 (configurable). When the count exceeds it, the column header turns to the
+  warning colour.
+- When `rounds` reaches 3 the card returns to `fikir` with the note "kriter yeniden yazılmalı" (criteria must be
+  rewritten; shown translated in the UI). Automatic derivation does not overwrite the card until `session_define`
+  or a manual change.
+- A card staying in `okundu-yazilmadi` longer than the staleness threshold (15 min) is marked with ⚠.
+- A manual change sets `manual_override = true`; the hooks leave that session alone until the next user message.
+
+Rule rejection messages are stable Turkish source texts returned as `detail` / `error`; the desktop shows them in the
+active language.
 
 ## REST
 
-| Yöntem | Yol | Gövde |
+| Method | Path | Body |
 |---|---|---|
-| POST | `/board` | `{ids: [...], include_archived?: bool}` → kartlar (her kartta `groups` / `timeline`: son işlemler özeti), üst veri, arşivliler, ayarlar, `subagents: {id: [satır]}` |
-| POST | `/cards/{id}/stage` | `{stage}`; kural ihlalinde 409 `{detail}` |
+| POST | `/board` | `{ids: [...], include_archived?: bool}` → cards (each card has `groups` / `timeline`: the recent-actions summary), metadata, archived sessions, settings, `subagents: {id: [row]}` |
+| POST | `/cards/{id}/stage` | `{stage}`; 409 `{detail}` on a rule violation |
 | POST | `/cards/{id}/substate` | `{substate}` |
-| POST | `/cards/{id}/labels` | `{delegation?, risk?, verification?, work_type?}` (`null` temizler) |
-| GET/PUT | `/settings` | ayarlar; geçersiz değerde 422 |
+| POST | `/cards/{id}/labels` | `{delegation?, risk?, verification?, work_type?}` (`null` clears) |
+| GET/PUT | `/settings` | settings; 422 on an invalid value |
 
-Her değişiklik `plugin.session-board.card.changed` olayını yayınlar. Masaüstü buna göre yeniler; ayrıca
-5 sn aralıkla yoklama yapar.
+Settings keys: `wip_limit_review`, `stale_minutes`, `read_tools`, `write_tools`, `test_patterns`,
+`access_error_patterns`, `default_grouping` (`none` / `work_type` / `delegation` / `risk` / `project`), `badge_text`
+(`short` / `long`), `badge_activity` (bool), `language` (`auto` / `tr` / `en`, default `auto`). `/board` returns the
+same settings object.
 
-## Testler
+Every change broadcasts the `plugin.session-board.card.changed` event. The desktop refreshes on it and also polls
+every 5 s.
+
+## Tests
 
 ```bash
 cd ~/.hermes/plugins/session-board
-# fastapi + ruamel gereken testler için gateway'in venv python'u (ps / installs/*/environments/*/venv)
+# tests that need fastapi + ruamel use the gateway's venv python (ps / installs/*/environments/*/venv)
 PY=$(ls -td ~/.hermes/installs/*/environments/*/venv/bin/python | head -1)
 $PY -m unittest discover -s tests -v
 node --import ./tests/desktop/register.mjs --test tests/desktop_smoke.test.mjs

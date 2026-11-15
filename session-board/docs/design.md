@@ -1,58 +1,59 @@
-# session-board — tasarım kaydı (2026-11-15)
+# session-board — design record (2026-11-15)
 
-Kaynak: kullanıcının spesifikasyonu (oturum = birim; rozet + Kanban sayfası) + aşağıdaki kararlar.
+Source: the user's specification (session = unit; badge + Kanban page) + the decisions below.
 
-## Kullanıcı kararları (2026-11-15)
-- Backend `dashboard/plugin_api.py` + `dashboard/manifest.json` (Hermes yalnızca `dashboard/` altını mount eder;
+## User decisions (2026-11-15)
+- Backend `dashboard/plugin_api.py` + `dashboard/manifest.json` (Hermes only mounts what is under `dashboard/`;
   `web_server_dashboard.py::_safe_plugin_api_relpath`).
-- Rota `/session-board`, kenar çubuğu etiketi `Kanban` (yerleşik Kanban eklentisi `/kanban` kullanır).
-- Tur sonunda yazma var + test yok → `yapay-zekada|duzeltmede / yazildi-test-edilmedi`; incelemeye ancak test
-  koşunca ya da elle geçer.
-- Gateway yeniden başlatmayı kullanıcı elle yapar.
+- Route `/session-board`, sidebar label `Kanban` (the built-in Kanban plugin uses `/kanban`).
+- Turn end with writes + no tests → `yapay-zekada|duzeltmede / yazildi-test-edilmedi`; the card only moves to review
+  once tests run, or by hand.
+- The user restarts the gateway by hand.
 
-## Yaklaşımlar
-1. **Seçilen:** birleşik paket (agent yarısı + `dashboard/` REST + `desktop/plugin.js`), tek SQLite
-   (`plugin-data/session-board/data.db`), kurallar Python'da tek yerde; masaüstü kural ihlalini REST'in 409
-   yanıtından okur.
-2. Kuralları JS'te de çoğaltmak — reddedildi: iki kaynak kayar.
-3. Durumu `ctx.storage`'da tutmak — reddedildi: ajan kancaları göremez.
+## Approaches
+1. **Chosen:** a combined package (agent half + `dashboard/` REST + `desktop/plugin.js`), a single SQLite
+   (`plugin-data/session-board/data.db`), rules in one place in Python; the desktop reads rule violations from the
+   REST 409 response.
+2. Duplicating the rules in JS as well — rejected: two sources drift apart.
+3. Keeping state in `ctx.storage` — rejected: agent hooks cannot see it.
 
-## Mimari
-- `session_board_core/` (saf Python, hermes'e bağımlılık yok):
-  - `rules.py` — aşamalar, alt durumlar, etiket değerleri, `validate_labels`, `validate_transition`,
+## Architecture
+- `session_board_core/` (pure Python, no dependency on hermes):
+  - `rules.py` — stages, substates, label values, `validate_labels`, `validate_transition`,
     `stage_for_substate`, `is_stale`.
   - `store.py` — SQLite (cards, turns, aliases, settings); `Store(conn, now=..., on_change=...)`.
-  - `deriver.py` — kanca olaylarından durum türetme (`Deriver(store)`), araç sınıflandırması.
-- `__init__.py` — `register(ctx)`: kancalar → `Deriver`, 3 araç, skill.
+  - `deriver.py` — state derivation from hook events (`Deriver(store)`), tool classification.
+- `__init__.py` — `register(ctx)`: hooks → `Deriver`, 3 tools, skill.
 - `dashboard/plugin_api.py` — `/board`, `/cards/{id}/stage|substate|labels`, `/settings`.
-- `desktop/plugin.js` — rozet (`SESSION_ROW_AREAS.trailing`), rota + nav, ayar sayfası.
-- Canlı yansıma: `broadcast_plugin_event('session-board','card.changed')` → `host.onEvent`; yedek olarak 5 sn
-  `useQuery` yoklaması.
+- `desktop/plugin.js` — badge (`SESSION_ROW_AREAS.trailing`), route + nav, settings page.
+- Live updates: `broadcast_plugin_event('session-board','card.changed')` → `host.onEvent`; as a fallback a 5 s
+  `useQuery` poll.
 
-## Benim kararlarım (düzeltilebilir)
-- Kart anahtarı = durable lineage kökü. `post_compaction` ile `aliases(yeni→kök)`. Masaüstü önce kökü, sonra
-  `session.list` tip id'sini dener.
-- Kart yalnızca `pre_llm_call` ile ve `parent_session_id` boşken açılır (alt ajan oturumları kart açmaz; ana
-  kartın altında listelenir — bkz. `docs/superpowers/specs/2026-11-15-subagents-design.md`).
-- Sınıflandırılmamış = `delegation/risk/verification` boş. Rozet soluk "sınıflandırılmamış"; türetilen durum
-  tooltip'te görünür. Kartı olmayan oturumlar board'da `fikir` kolonunda, sınıflandırılmamış.
-- Tur başı (kullanıcı mesajı): aşama aktif (`yapay-zekada`, düzeltmedeyse `duzeltmede`), alt durum `okunuyor`.
-- `incelemede → duzeltmede` geçişi (türetilmiş ya da elle) `rounds += 1`. `rounds >= 3` → `fikir` +
-  `needs_rewrite` ("kriter yeniden yazılmalı"); `session_define` ya da elle değişiklik kilidi kaldırır.
-- `okundu-yazilmadi`: okuma sonrası ilk metin akışı (`on_stream_delta kind=text` / `on_interim_message`),
-  henüz yazma yoksa.
-- `bilgi-bekliyor`: `clarify` (`on_human_input_request kind=clarify`) ya da ajan aracı. Metindeki soru işareti
-  sezgisi yok.
-- `onay-bekliyor`: `on_human_input_request kind=approval|sudo`; çözülünce önceki alt duruma döner.
-- `erisim-bekliyor`: `api_request_error` 401/403 ya da araç sonucunda yetki/anahtar deseni; sonraki araç
-  çağrısı ezer, tur sonunda bekleme durumu korunur.
-- Test = komut deseni listesi (ayarlanabilir); `exit_code == 0` → geçti.
-- Elle `bitti` (sürükle / menü) = kullanıcı onayı. Ajan aracı `onaylandi`'yı yalnızca otomatik koşul
-  (risk dusuk + verification test + bu turda testler geçti) sağlanırsa koyabilir.
-- WIP limiti reddetmez, kolon başlığını uyarı rengine çevirir (limit aşılınca: sayı > limit).
-- Ayarlar SQLite `settings` tablosunda; masaüstü ayar sayfası `ctx.rest` ile yazar.
-- Arşivlenmiş oturumlar: `session.list` zaten dışlar; "Arşivlenenleri göster" açıkken kartı olan arşivli
-  oturumlar `state.db`'den (salt okuma, yalnız üst veri) gelir.
+## My decisions (can be corrected)
+- Card key = durable lineage root. `post_compaction` writes `aliases(new→root)`. The desktop tries the root first,
+  then the tip id from `session.list`.
+- A card is only opened by `pre_llm_call` and only while `parent_session_id` is empty (subagent sessions open no
+  card; they are listed under the parent card — see `docs/superpowers/specs/2026-11-15-subagents-design.md`).
+- Unclassified = `delegation/risk/verification` empty. The badge shows a faded "unclassified"; the derived state is
+  visible in the tooltip. Sessions without a card sit in the `fikir` column on the board, unclassified.
+- Turn start (user message): stage active (`yapay-zekada`, or `duzeltmede` when fixing), substate `okunuyor`.
+- The `incelemede → duzeltmede` transition (derived or manual) does `rounds += 1`. `rounds >= 3` → `fikir` +
+  `needs_rewrite` ("kriter yeniden yazılmalı", criteria must be rewritten); `session_define` or a manual change
+  lifts the lock.
+- `okundu-yazilmadi`: the first text stream after reading (`on_stream_delta kind=text` / `on_interim_message`),
+  while nothing has been written yet.
+- `bilgi-bekliyor`: `clarify` (`on_human_input_request kind=clarify`) or the agent tool. No question-mark heuristic
+  on the text.
+- `onay-bekliyor`: `on_human_input_request kind=approval|sudo`; returns to the previous substate once resolved.
+- `erisim-bekliyor`: `api_request_error` 401/403 or an auth/key pattern in a tool result; the next tool call
+  overrides it, the waiting state is kept at turn end.
+- Test = a list of command patterns (configurable); `exit_code == 0` → passed.
+- Manual `bitti` (drag / menu) = user approval. The agent tool may set `onaylandi` only when the automatic condition
+  holds (risk dusuk + verification test + tests passed in this turn).
+- The WIP limit does not reject; it turns the column header to the warning colour (when exceeded: count > limit).
+- Settings live in the SQLite `settings` table; the desktop settings page writes them via `ctx.rest`.
+- Archived sessions: `session.list` already excludes them; with "Show archived" on, archived sessions that have a
+  card come from `state.db` (read-only, metadata only).
 
-## Hedef dışı
-- Oturum içeriği kopyalamak; çekirdek dosyaları değiştirmek; yerleşik Kanban ile entegrasyon.
+## Out of scope
+- Copying session content; changing core files; integration with the built-in Kanban.

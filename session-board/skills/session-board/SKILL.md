@@ -3,36 +3,43 @@ name: session-board
 description: Use when starting or progressing work in a session tracked by session-board. Classify, define, update substate.
 ---
 
-# session-board — oturum iş akışı
+# session-board — session workflow
 
-Her oturum bir karttır. Aşamalar: `fikir → tanimli → yapay-zekada → incelemede → (duzeltmede) → bitti`.
-Kancalar alt durumu çoğunlukla kendisi türetir (okuma, yazma, test, onay, tur sonu). Senin işin, kancaların
-göremediği bilgiyi vermek.
+Every session is a card. Stages: `fikir → tanimli → yapay-zekada → incelemede → (duzeltmede) → bitti`
+(idea → defined → with the AI → in review → (fixing) → done). Stage, substate and label values are Turkish
+identifiers: pass them exactly as written here. Keep answering the user in the user's own language.
 
-## Yeni bir işe başlarken (ilk turda, çalışmaya geçmeden önce — zorunlu)
+Hooks derive the substate by themselves most of the time (reading, writing, tests, approval, turn end). Your job
+is to provide the information the hooks cannot see.
 
-Oturum sınıflandırılmamışsa ilk yanıtından önce aşağıdaki iki aracı çağır. Kullanıcı mesajında
-`[session-board] Bu oturum henüz sınıflandırılmamış…` notu görürsen bu adımı atlamışsın demektir:
-şimdi yap.
+## When starting new work (in the first turn, before starting the work — mandatory)
+
+If the session is not classified, call the two tools below before your first reply. If you see the note
+`[session-board] This session is not classified yet…` in the user message, you skipped this step:
+do it now.
 
 1. `session_classify(delegation, risk, verification, work_type?)`
-   - delegation: `ben` | `yz-destekli` | `yz-yapar-ben-onaylarim` | `otonom`
-   - risk: `dusuk` (geri alınır) | `orta` | `yuksek` (geri alınmaz / dışarı gider: yayın, ödeme, e-posta, silme)
-   - verification: `test` | `goz` | `kaynak` | `uzman`
-   - work_type: `kod` | `arastirma` | `veri` | `yazi` | `tasarim`
-   - Kural: risk `yuksek` iken delegation `otonom` olamaz. Emin değilsen riski yüksek seç.
-2. `session_define(acceptance_criteria, context_refs)` — kabul kriteri doğrulanabilir olsun ("testler geçer",
-   "X dosyası Y'yi içerir"); `context_refs` dosya yolları / URL'ler.
+   - delegation: `ben` (me) | `yz-destekli` (AI-assisted) | `yz-yapar-ben-onaylarim` (AI does it, I approve) |
+     `otonom` (autonomous)
+   - risk: `dusuk` (low: reversible) | `orta` (medium) | `yuksek` (high: irreversible / leaves the machine:
+     publishing, payment, email, deletion)
+   - verification: `test` | `goz` (eyeball) | `kaynak` (sources) | `uzman` (expert)
+   - work_type: `kod` (code) | `arastirma` (research) | `veri` (data) | `yazi` (writing) | `tasarim` (design)
+   - Rule: delegation cannot be `otonom` while risk is `yuksek`. If unsure, choose the high risk.
+2. `session_define(acceptance_criteria, context_refs)` — make the acceptance criteria verifiable ("tests pass",
+   "file X contains Y"); `context_refs` are file paths / URLs.
 
-Kullanıcı sınıflandırmayı ya da kriteri zaten verdiyse onu kullan; tahmin edemiyorsan tek bir soruyla sor.
+If the user already gave the classification or the criteria, use them; if you cannot infer them, ask a single
+question.
 
-## Çalışırken
+## While working
 
-- Kullanıcıdan bilgi bekleyerek duruyorsan: `session_set_substate("bilgi-bekliyor", note=...)`.
-- Erişim/anahtar eksikse: `session_set_substate("erisim-bekliyor", note=...)`.
-- Kod yazdıysan doğrulama komutunu (test) çalıştır; test koşmadan biten tur kartı
-  `yazildi-test-edilmedi`de bırakır ve incelemeye geçmez.
-- `onaylandi` / `bitti`yi sen koyamazsın: yalnızca kullanıcı onaylar (ya da risk `dusuk` + verification
-  `test` iken testler geçince otomatik olur).
-- Aynı iş 3 inceleme turunda kabul edilmezse kart `fikir`e döner ("kriter yeniden yazılmalı"): kullanıcıyla
-  kriteri netleştirip `session_define` ile yeniden yaz.
+- If you stop to wait for information from the user: `session_set_substate("bilgi-bekliyor", note=...)`.
+- If access / a key is missing: `session_set_substate("erisim-bekliyor", note=...)`.
+- If you wrote code, run the verification command (tests); a turn that ends without running tests leaves the card
+  in `yazildi-test-edilmedi` (written, not tested) and it does not move to review.
+- You cannot set `onaylandi` / `bitti` (approved / done): only the user approves (or it happens automatically when
+  risk is `dusuk` + verification is `test` and the tests pass).
+- If the same work is not accepted within 3 review rounds, the card goes back to `fikir` with the note
+  "kriter yeniden yazılmalı" (criteria must be rewritten): clarify the criteria with the user and rewrite them with
+  `session_define`.

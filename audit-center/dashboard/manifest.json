@@ -1,7 +1,7 @@
 {
   "name": "audit-center",
-  "label": "Denetim Merkezi",
-  "description": "Salt-okunur maliyet, token, işlem geçmişi, yetki/onay ve denetim raporu merkezi",
+  "label": "Audit Center",
+  "description": "Read-only center for costs, tokens, operation history, permissions/approvals and audit reports",
   "icon": "Shield",
   "version": "1.0.0",
   "tab": {

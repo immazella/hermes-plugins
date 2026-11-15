@@ -1,5 +1,5 @@
-// Node yükleyici kancası: masaüstü eklentisinin içe aktarmalarını testte çözer.
-// '@hermes/plugin-sdk' → sahte SDK; react / react-dom / @tanstack/react-query → hermes-agent node_modules.
+// Node loader hook: resolves the desktop plugin's imports under test.
+// '@hermes/plugin-sdk' → fake SDK; react / react-dom / @tanstack/react-query → hermes-agent node_modules.
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import path from 'node:path'

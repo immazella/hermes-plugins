@@ -1,52 +1,53 @@
-# Alt ajanları Kanban kartında gösterme — kısa tasarım
+# Showing subagents on the Kanban card — short design
 
-## Amaç
-Bir oturum `delegate_task` ile alt ajan çalıştırdığında hangi alt ajanların hangi oturuma bağlı olduğu, ne iş
-yaptığı ve şu an ne durumda olduğu Kanban'da görünsün. Bugün eklenti `parent_session_id` dolu oturumları
-tamamen atlıyor; alt ajan işi panoda görünmüyor.
+## Goal
+When a session runs subagents with `delegate_task`, the Kanban should show which subagents belong to which session,
+what work they do and what state they are in right now. Today the plugin skips sessions with `parent_session_id`
+entirely; subagent work is invisible on the board.
 
-## Yaklaşımlar
-- **A — Ana kartın içinde bağlı görev listesi (seçilen, kullanıcı kararı 2026-11-15).** Pano kalabalıklaşmaz,
-  WIP değişmez; alt ajanın çıktısını ana ajan değerlendirdiği için onay ana kartta kalır.
-- B — Her alt ajan ayrı kart: görünür ama tek oturum 5 kart üretebilir; onaylanmayan kartlar İncelemede birikir.
-- C — A varsayılan + "ayrı kart" seçeneği: B'nin sorunlarını taşır, şimdilik gereksiz.
+## Approaches
+- **A — A linked task list inside the parent card (chosen, user decision 2026-11-15).** The board does not get
+  crowded, WIP does not change; since the parent agent evaluates the subagent's output, approval stays on the parent
+  card.
+- B — A separate card per subagent: visible, but one session can produce 5 cards; unapproved cards pile up in review.
+- C — A by default + a "separate card" option: carries B's problems, unnecessary for now.
 
-## Hedefler
-- Ana kartta: `Alt ajanlar 2/3 ✓` özeti + satır başına durum simgesi (⟳ çalışıyor, ✓ tamamlandı, ✗ başarısız,
-  ⏸ kesildi, ? bilinmiyor), görev metni (kısaltılmış), süre ya da çalışırken son araç.
-- Satırın üstüne gelince: tam görev, rol, sonuç özetinin başı (≤300 karakter), süre.
-- Oturum satırı rozetinde çalışan alt ajan varsa `⟳2` eki.
-- İç içe alt ajanlar (alt ajanın alt ajanı) en üstteki ana karta bağlanır, girinti ile gösterilir.
-- Geçmiş 6 alt ajan oturumu `state.db`'den bir kez geriye dönük doldurulur.
+## Goals
+- On the parent card: a `Subagents 2/3 ✓` summary + a status symbol per row (⟳ running, ✓ completed, ✗ failed,
+  ⏸ interrupted, ? unknown), the goal text (shortened), the duration or, while running, the last tool.
+- Hovering a row: the full goal, role, the beginning of the result summary (≤300 characters), duration.
+- A `⟳2` suffix on the session row badge when subagents are running.
+- Nested subagents (a subagent's subagent) attach to the top-level parent card and are shown indented.
+- The 6 historical subagent sessions are backfilled once from `state.db`.
 
-## Hedef dışı / istenmeyenler
-- Alt ajan için ayrı kart, ayrı onay, ayrı etiket yok.
-- Alt ajan durumu ana kartın aşamasını/alt durumunu **değiştirmez** (kurallar aynen kalır).
-- Alt ajanın konuşma içeriği kopyalanmaz; yalnızca üst veri + kancanın zaten redakte ettiği özetin başı.
+## Out of scope / unwanted
+- No separate card, approval or labels for subagents.
+- Subagent state does **not change** the parent card's stage/substate (the rules stay as they are).
+- The subagent's conversation content is not copied; only metadata + the beginning of the summary the hook already
+  redacts.
 
-## Nasıl (kararlaştırılan + benim kararlarım)
-- **Kaynak:** Hermes'in `subagent_start` (parent_session_id, child_session_id, child_subagent_id,
-  parent_subagent_id, child_role, child_goal) ve `subagent_stop` (child_status, child_summary, duration_ms,
-  tool_call_history) kancaları. Senkron ve arka plan delegasyonların ikisi de `_finalize_child_results`
-  üzerinden `subagent_stop` tetikliyor.
-- **Canlı etkinlik (benim kararım):** `pre_tool_call` alt ajan oturum kimliğiyle gelirse kart açılmaz; yalnız
-  o alt ajan satırının `last_tool` ve `tool_count` alanı güncellenir.
-- **Depo:** yeni `subagents` tablosu (`child_session_id` PK, `root_id`, `parent_session_id`, `subagent_id`,
+## How (agreed + my decisions)
+- **Source:** Hermes' `subagent_start` (parent_session_id, child_session_id, child_subagent_id,
+  parent_subagent_id, child_role, child_goal) and `subagent_stop` (child_status, child_summary, duration_ms,
+  tool_call_history) hooks. Both synchronous and background delegations fire `subagent_stop` through
+  `_finalize_child_results`.
+- **Live activity (my decision):** if `pre_tool_call` arrives with a subagent session id no card is opened; only the
+  `last_tool` and `tool_count` fields of that subagent's row are updated.
+- **Store:** a new `subagents` table (`child_session_id` PK, `root_id`, `parent_session_id`, `subagent_id`,
   `parent_subagent_id`, `depth`, `goal`, `role`, `status`, `summary`, `last_tool`, `tool_count`,
-  `started_at`, `ended_at`, `duration_ms`). `root_id` = ana oturumun lineage kökü; ana oturum kendisi bir alt
-  ajansa onun `root_id`'si.
-- **Takılı kalanlar (benim kararım):** gateway çökerse `stop` gelmeyebilir. Pano isteğinde `running` satırın
-  `state.db` oturumu `ended_at` taşıyorsa durum `bilinmiyor` olur.
-- **Geriye dönük doldurma (benim kararım):** eklenti ilk yüklenişte (ayar anahtarı `subagents_backfilled`)
-  `state.db`'deki `parent_session_id` dolu, başlığı `Subagent:` ile başlayan oturumları okur: görev = başlık
-  (önek atılmış), özet = son asistan mesajının başı, durum = `ended_at` varsa `tamamlandı`, yoksa `bilinmiyor`.
-  Sadece okuma; `state.db`'ye yazılmaz.
-- **REST:** `/board` yanıtına `subagents: {istenen_id: [satırlar]}` eklenir (kartı olmayan oturumlar dahil).
-- **Masaüstü:** `KanbanCard` altına liste (en çok 5 satır, fazlası `+k daha`, tıklayınca açılır);
-  tooltip'e özet. Satıra tıklama ana oturumu açar (alt ajan oturumları kenar çubuğunda gizli).
-- **Testler:** store, deriver/kanca (sentetik kwargs), API (`/board` alt ajan alanı, takılı satır), geriye dönük
-  doldurma (sahte `state.db`), node smoke (kart listesi + rozet eki). Mevcut 88 Python + node testleri geçmeye
-  devam eder.
+  `started_at`, `ended_at`, `duration_ms`). `root_id` = the parent session's lineage root; if the parent session is
+  itself a subagent, its `root_id`.
+- **Stuck rows (my decision):** if the gateway crashes, `stop` may never arrive. On a board request, a `running` row
+  whose `state.db` session has `ended_at` becomes `unknown`.
+- **Backfill (my decision):** on first load (setting key `subagents_backfilled`) the plugin reads sessions in
+  `state.db` with `parent_session_id` set and a title starting with `Subagent:`: goal = title (prefix removed),
+  summary = beginning of the last assistant message, status = `completed` if `ended_at` is set, otherwise `unknown`.
+  Read-only; nothing is written to `state.db`.
+- **REST:** `subagents: {requested_id: [rows]}` is added to the `/board` response (including sessions without a card).
+- **Desktop:** a list under `KanbanCard` (at most 5 rows, the rest behind `+k more`, opens on click); a summary in the
+  tooltip. Clicking a row opens the parent session (subagent sessions are hidden in the sidebar).
+- **Tests:** store, deriver/hooks (synthetic kwargs), API (`/board` subagents field, stuck row), backfill (fake
+  `state.db`), node smoke (card list + badge suffix). The existing 88 Python + node tests keep passing.
 
-## İnşa edene kalan
-Satır görünümünün ince ayarı (renk, yazı boyutu) mevcut kart stilini izler.
+## Left to the implementer
+Fine-tuning of the row look (colour, font size) follows the existing card style.

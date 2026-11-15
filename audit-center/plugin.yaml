@@ -1,6 +1,6 @@
 name: audit-center
 version: 1.0.0
-description: "Hermes Denetim Merkezi (Audit Center v1) - salt-okunur maliyet, işlem geçmişi, yetki/onay ve raporlama eklentisi."
+description: "Hermes Audit Center v1 - read-only costs, operation history, permissions/approvals and reporting (Turkish / English UI)."
 author: "Hermes Audit Center"
 manifest_version: 2
 capabilities: []

@@ -1,4 +1,7 @@
-"""Kural testleri: her kural için bir geçen ve bir reddedilen durum."""
+"""Rule tests: one passing and one rejected case per rule.
+
+The rule rejection texts are stable Turkish source strings (the desktop maps them), so assertIn checks Turkish words.
+"""
 
 import os
 import sys

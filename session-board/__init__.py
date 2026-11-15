@@ -1,4 +1,4 @@
-"""session-board — ajan tarafı: kancalarla alt durum türetme + oturum sınıflandırma araçları."""
+"""session-board — agent side: substate derivation from hooks + session classification tools."""
 
 from __future__ import annotations
 
@@ -8,13 +8,15 @@ from .session_board_core import hooks as _hooks
 from .session_board_core import runtime
 from .session_board_core import tools as _tools
 
+# System-prompt section (agent-facing, English). Label values such as 'yuksek' / 'otonom' / 'bilgi-bekliyor' are
+# stored identifiers. The model still answers the user in the user's language.
 _GUIDANCE = (
-    "Oturumlar session-board ile izlenir. KURAL: bir işe başlarken, ilk yanıtından önce oturum sınıflandırılmamışsa "
-    "session_classify(delegation, risk, verification, work_type) çağır; ardından session_define(acceptance_criteria, "
-    "context_refs) ile doğrulanabilir kabul kriterini yaz. Emin değilsen riski yüksek seç; risk yüksekken delegation "
-    "otonom olamaz. Bilgi beklerken session_set_substate('bilgi-bekliyor'). 3+ adımlı işte todo_list kullan, "
-    "adım durumlarını güncel tut (Kanban plan çubuğu buradan okur). "
-    "Ayrıntı: skill_view('session-board:session-board')."
+    "Sessions are tracked by session-board. RULE: when starting work, if the session is not classified yet, call "
+    "session_classify(delegation, risk, verification, work_type) before your first reply; then write verifiable "
+    "acceptance criteria with session_define(acceptance_criteria, context_refs). If unsure, pick risk 'yuksek' "
+    "(high); delegation cannot be 'otonom' then. While waiting for information call "
+    "session_set_substate('bilgi-bekliyor'). For work with 3+ steps use todo_list and keep step statuses current "
+    "(the Kanban plan bar reads it). Details: skill_view('session-board:session-board')."
 )
 
 
@@ -34,6 +36,6 @@ def register(ctx):
         ctx.register_hook(hook_name, fn)
     skill = Path(__file__).parent / "skills" / "session-board" / "SKILL.md"
     if skill.is_file():
-        ctx.register_skill("session-board", skill, description="Oturumu sınıflandır, kriter yaz, alt durumu güncelle.")
+        ctx.register_skill("session-board", skill, description="Classify the session, write criteria, update the substate.")
     if hasattr(ctx, "register_system_prompt_section"):
         ctx.register_system_prompt_section("session-board.guidance", _GUIDANCE, position="after_memory", max_chars=600)

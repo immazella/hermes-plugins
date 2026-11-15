@@ -1,4 +1,4 @@
-"""Alt ajanlar: depo (subagents tablosu), kanca türetmesi."""
+"""Subagents: store (subagents table), hook derivation."""
 
 import os
 import sqlite3
@@ -121,7 +121,7 @@ class StoreSubagents(unittest.TestCase):
         self.store.subagent_started("c1", parent_id="p1", goal="x")
         self.assertEqual(set(self.store.subagents_for(["p1", "p2"])), {"p1"})
 
-    # ── son inceleme düzeltmeleri ──
+    # ── latest review fixes ──
     def test_hermes_error_status_counts_as_failed(self):
         self.store.subagent_started("c1", parent_id="p1", goal="x")
         self.assertEqual(self.store.subagent_stopped("c1", status="error")["status"], "failed")
@@ -145,7 +145,7 @@ class StoreSubagents(unittest.TestCase):
     def test_import_race_leaves_no_open_transaction(self):
         self.store.subagent_started("c1", parent_id="p1", goal="canlı")
         original = self.store._subagent_row
-        self.store._subagent_row = lambda cid: None if cid == "c1" else original(cid)  # yarış: kontrol satırı görmedi
+        self.store._subagent_row = lambda cid: None if cid == "c1" else original(cid)  # race: the check missed the row
         try:
             self.assertFalse(self.store.import_subagent({"child_session_id": "c1", "parent_session_id": "p1",
                                                          "goal": "eski", "status": "completed"}))

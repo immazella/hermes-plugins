@@ -1,4 +1,4 @@
-// Sahte @hermes/plugin-sdk — yalnızca session-board'un kullandığı yüzey. Gerçek React Query kullanır.
+// Fake @hermes/plugin-sdk — only the surface session-board uses. Uses the real React Query.
 import { QueryClient, useQuery as rqUseQuery } from '@tanstack/react-query'
 import { jsx } from 'react/jsx-runtime'
 
@@ -17,6 +17,11 @@ export const host = {
   state: {}
 }
 
+// App locale as the host's useI18n() reports it; tests switch it with setLocale().
+let appLocale = 'en-US'
+export const setLocale = locale => { appLocale = locale }
+export const useI18n = () => ({ locale: appLocale })
+
 export const ROUTES_AREA = 'routes'
 export const SIDEBAR_NAV_AREA = 'sidebar.nav'
 export const PALETTE_AREA = 'palette'
@@ -34,4 +39,8 @@ export const SelectValue = () => null
 export const SelectContent = pass('span')
 export const SelectItem = pass('span')
 export const Button = ({ children, onClick }) => jsx('button', { onClick, children })
-export const SegmentedControl = ({ value }) => jsx('span', { children: value })
+// Renders the option labels too, so tests can check the translated choices.
+export const SegmentedControl = ({ value, options = [] }) => jsx('span', {
+  'data-value': value,
+  children: options.map(o => jsx('span', { 'data-active': o.id === value ? 'true' : undefined, children: o.label }, o.id))
+})

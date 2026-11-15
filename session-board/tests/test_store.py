@@ -1,4 +1,4 @@
-"""Store: SQLite kalıcılığı, alias çözümü, merkezi geçiş (rounds kuralı dahil), ayarlar."""
+"""Store: SQLite persistence, alias resolution, the central transition (incl. the rounds rule), settings."""
 
 import os
 import sqlite3
@@ -141,6 +141,7 @@ class Settings(unittest.TestCase):
         self.assertIn("terminal", s["write_tools"])
         self.assertEqual(s["default_grouping"], "none")
         self.assertEqual(s["badge_text"], "short")
+        self.assertEqual(s["language"], "auto")
 
     def test_set_and_validate(self):
         store, _, _ = make_store(self)
@@ -152,6 +153,19 @@ class Settings(unittest.TestCase):
         _, err = store.set_settings({"read_tools": "read_file"})
         self.assertIsNotNone(err)
         self.assertEqual(set(DEFAULT_SETTINGS), set(store.settings()))
+
+    def test_language_choices(self):
+        store, _, changes = make_store(self)
+        for lang in ("tr", "en", "auto"):
+            s, err = store.set_settings({"language": lang})
+            self.assertIsNone(err)
+            self.assertEqual(s["language"], lang)
+        self.assertEqual(changes[-1], "*settings*")
+        for bad in ("de", "TR", "", None, 1):
+            s, err = store.set_settings({"language": bad})
+            self.assertIsNotNone(err, bad)
+            self.assertIn("language", err)
+            self.assertEqual(s["language"], "auto")
 
 
 if __name__ == "__main__":

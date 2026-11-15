@@ -1,8 +1,11 @@
 """session-board REST — /api/plugins/session-board/*.
 
-Tek doğruluk kaynağı ajan tarafıyla paylaşılan SQLite'tır (``plugin-data/session-board/data.db``).
-Oturum içeriğine dokunulmaz; ``state.db``'den yalnızca üst veri (başlık, model, klasör, arşiv bayrağı)
-salt okunur açılır.
+The single source of truth is the SQLite database shared with the agent side
+(``plugin-data/session-board/data.db``). Session content is never touched; ``state.db`` is opened read-only for
+metadata only (title, model, folder, archived flag).
+
+Settings (``GET/PUT /settings``, also returned by ``/board``) include ``language`` (``auto|tr|en``) for the desktop
+UI. Error ``detail`` strings are passed through verbatim; the desktop maps known rule rejections to its language.
 """
 
 from __future__ import annotations
@@ -22,13 +25,13 @@ _CORE = "session_board_core"
 
 
 def core(name: str):
-    """Paket kökündeki ``session_board_core`` alt modülünü yükle (bu dosya paketin parçası olarak içe
-    aktarılmadığı için göreli import kullanılamaz)."""
+    """Load a ``session_board_core`` submodule from the package root (this file is not imported as part of the
+    package, so relative imports are not available)."""
     if _CORE not in sys.modules:
         spec = importlib.util.spec_from_file_location(
             _CORE, _PKG / _CORE / "__init__.py", submodule_search_locations=[str(_PKG / _CORE)])
         if spec is None or spec.loader is None:
-            raise ImportError(f"{_CORE} bulunamadı: {_PKG}")
+            raise ImportError(f"{_CORE} not found: {_PKG}")
         module = importlib.util.module_from_spec(spec)
         sys.modules[_CORE] = module
         spec.loader.exec_module(module)
@@ -74,7 +77,7 @@ def _session_meta(ids: list[str], *, archived_only: bool = False) -> dict[str, d
 
 
 def _subagents(store, ids: list[str]) -> dict[str, list[dict]]:
-    """Alt ajanlar: önce state.db'den eksikleri doldur / takılıları uzlaştır (salt okunur), sonra depodan oku."""
+    """Subagents: first backfill missing rows / reconcile stuck ones from state.db (read-only), then read the store."""
     path = state_db_path()
     if ids and path.exists():
         try:
@@ -85,7 +88,7 @@ def _subagents(store, ids: list[str]) -> dict[str, list[dict]]:
             try:
                 backfill.sync_from_state(store, conn, ids, now=time.time())
             except sqlite3.Error:
-                if store.conn.in_transaction:  # yarım kalan yazım ajan sürecinin kancalarını kilitlemesin
+                if store.conn.in_transaction:  # a half-done write must not lock the agent process's hooks
                     store.conn.rollback()
             finally:
                 conn.close()
@@ -103,8 +106,9 @@ def _open_state_ro():
 
 
 def _attach_thoughts(store, sid: str, entries: list[dict], state) -> list[dict]:
-    """Düşünme satırlarına ne düşünüldüğünün kısa özeti: aynı oturumun (ve sıkıştırma takma adlarının) model
-    mesajındaki düşünme metni, mesaj zamanı düşünme aralığının sonuna düşer. Salt okunur; hata olursa olduğu gibi."""
+    """Attach a short snippet of what was thought to thinking rows: the reasoning text of the same session's (and its
+    compaction aliases') assistant message whose timestamp falls at the end of the thinking span. Read-only; on
+    error the entries are returned unchanged. Snippets stay in the model's own language."""
     thinks = [e for e in entries if e.get("kind") == "think" and not e.get("target") and e.get("at") is not None]
     if not thinks or state is None:
         return entries
@@ -134,10 +138,10 @@ def _decorate(card: dict, settings: dict, now: float, state=None) -> dict:
     turn = store.turn(card["session_id"])
     return {
         **card,
-        # tam dosya yolları ön yüze gitmez; yalnız sayı
+        # full file paths never reach the front end; only the count
         "turn": {"file_count": len(turn["files"]), **{k: turn[k] for k in ("tool_count", "last_test", "started_at",
                                                                           "ended_at")}},
-        # rozet ipucu: son işlemler gruplu (düz liste değil); store sınırı kadar (50) kayıt özetlenir
+        # badge tooltip: recent actions grouped (not a flat list); up to the store limit (50) rows are summarised
         "groups": activity.summarize(_attach_thoughts(store, card["session_id"],
                                                       store.activity_log(card["session_id"], 50), state)),
         "classified": rules.is_classified(card),

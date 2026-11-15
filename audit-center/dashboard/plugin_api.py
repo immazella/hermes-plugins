@@ -8,6 +8,17 @@ Strictly read-only:
 - Reads config via `load_config_readonly()` and exposes only an allowlisted policy snapshot.
 - Never returns or exports raw message content, tool arguments, tool outputs, secrets,
   email addresses, or filesystem paths.
+
+Language (`lang`, `tr` | `en`):
+- Every route accepts an optional `lang` query parameter. Missing or unrecognised values
+  fall back to `tr`, so clients that never send `lang` get the same Turkish text as before.
+- Human-readable text is emitted under language-neutral keys (`time_semantics_notice`,
+  `side_effect_notice`, `status_text`, `detail`, ...) in the requested language.
+- The legacy Turkish keys (`*_tr`) are kept, with unchanged Turkish text, whenever the
+  effective language is `tr`; with `lang=en` they are omitted so English output carries no
+  Turkish text.
+- JSON keys, enum values (`actual`, `estimated`, `result_returned`, ...), CSV column names
+  and data read from `state.db` are never translated.
 """
 
 from __future__ import annotations
@@ -22,7 +33,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query
 from hermes_constants import get_hermes_home
 
 try:
@@ -69,6 +80,117 @@ TIME_SEMANTICS_NOTICE_TR = (
 SIDE_EFFECT_NOTICE_TR = (
     "Araç yanıtı kaydedildi; harici yan etkinin gerçekleştiği yalnızca yanıt varlığıyla kanıtlanamaz."
 )
+
+SUPPORTED_LANGS = ("tr", "en")
+DEFAULT_LANG = "tr"
+
+# Generated, human-readable backend text. Keys are internal; the Turkish entries are the
+# exact strings older releases returned, so the default output stays byte-for-byte the same.
+_TEXTS: Dict[str, Dict[str, str]] = {
+    "tr": {
+        "time_semantics_notice": TIME_SEMANTICS_NOTICE_TR,
+        "side_effect_notice": SIDE_EFFECT_NOTICE_TR,
+        "policy_unavailable": "Mevcut değil (Yapılandırma okunamadı)",
+        "policy_available": "Mevcut (Salt-okunur okundu)",
+        "gap_unavailable": "Mevcut değil",
+        "gap_actor_identity": (
+            "Hermes yerel veritabanı onay veren kullanıcının kimliğini (kullanıcı adı, IP veya "
+            "oturum açma kimliği) kaydetmez; yalnızca kullanıcı onayı veya akıllı onay "
+            "(smart approval) ayrımı mevcuttur."
+        ),
+        "gap_standalone_approval_log": (
+            "Bağımsız bir onay geçmişi tablosu bulunmamaktadır; geçmiş onay kayıtları "
+            "yalnızca araç (terminal) JSON yanıtlarının üst düzey yapılandırılmış alanlarından çıkarılır."
+        ),
+        "gap_config_change_history": (
+            "Geçmiş config.yaml değişiklik günlüğü tutulmamaktadır; yalnızca aktif profilin "
+            "mevcut salt-okunur politika özeti gösterilir."
+        ),
+        "gap_rbac_model": (
+            "Hermes tek kullanıcılı yerel/ağ geçidi profil modeliyle çalışır; çok kullanıcılı "
+            "RBAC (rol tabanlı erişim kontrolü) matrisi bulunmaz."
+        ),
+        "cost_provenance_note": (
+            "actual_cost_usd sağlayıcı tarafından bildirilen gerçek maliyeti, estimated_cost_usd "
+            "statik fiyatlandırma tahminini, included abonelik dahil kullanımı, unknown ise "
+            "fiyatlandırılamayan kullanımı temsil eder. Bilinmeyen maliyet sıfır ($0) değildir. "
+            "reasoning_tokens değeri output_tokens veya total_tokens toplamına eklenmez."
+        ),
+        "pdf_export_status": "PDF dışa aktarma v1 sürümünde mevcut değildir (yalnızca JSON ve CSV desteklenir).",
+        "error_db_unreadable": (
+            "Denetim verileri okunamadı: state.db salt-okunur modda açılamadı veya sorgulanamadı."
+        ),
+    },
+    "en": {
+        "time_semantics_notice": (
+            "The date range filter selects sessions by start time (started_at) and shows the "
+            "lifetime usage totals of the selected sessions; partial in-period token spend is not "
+            "stored in a separate time-series table, so reconciliation is done per session."
+        ),
+        "side_effect_notice": (
+            "A tool response was recorded; the presence of a response alone does not prove that "
+            "an external side effect happened."
+        ),
+        "policy_unavailable": "Unavailable (config could not be read)",
+        "policy_available": "Available (read in read-only mode)",
+        "gap_unavailable": "Unavailable",
+        "gap_actor_identity": (
+            "The local Hermes database does not record the identity of the approving user (user "
+            "name, IP or login identity); only the distinction between user approval and smart "
+            "approval is available."
+        ),
+        "gap_standalone_approval_log": (
+            "There is no standalone approval history table; past approval records are derived only "
+            "from top-level structured fields of tool (terminal) JSON responses."
+        ),
+        "gap_config_change_history": (
+            "No history of config.yaml changes is kept; only the current read-only policy summary "
+            "of the active profile is shown."
+        ),
+        "gap_rbac_model": (
+            "Hermes runs on a single-user local/gateway profile model; there is no multi-user RBAC "
+            "(role-based access control) matrix."
+        ),
+        "cost_provenance_note": (
+            "actual_cost_usd is the provider-reported actual cost, estimated_cost_usd is a static "
+            "pricing estimate, included means subscription-included usage and unknown means usage "
+            "that could not be priced. Unknown cost is not zero ($0). reasoning_tokens is not added "
+            "to output_tokens or total_tokens."
+        ),
+        "pdf_export_status": "PDF export is not available in v1 (only JSON and CSV are supported).",
+        "error_db_unreadable": (
+            "Could not read audit data: state.db could not be opened or queried in read-only mode."
+        ),
+    },
+}
+
+
+def normalize_lang(value: Any) -> str:
+    """Map a `lang` parameter to `tr` or `en`; anything else keeps the Turkish default."""
+    text = str(value or "").strip().lower().replace("_", "-")
+    if text.startswith("en"):
+        return "en"
+    if text.startswith("tr"):
+        return "tr"
+    return DEFAULT_LANG
+
+
+def _text(lang: str, key: str) -> str:
+    """Return generated text for `key` in `lang` (English, then the key, as fallbacks)."""
+    return _TEXTS.get(lang, {}).get(key) or _TEXTS["en"].get(key) or key
+
+
+def _localized_fields(lang: str, fields: Tuple[Tuple[str, str, str], ...]) -> Dict[str, str]:
+    """Build `{neutral_key: text}` plus the legacy `{legacy_key: Turkish text}` when lang is `tr`.
+
+    `fields` holds `(neutral_key, legacy_tr_key, text_key)` triples.
+    """
+    out: Dict[str, str] = {}
+    for neutral_key, legacy_key, text_key in fields:
+        if lang == "tr":
+            out[legacy_key] = _text("tr", text_key)
+        out[neutral_key] = _text(lang, text_key)
+    return out
 
 
 def _sanitize_metadata_str(value: Any, max_len: int = 160) -> str:
@@ -260,17 +382,18 @@ def _classify_cost_slice(
     return "unknown", act_u, est_u, None, has_conflict, conflict_reason
 
 
-def _build_policy_snapshot() -> Dict[str, Any]:
+def _build_policy_snapshot(lang: str = DEFAULT_LANG) -> Dict[str, Any]:
     """Read allowlisted non-sensitive policy indicators from `load_config_readonly()`.
 
     If `load_config_readonly` is unavailable, raises an error, or returns a non-dict,
     returns an explicit `available: False, status: 'unavailable'` snapshot rather than
     fabricating secure-looking defaults (`'manual'`, `'ask'`, `True`).
     """
+    lang = normalize_lang(lang)
     unavailable_snapshot: Dict[str, Any] = {
         "available": False,
         "status": "unavailable",
-        "status_tr": "Mevcut değil (Yapılandırma okunamadı)",
+        **_localized_fields(lang, (("status_text", "status_tr", "policy_unavailable"),)),
         "approval_mode": "unavailable",
         "smart_approval_enabled": None,
         "sudo_action": "unavailable",
@@ -324,7 +447,7 @@ def _build_policy_snapshot() -> Dict[str, Any]:
     return {
         "available": True,
         "status": "ok",
-        "status_tr": "Mevcut (Salt-okunur okundu)",
+        **_localized_fields(lang, (("status_text", "status_tr", "policy_available"),)),
         "approval_mode": _sanitize_metadata_str(approval_mode, 32),
         "smart_approval_enabled": approval_mode == "smart",
         "sudo_action": _sanitize_metadata_str(elevated_action, 32),
@@ -343,43 +466,30 @@ def _build_policy_snapshot() -> Dict[str, Any]:
     }
 
 
-def _build_evidence_gaps() -> Dict[str, Dict[str, Any]]:
+_EVIDENCE_GAP_KEYS = (
+    "actor_identity",
+    "standalone_approval_log",
+    "config_change_history",
+    "rbac_model",
+)
+
+
+def _build_evidence_gaps(lang: str = DEFAULT_LANG) -> Dict[str, Dict[str, Any]]:
     """Return explicit availability disclosures for audit fields not stored by Hermes."""
-    return {
-        "actor_identity": {
+    lang = normalize_lang(lang)
+    gaps: Dict[str, Dict[str, Any]] = {}
+    for key in _EVIDENCE_GAP_KEYS:
+        gaps[key] = {
             "available": False,
-            "status_tr": "Mevcut değil",
-            "detail_tr": (
-                "Hermes yerel veritabanı onay veren kullanıcının kimliğini (kullanıcı adı, IP veya "
-                "oturum açma kimliği) kaydetmez; yalnızca kullanıcı onayı veya akıllı onay "
-                "(smart approval) ayrımı mevcuttur."
+            **_localized_fields(
+                lang,
+                (
+                    ("status_text", "status_tr", "gap_unavailable"),
+                    ("detail", "detail_tr", f"gap_{key}"),
+                ),
             ),
-        },
-        "standalone_approval_log": {
-            "available": False,
-            "status_tr": "Mevcut değil",
-            "detail_tr": (
-                "Bağımsız bir onay geçmişi tablosu bulunmamaktadır; geçmiş onay kayıtları "
-                "yalnızca araç (terminal) JSON yanıtlarının üst düzey yapılandırılmış alanlarından çıkarılır."
-            ),
-        },
-        "config_change_history": {
-            "available": False,
-            "status_tr": "Mevcut değil",
-            "detail_tr": (
-                "Geçmiş config.yaml değişiklik günlüğü tutulmamaktadır; yalnızca aktif profilin "
-                "mevcut salt-okunur politika özeti gösterilir."
-            ),
-        },
-        "rbac_model": {
-            "available": False,
-            "status_tr": "Mevcut değil",
-            "detail_tr": (
-                "Hermes tek kullanıcılı yerel/ağ geçidi profil modeliyle çalışır; çok kullanıcılı "
-                "RBAC (rol tabanlı erişim kontrolü) matrisi bulunmaz."
-            ),
-        },
-    }
+        }
+    return gaps
 
 
 def _inspect_structured_tool_content(raw_content: Optional[str]) -> Dict[str, Any]:
@@ -481,8 +591,13 @@ def build_audit_snapshot(
     outcome: Optional[str] = None,
     limit: int = 100,
     offset: int = 0,
+    lang: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Query the active profile's `state.db` in read-only mode and build a complete audit snapshot."""
+    """Query the active profile's `state.db` in read-only mode and build a complete audit snapshot.
+
+    `lang` (`tr` | `en`, default `tr`) only affects generated notice text; data is never translated.
+    """
+    lang = normalize_lang(lang)
     days = max(0, min(int(days or 0), 3650))
     limit = max(1, min(int(limit or 100), 500))
     offset = max(0, int(offset or 0))
@@ -495,8 +610,17 @@ def build_audit_snapshot(
 
     db_path, profile_name = _resolve_profile_db_path()
     generated_at = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    policy_snapshot = _build_policy_snapshot()
-    evidence_gaps = _build_evidence_gaps()
+    policy_snapshot = _build_policy_snapshot(lang)
+    evidence_gaps = _build_evidence_gaps(lang)
+    time_notice_fields = _localized_fields(
+        lang, (("time_semantics_notice", "time_semantics_notice_tr", "time_semantics_notice"),)
+    )
+    side_effect_fields = _localized_fields(
+        lang, (("side_effect_notice", "side_effect_notice_tr", "side_effect_notice"),)
+    )
+    verification_fields = _localized_fields(
+        lang, (("verification_notice", "verification_notice_tr", "side_effect_notice"),)
+    )
 
     empty_response: Dict[str, Any] = {
         "meta": {
@@ -518,7 +642,8 @@ def build_audit_snapshot(
                 "limit": limit,
                 "offset": offset,
             },
-            "time_semantics_notice_tr": TIME_SEMANTICS_NOTICE_TR,
+            **time_notice_fields,
+            "lang": lang,
         },
         "costs": {
             "summary": {
@@ -554,7 +679,7 @@ def build_audit_snapshot(
             "total_count": 0,
             "limit": limit,
             "offset": offset,
-            "side_effect_notice_tr": SIDE_EFFECT_NOTICE_TR,
+            **side_effect_fields,
             "items": [],
         },
         "approvals": {
@@ -1222,7 +1347,7 @@ def build_audit_snapshot(
                         "approval_kind": inspected["approval_kind"],
                         "approval_decision": inspected["approval_decision"],
                         "approval_actor": inspected["approval_actor"],
-                        "verification_notice_tr": SIDE_EFFECT_NOTICE_TR,
+                        **verification_fields,
                     }
                     all_operations.append(op_record)
 
@@ -1248,7 +1373,7 @@ def build_audit_snapshot(
                             "approval_kind": "none_recorded",
                             "approval_decision": "not_applicable",
                             "approval_actor": "none",
-                            "verification_notice_tr": SIDE_EFFECT_NOTICE_TR,
+                            **verification_fields,
                         }
                     )
 
@@ -1318,7 +1443,8 @@ def build_audit_snapshot(
                     "limit": limit,
                     "offset": offset,
                 },
-                "time_semantics_notice_tr": TIME_SEMANTICS_NOTICE_TR,
+                **time_notice_fields,
+                "lang": lang,
             },
             "costs": {
                 "summary": {
@@ -1354,7 +1480,7 @@ def build_audit_snapshot(
                 "total_count": len(filtered_operations),
                 "limit": limit,
                 "offset": offset,
-                "side_effect_notice_tr": SIDE_EFFECT_NOTICE_TR,
+                **side_effect_fields,
                 "items": paginated_ops,
             },
             "approvals": {
@@ -1458,8 +1584,14 @@ def build_export_payload(
     tool_name: Optional[str] = None,
     cost_status: Optional[str] = None,
     outcome: Optional[str] = None,
+    lang: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Build a strictly allowlisted, sanitized JSON or CSV export payload."""
+    """Build a strictly allowlisted, sanitized JSON or CSV export payload.
+
+    `lang` (`tr` | `en`, default `tr`) selects the language of the generated coverage and
+    limitation notes. CSV headers are machine column keys and stay identical in every language.
+    """
+    lang = normalize_lang(lang)
     fmt = str(export_format or "json").strip().lower()
     if fmt not in ("json", "csv"):
         fmt = "json"
@@ -1476,6 +1608,7 @@ def build_export_payload(
         outcome=outcome,
         limit=500,
         offset=0,
+        lang=lang,
     )
 
     ts_slug = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d-%H%M%SZ")
@@ -1492,15 +1625,16 @@ def build_export_payload(
         "db_read_only": True,
         "schema_version": snap["meta"]["schema_version"],
         "filters": snap["meta"]["filters"],
-        "time_semantics_notice_tr": TIME_SEMANTICS_NOTICE_TR,
-        "side_effect_notice_tr": SIDE_EFFECT_NOTICE_TR,
-        "cost_provenance_note_tr": (
-            "actual_cost_usd sağlayıcı tarafından bildirilen gerçek maliyeti, estimated_cost_usd "
-            "statik fiyatlandırma tahminini, included abonelik dahil kullanımı, unknown ise "
-            "fiyatlandırılamayan kullanımı temsil eder. Bilinmeyen maliyet sıfır ($0) değildir. "
-            "reasoning_tokens değeri output_tokens veya total_tokens toplamına eklenmez."
+        "lang": lang,
+        **_localized_fields(
+            lang,
+            (
+                ("time_semantics_notice", "time_semantics_notice_tr", "time_semantics_notice"),
+                ("side_effect_notice", "side_effect_notice_tr", "side_effect_notice"),
+                ("cost_provenance_note", "cost_provenance_note_tr", "cost_provenance_note"),
+                ("pdf_export_status", "pdf_export_status_tr", "pdf_export_status"),
+            ),
         ),
-        "pdf_export_status_tr": "PDF dışa aktarma v1 sürümünde mevcut değildir (yalnızca JSON ve CSV desteklenir).",
         "evidence_gaps": snap["approvals"]["evidence_gaps"],
     }
 
@@ -1626,6 +1760,20 @@ def build_export_payload(
     }
 
 
+def _run_readonly(lang: Optional[str], build: Any) -> Dict[str, Any]:
+    """Run a snapshot/export builder; a SQLite failure becomes a localized HTTP 503.
+
+    Without this, a locked or corrupt `state.db` surfaced as a bare HTTP 500.
+    """
+    try:
+        return build()
+    except sqlite3.Error:
+        raise HTTPException(status_code=503, detail=_text(normalize_lang(lang), "error_db_unreadable"))
+
+
+_LANG_QUERY = Query(None, description="Language of generated text: 'tr' (default) or 'en'.")
+
+
 @router.get("/snapshot")
 def get_snapshot(
     days: int = Query(30, ge=0, le=3650),
@@ -1636,17 +1784,22 @@ def get_snapshot(
     outcome: Optional[str] = Query(None),
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
+    lang: Optional[str] = _LANG_QUERY,
 ) -> Dict[str, Any]:
     """Return full read-only audit snapshot for the active Hermes profile."""
-    return build_audit_snapshot(
-        days=days,
-        source=source,
-        model=model,
-        tool_name=tool_name,
-        cost_status=cost_status,
-        outcome=outcome,
-        limit=limit,
-        offset=offset,
+    return _run_readonly(
+        lang,
+        lambda: build_audit_snapshot(
+            days=days,
+            source=source,
+            model=model,
+            tool_name=tool_name,
+            cost_status=cost_status,
+            outcome=outcome,
+            limit=limit,
+            offset=offset,
+            lang=lang,
+        ),
     )
 
 
@@ -1657,14 +1810,19 @@ def get_costs(
     model: Optional[str] = Query(None),
     cost_status: Optional[str] = Query(None),
     limit: int = Query(100, ge=1, le=500),
+    lang: Optional[str] = _LANG_QUERY,
 ) -> Dict[str, Any]:
     """Return read-only cost & token reconciliation breakdown."""
-    snap = build_audit_snapshot(
-        days=days,
-        source=source,
-        model=model,
-        cost_status=cost_status,
-        limit=limit,
+    snap = _run_readonly(
+        lang,
+        lambda: build_audit_snapshot(
+            days=days,
+            source=source,
+            model=model,
+            cost_status=cost_status,
+            limit=limit,
+            lang=lang,
+        ),
     )
     return {"meta": snap["meta"], "costs": snap["costs"]}
 
@@ -1678,16 +1836,21 @@ def get_operations(
     outcome: Optional[str] = Query(None),
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
+    lang: Optional[str] = _LANG_QUERY,
 ) -> Dict[str, Any]:
     """Return read-only historical tool operations without raw message/tool content."""
-    snap = build_audit_snapshot(
-        days=days,
-        source=source,
-        model=model,
-        tool_name=tool_name,
-        outcome=outcome,
-        limit=limit,
-        offset=offset,
+    snap = _run_readonly(
+        lang,
+        lambda: build_audit_snapshot(
+            days=days,
+            source=source,
+            model=model,
+            tool_name=tool_name,
+            outcome=outcome,
+            limit=limit,
+            offset=offset,
+            lang=lang,
+        ),
     )
     return {"meta": snap["meta"], "operations": snap["operations"]}
 
@@ -1698,13 +1861,18 @@ def get_approvals(
     source: Optional[str] = Query(None),
     model: Optional[str] = Query(None),
     limit: int = Query(100, ge=1, le=500),
+    lang: Optional[str] = _LANG_QUERY,
 ) -> Dict[str, Any]:
     """Return read-only allowlisted policy snapshot, structured approval events, and evidence gaps."""
-    snap = build_audit_snapshot(
-        days=days,
-        source=source,
-        model=model,
-        limit=limit,
+    snap = _run_readonly(
+        lang,
+        lambda: build_audit_snapshot(
+            days=days,
+            source=source,
+            model=model,
+            limit=limit,
+            lang=lang,
+        ),
     )
     return {"meta": snap["meta"], "approvals": snap["approvals"]}
 
@@ -1719,15 +1887,20 @@ def get_export(
     tool_name: Optional[str] = Query(None),
     cost_status: Optional[str] = Query(None),
     outcome: Optional[str] = Query(None),
+    lang: Optional[str] = _LANG_QUERY,
 ) -> Dict[str, Any]:
     """Return sanitized, allowlisted JSON or CSV export content."""
-    return build_export_payload(
-        export_format=format,
-        section=section,
-        days=days,
-        source=source,
-        model=model,
-        tool_name=tool_name,
-        cost_status=cost_status,
-        outcome=outcome,
+    return _run_readonly(
+        lang,
+        lambda: build_export_payload(
+            export_format=format,
+            section=section,
+            days=days,
+            source=source,
+            model=model,
+            tool_name=tool_name,
+            cost_status=cost_status,
+            outcome=outcome,
+            lang=lang,
+        ),
     )

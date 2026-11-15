@@ -8,6 +8,8 @@ Covers all required verification areas from TASK.md:
 5. Filters (`days`, `source`, `model`, `tool_name`, `cost_status`, `outcome`, `limit`, `offset`) and truthful time-selection semantics metadata.
 6. Profile isolation (`HERMES_HOME` / `set_hermes_home_override` switches profile cleanly with no cross-profile caching).
 7. Export allowlist (no raw prompts, arguments, outputs, secrets, emails, or filesystem paths) and CSV formula injection protection.
+8. Language (`lang`): the default keeps the legacy Turkish text, `lang=en` gives English report/notice/error text,
+   and JSON keys, enum values and CSV column keys never change.
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 # Ensure Hermes source tree and workspace plugin directory are importable
@@ -1210,6 +1213,156 @@ class AuditCenterBackendTests(unittest.TestCase):
         db_path, prof_name = api._resolve_profile_db_path()
         self.assertEqual(db_path, self.profile_dir / "state.db")
         self.assertEqual(prof_name, "profile_alpha")
+
+    # ── Language (`lang`) ─────────────────────────────────────────────────────────────────
+
+    def _seed_ascii_fixture(self) -> None:
+        """One session + one tool call, all ASCII, so any Turkish letter in output comes from the backend."""
+        db_path = self.profile_dir / "state.db"
+        now = 1762800000.0
+        with contextlib.closing(sqlite3.connect(db_path)) as conn:
+            _init_full_schema(conn)
+            conn.execute(
+                """
+                INSERT INTO sessions (
+                    id, source, model, started_at, input_tokens, output_tokens,
+                    billing_provider, billing_mode, estimated_cost_usd, actual_cost_usd, cost_status, cost_source
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                ("sess_lang", "cli", "gpt-4o", now - 100, 100, 50, "openai", "pay_per_token", 0.01, 0.0, "estimated", "static_pricing"),
+            )
+            conn.execute(
+                """
+                INSERT INTO messages (session_id, role, tool_call_id, tool_name, content, timestamp, effect_disposition)
+                VALUES (?, 'tool', 'call_lang_1', 'terminal', ?, ?, 'reconciled')
+                """,
+                ("sess_lang", json.dumps({"output": "ok", "exit_code": 0}), now - 90),
+            )
+            conn.commit()
+
+    def test_11_default_language_keeps_legacy_turkish_text(self) -> None:
+        """Without `lang` the legacy `*_tr` fields carry the same Turkish text as before."""
+        self._seed_ascii_fixture()
+        api = self._import_plugin_api()
+        snap = api.build_audit_snapshot(days=0)
+
+        self.assertEqual(snap["meta"]["lang"], "tr")
+        self.assertEqual(snap["meta"]["time_semantics_notice_tr"], api.TIME_SEMANTICS_NOTICE_TR)
+        self.assertEqual(snap["meta"]["time_semantics_notice"], api.TIME_SEMANTICS_NOTICE_TR)
+        self.assertEqual(snap["operations"]["side_effect_notice_tr"], api.SIDE_EFFECT_NOTICE_TR)
+        self.assertEqual(snap["operations"]["items"][0]["verification_notice_tr"], api.SIDE_EFFECT_NOTICE_TR)
+        gaps = snap["approvals"]["evidence_gaps"]
+        self.assertEqual(
+            sorted(gaps), ["actor_identity", "config_change_history", "rbac_model", "standalone_approval_log"]
+        )
+        self.assertEqual(gaps["actor_identity"]["status_tr"], "Mevcut değil")
+        self.assertTrue(gaps["rbac_model"]["detail_tr"].startswith("Hermes tek kullanıcılı"))
+
+        with unittest.mock.patch.object(api, "load_config_readonly", side_effect=RuntimeError("x")):
+            self.assertEqual(api._build_policy_snapshot()["status_tr"], "Mevcut değil (Yapılandırma okunamadı)")
+
+        json_export = api.build_export_payload(export_format="json", section="all", days=0)
+        coverage = json.loads(json_export["content"])["coverage_and_limitations"]
+        self.assertEqual(coverage["lang"], "tr")
+        self.assertTrue(coverage["cost_provenance_note_tr"].startswith("actual_cost_usd sağlayıcı"))
+        self.assertTrue(coverage["pdf_export_status_tr"].startswith("PDF dışa aktarma"))
+        # Explicit `lang=tr` (and unrecognised values) give exactly the default output.
+        def without_clock(doc):
+            doc = json.loads(json.dumps(doc))
+            doc["meta"].pop("generated_at", None)
+            return doc
+
+        for lang in ("tr", "tr-TR", "fr", ""):
+            self.assertEqual(without_clock(api.build_audit_snapshot(days=0, lang=lang)), without_clock(snap), lang)
+
+    def test_12_lang_en_reports_are_english_and_keys_stay_stable(self) -> None:
+        """`lang=en` produces English text, drops the Turkish aliases and keeps every machine key."""
+        import re
+
+        self._seed_ascii_fixture()
+        api = self._import_plugin_api()
+        turkish = re.compile("[ğüşıöçİĞÜŞÖÇ]")
+
+        snap_tr = api.build_audit_snapshot(days=0)
+        snap_en = api.build_audit_snapshot(days=0, lang="en")
+        self.assertEqual(snap_en["meta"]["lang"], "en")
+        self.assertTrue(snap_en["meta"]["time_semantics_notice"].startswith("The date range filter"))
+        self.assertNotIn("time_semantics_notice_tr", snap_en["meta"])
+        self.assertNotIn("verification_notice_tr", snap_en["operations"]["items"][0])
+        self.assertEqual(snap_en["approvals"]["evidence_gaps"]["actor_identity"]["status_text"], "Unavailable")
+        self.assertIsNone(turkish.search(json.dumps(snap_en, ensure_ascii=False)))
+        # Enum values and data are identical across languages.
+        self.assertEqual(snap_en["costs"]["by_session"], snap_tr["costs"]["by_session"])
+        self.assertEqual(snap_en["operations"]["items"][0]["outcome"], "result_returned")
+        self.assertEqual(snap_en["costs"]["by_session"][0]["cost_status"], "estimated")
+
+        json_en = api.build_export_payload(export_format="json", section="all", days=0, lang="en")
+        self.assertIsNone(turkish.search(json_en["content"]), json_en["content"][:400])
+        coverage = json.loads(json_en["content"])["coverage_and_limitations"]
+        self.assertEqual(coverage["lang"], "en")
+        self.assertTrue(coverage["cost_provenance_note"].startswith("actual_cost_usd is the provider-reported"))
+        self.assertEqual(
+            coverage["pdf_export_status"], "PDF export is not available in v1 (only JSON and CSV are supported)."
+        )
+        self.assertNotIn("cost_provenance_note_tr", coverage)
+
+        # CSV headers are machine column keys: identical in every language.
+        for section in ("all", "costs", "operations", "approvals"):
+            csv_tr = api.build_export_payload(export_format="csv", section=section, days=0)
+            csv_en = api.build_export_payload(export_format="csv", section=section, days=0, lang="en")
+            header_tr = next(csv.reader(io.StringIO(csv_tr["content"])), [])
+            header_en = next(csv.reader(io.StringIO(csv_en["content"])), [])
+            self.assertEqual(header_tr, header_en, section)
+            self.assertEqual(csv_tr["content"], csv_en["content"], section)
+            self.assertIsNone(turkish.search(csv_en["content"]))
+        self.assertEqual(next(csv.reader(io.StringIO(csv_tr["content"])))[0], "operation_id")
+
+    def test_13_routes_accept_lang_and_localize_error_details(self) -> None:
+        """Routes take `?lang=`; an unreadable state.db gives HTTP 503 with a localized detail."""
+        try:
+            from fastapi import FastAPI
+            from fastapi.testclient import TestClient
+        except ImportError:
+            self.skipTest("FastAPI TestClient not available in this interpreter")
+
+        self._seed_ascii_fixture()
+        api = self._import_plugin_api()
+        app = FastAPI()
+        app.include_router(api.router, prefix="/api/plugins/audit-center")
+        client = TestClient(app)
+        base = "/api/plugins/audit-center"
+
+        resp = client.get(f"{base}/snapshot?days=0&lang=en")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["meta"]["lang"], "en")
+        resp = client.get(f"{base}/snapshot?days=0")
+        self.assertEqual(resp.json()["meta"]["time_semantics_notice_tr"], api.TIME_SEMANTICS_NOTICE_TR)
+        resp = client.get(f"{base}/export?format=json&section=all&days=0&lang=en")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(json.loads(resp.json()["content"])["coverage_and_limitations"]["lang"], "en")
+
+        # Corrupt the database: every route answers 503 with a localized detail.
+        (self.profile_dir / "state.db").write_bytes(b"this is not an sqlite database" * 64)
+        for route in ("snapshot", "costs", "operations", "approvals", "export"):
+            resp_en = client.get(f"{base}/{route}?days=0&lang=en")
+            self.assertEqual(resp_en.status_code, 503, route)
+            self.assertEqual(resp_en.json()["detail"], api._TEXTS["en"]["error_db_unreadable"])
+            resp_tr = client.get(f"{base}/{route}?days=0")
+            self.assertEqual(resp_tr.status_code, 503, route)
+            self.assertEqual(
+                resp_tr.json()["detail"],
+                "Denetim verileri okunamadı: state.db salt-okunur modda açılamadı veya sorgulanamadı.",
+            )
+
+    def test_14_text_catalogs_have_matching_keys(self) -> None:
+        """Every generated-text key exists in both languages; normalize_lang maps inputs to tr|en."""
+        api = self._import_plugin_api()
+        self.assertEqual(set(api._TEXTS["tr"]), set(api._TEXTS["en"]))
+        for lang, expected in (
+            (None, "tr"), ("", "tr"), ("tr", "tr"), ("tr-TR", "tr"), ("en", "en"),
+            ("EN", "en"), ("en_US", "en"), ("de", "tr"), (123, "tr"),
+        ):
+            self.assertEqual(api.normalize_lang(lang), expected, lang)
 
 
 if __name__ == "__main__":

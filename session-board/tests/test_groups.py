@@ -1,4 +1,7 @@
-"""İşlem grupları: eşleme, heredoc, yeni araç fiilleri, satır farkı, sonuç, özet."""
+"""Action groups: mapping, heredoc, new tool verbs, line delta, outcome, summary.
+
+Group ids and verbs are Turkish stored identifiers (see activity.GROUPS); the assertions compare them verbatim.
+"""
 
 import os
 import sys
@@ -105,7 +108,7 @@ class Heredoc(unittest.TestCase):
         cmd2 = "cd v && cat >> Log/x.md <<EOF\n- Test ve; diğer satır\nEOF\ntail -2 Log/x.md"
         info2 = act.describe("terminal", {"command": cmd2}, TESTS)
         self.assertNotIn("Test", info2["target"])
-        self.assertEqual(info2["target"], "cat >>")  # sondaki tail süzgeç: asıl iş ekleme
+        self.assertEqual(info2["target"], "cat >>")  # the trailing tail is a filter: the real work is appending
 
     def test_test_pattern_inside_heredoc_is_ignored(self):
         cmd = "cat > t.sh <<'EOF'\npython -m unittest discover\nEOF\nls"
@@ -164,7 +167,7 @@ class Summarize(unittest.TestCase):
         self.assertEqual(s["groups"][0]["ms"], 18000)
         self.assertEqual(s["tests"], [{"at": 120, "target": "python -m unittest", "passed": 18, "total": 21,
                                        "ok": False, "ms": 4100}])
-        self.assertEqual(s["span"], 58)  # 100 → 140 + 18 sn
+        self.assertEqual(s["span"], 58)  # 100 → 140 + 18 s
 
     def test_limits_and_hidden_groups(self):
         names = ["Okuma", "Kod", "Sınama", "Belge", "Git", "Commit", "Web", "Plan"]
@@ -200,7 +203,7 @@ class Summarize(unittest.TestCase):
         self.assertEqual([(i["at"], i["group"], i["text"]) for i in s["timeline"]],
                          [(130, "Kod", "b.py"), (120, "Düşünme", "düşündü"), (110, "Kod", "a.py"),
                           (100, "Okuma", "a.py")])
-        self.assertIsNone(s["timeline"][2]["added"], "başarısız düzenleme satır farkı taşımaz")
+        self.assertIsNone(s["timeline"][2]["added"], "a failed edit carries no line delta")
 
     def test_timeline_limit_and_same_time_keeps_log_order(self):
         entries = [e(i // 2, "x", "v", f"t{i}", grp="Okuma") for i in range(8)]
@@ -326,7 +329,7 @@ class ThoughtSnippet(unittest.TestCase):
 
 
 class DockerBuild(unittest.TestCase):
-    def test_docker_build_is_derleme(self):
+    def test_docker_build_is_build_group(self):
         for cmd in ("docker build -t app .", "docker compose build", "podman build ."):
             info = act.describe("terminal", {"command": cmd}, TESTS)
             self.assertEqual(act.group_for(info), "Derleme", cmd)

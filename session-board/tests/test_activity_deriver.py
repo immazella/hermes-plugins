@@ -1,4 +1,4 @@
-"""Etkinlik türetmesi: kart.activity, tur sayaçları, plan (todo_list), günlük, alt ajan son işi, göç."""
+"""Activity derivation: card.activity, turn counters, plan (todo_list), log, subagent last action, migration."""
 
 import json
 import os
@@ -171,7 +171,7 @@ if __name__ == "__main__":
 
 
 class Thinking(unittest.TestCase):
-    """düşünüyor / yanıt yazıyor / durdurma (kancalar üzerinden)."""
+    """Thinking / writing a reply / stopping (through the hooks)."""
 
     def setUp(self):
         from session_board_core import hooks
@@ -192,14 +192,14 @@ class Thinking(unittest.TestCase):
         self.h["pre_tool_call"](session_id="s1", tool_name="read_file", args={"path": "a.py"})
         self.h["pre_api_request"](session_id="s1")
         self.assertEqual(self.verb(), "düşünüyor")
-        self.assertEqual(len(self.store.activity_log("s1")), 1)  # yalnız araç kaydı
+        self.assertEqual(len(self.store.activity_log("s1")), 1)  # only the tool row
 
     def test_reasoning_and_text_stream(self):
         self.h["on_stream_delta"](session_id="s1", kind="reasoning", delta="hmm")
         self.assertEqual(self.verb(), "düşünüyor")
         self.h["on_stream_delta"](session_id="s1", kind="text", delta="Merhaba")
         self.assertEqual(self.verb(), "yanıt yazıyor")
-        self.h["pre_api_request"](session_id="s1")  # yeni model çağrısı: akış bayrağı sıfırlanır
+        self.h["pre_api_request"](session_id="s1")  # new model call: the stream flag is reset
         self.h["on_stream_delta"](session_id="s1", kind="text", delta="Tekrar")
         self.assertEqual(self.verb(), "yanıt yazıyor")
 

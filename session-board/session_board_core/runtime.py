@@ -1,4 +1,4 @@
-"""Süreç içi tekil: profil başına Store + Deriver. Hermes'e bağlı tek modül (lazy import)."""
+"""In-process singleton: one Store + Deriver per profile. The only module bound to Hermes (lazy imports)."""
 
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ def broadcast(session_id: str) -> None:
     try:
         from hermes_cli.plugin_events import broadcast_plugin_event
         broadcast_plugin_event(PLUGIN_ID, EVENT, {"session_id": session_id})
-    except Exception:  # noqa: BLE001 — masaüstü bağlı değilse no-op
+    except Exception:  # noqa: BLE001 — no-op when no desktop is connected
         log.debug("broadcast skipped", exc_info=True)
 
 

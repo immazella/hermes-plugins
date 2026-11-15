@@ -1,7 +1,11 @@
-"""Araç çağrısı → okunur etkinlik ("test yazıyor: test_api.py"), test çıktısı → sonuç. Saf; Hermes'e bağımlı değil.
+"""Tool call → readable activity ("test yazıyor: test_api.py"), test output → result. Pure; no Hermes dependency.
 
-Gizlilik: komuttan en çok ilk iki (anlamlı) kelime, dosyadan yalnız ad; ``=`` ya da token/key/secret/password/bearer/
-authorization içeren kelimeler hiç yazılmaz.
+Privacy: at most the first two (meaningful) words of a command and only the base name of a file are kept; words
+containing ``=`` or token/key/secret/password/bearer/authorization are never written.
+
+Stored identifiers: the ``verb`` strings produced here (e.g. "test yazıyor", "okuyor", "araç: <name>"), the
+``kind`` values and the group ids in ``GROUPS`` are persisted in ``data.db`` and mapped to the active language by
+the desktop UI. They are Turkish data keys — do not translate them.
 """
 
 from __future__ import annotations
@@ -44,8 +48,8 @@ def _clip(text: str, limit: int) -> str:
 
 
 def sanitize(text: Any, limit: int = TARGET_LIMIT) -> str:
-    """Serbest metin (sorgu, desen): gizli görünen kelime ve ARDINDAN gelen kelime atılır; URL'deki kullanıcı:şifre@
-    silinir."""
+    """Free text (query, pattern): a secret-looking word AND the word after it are dropped; user:password@ in URLs is
+    removed."""
     words = [_USERINFO.sub(r"\1", w.strip("'\"")) for w in str(text or "").split()]
     kept, skip = [], False
     for w in words:
@@ -65,6 +69,7 @@ def _name(path: Any) -> str:
 
 
 def edit_verb(path: str) -> str:
+    """File path → stored edit verb (stored identifier / UI maps this text; do not translate)."""
     p = "/" + str(path or "").replace("\\", "/").lstrip("/").lower()
     name = posixpath.basename(p)
     ext = name.rsplit(".", 1)[-1] if "." in name.lstrip(".") else ""
@@ -87,7 +92,7 @@ def edit_verb(path: str) -> str:
 
 
 def _heredoc_delim(text: str, i: int) -> tuple[Optional[str], int]:
-    """``text[i:i+2] == '<<'`` iken heredoc sınırlayıcısını okur (``<<EOF``, ``<<-'EOF'``, ``<<\\EOF``)."""
+    """Read the heredoc delimiter when ``text[i:i+2] == '<<'`` (``<<EOF``, ``<<-'EOF'``, ``<<\\EOF``)."""
     j = i + 2
     if j < len(text) and text[j] == "-":
         j += 1
@@ -107,8 +112,8 @@ def _heredoc_delim(text: str, i: int) -> tuple[Optional[str], int]:
 
 
 def split_command(command: str) -> list[str]:
-    """Kabuk komutunu parçalara böler: ``&& || ; | \\n`` yalnız tırnak dışında; ``\\⏎`` devam satırı birleşir;
-    heredoc gövdesi (veri) atılır; ``<<<`` ve ``$(( a << b ))`` heredoc sayılmaz."""
+    """Split a shell command into segments: ``&& || ; | \\n`` only outside quotes; ``\\⏎`` continuation lines are
+    joined; heredoc bodies (data) are dropped; ``<<<`` and ``$(( a << b ))`` are not heredocs."""
     text = re.sub(r"\\\r?\n", " ", str(command or ""))
     parts: list[str] = []
     buf: list[str] = []
@@ -160,7 +165,7 @@ def split_command(command: str) -> list[str]:
         if ch == "\n":
             cut()
             i += 1
-            for delim in pending:  # gövde satırlarını sınırlayıcıya kadar atla
+            for delim in pending:  # skip body lines up to the delimiter
                 while i < n:
                     eol = text.find("\n", i)
                     line = text[i:] if eol < 0 else text[i:eol]
@@ -184,12 +189,12 @@ def split_command(command: str) -> list[str]:
 
 
 def strip_heredocs(command: str) -> str:
-    """Geriye uyum: heredoc gövdesi atılmış komut (parçalar satır satır)."""
+    """Backward compatibility: the command with heredoc bodies removed (segments one per line)."""
     return "\n".join(split_command(command))
 
 
 def _mask_quotes(segment: str) -> str:
-    """Tırnak içi metin (commit mesajı, -c kodu) test deseni sayılmasın diye boşlukla örtülür."""
+    """Blank out quoted text (commit messages, -c code) so it never matches a test pattern."""
     return re.sub(r"'[^']*'|\"(?:\\.|[^\"\\])*\"", lambda m: m.group(0)[0] + " " * (len(m.group(0)) - 2) + m.group(0)[0],
                   segment)
 
@@ -203,8 +208,8 @@ def is_test_command(command: str, test_patterns: list[str]) -> bool:
 
 
 def _head(segment: str) -> str:
-    """Komutun ilk iki ham kelimesi (``python -m x`` için üç). Baştaki ``VAR=`` ve sudo/env atlanır; gizli görünen
-    kelimede DURULUR (sonraki kelime öne çekilmez, değer sızmaz)."""
+    """First two raw words of a command (three for ``python -m x``). Leading ``VAR=`` and sudo/env are skipped; it
+    STOPS at a secret-looking word (the next word is not pulled forward, so the value cannot leak)."""
     words = [_USERINFO.sub(r"\1", w.strip("'\"")) for w in segment.split()]
     words = [w for w in words if w]
     while words and ("=" in words[0] or words[0] in _SKIP_PREFIX):
@@ -224,7 +229,7 @@ _GIT_OPT_WITH_ARG = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--e
 
 
 def _git_verb(segment: str) -> Optional[str]:
-    """``git [genel seçenekler] <alt komut>`` → ``git <alt komut>`` (``-C yol``, ``--no-pager`` atlanır)."""
+    """``git [global options] <subcommand>`` → ``git <subcommand>`` (``-C path``, ``--no-pager`` are skipped)."""
     words = [w.strip("'\"") for w in segment.split()]
     while words and ("=" in words[0] or words[0] in _SKIP_PREFIX):
         words.pop(0)
@@ -238,11 +243,12 @@ def _git_verb(segment: str) -> Optional[str]:
 
 
 def _command(command: str, test_patterns: list[str]) -> dict:
+    # verbs below are stored identifiers / UI maps this text; do not translate
     segments = _segments(command) or [str(command or "").strip()]
     for seg in segments:
         if any(re.search(p, _mask_quotes(seg)) for p in test_patterns):
             return {"kind": "test", "verb": "test koşuyor", "target": _head(seg)}
-    # boru sonundaki süzgeçler (| head, | grep …) ve sleep asıl işi gizlemesin
+    # trailing pipe filters (| head, | grep …) and sleep must not hide the real work
     real = [x for x in segments if (x.split() or [""])[0] not in _FILTERS]
     seg = (real or segments)[-1]
     head = _head(seg)
@@ -257,6 +263,7 @@ def _command(command: str, test_patterns: list[str]) -> dict:
 
 
 def describe(tool_name: str, args: Optional[dict], test_patterns: list[str]) -> dict:
+    """Tool call → {kind, verb, target}. ``kind``/``verb`` are stored identifiers / UI maps this text; do not translate."""
     args = args if isinstance(args, dict) else {}
     tool = tool_name or ""
     if tool in ("patch", "write_file"):
@@ -308,11 +315,11 @@ def _ints(pattern: str, text: str) -> int:
 
 
 def parse_test_output(text: Any, exit_code: Optional[int]) -> Optional[dict]:
-    """Bir komutta birden çok koşucu olabilir (``unittest ; node --test``): bulunanların hepsi toplanır, herhangi
-    birinde hata varsa sonuç ✗."""
+    """A command may run several runners (``unittest ; node --test``): all found runs are summed; if any of them
+    failed the result is ✗."""
     text = str(text or "")
     exit_ok = exit_code in (None, 0)
-    runs: list[tuple[int, int]] = []  # (geçen, başarısız)
+    runs: list[tuple[int, int]] = []  # (passed, failed)
     for line in re.findall(r"Tests:\s+[^\n]*?\d+\s+total", text):  # jest / vitest
         failed = _ints(r"(\d+)\s+failed", line)
         total = int(re.search(r"(\d+)\s+total", line).group(1))  # type: ignore[union-attr]
@@ -321,7 +328,7 @@ def parse_test_output(text: Any, exit_code: Optional[int]) -> Optional[dict]:
     node_pass = re.findall(r"(?:ℹ|#)\s+pass\s+(\d+)", rest)
     if node_pass:  # node:test / TAP
         runs.append((int(node_pass[-1]), int((re.findall(r"(?:ℹ|#)\s+fail\s+(\d+)", rest) or ["0"])[-1])))
-    for ran in re.finditer(r"Ran\s+(\d+)\s+tests?", rest):  # unittest (birden çok koşu olabilir)
+    for ran in re.finditer(r"Ran\s+(\d+)\s+tests?", rest):  # unittest (there may be several runs)
         tail = rest[ran.end():]
         nxt = re.search(r"Ran\s+\d+\s+tests?", tail)
         block = tail[: nxt.start()] if nxt else tail
@@ -357,7 +364,10 @@ def label(activity: Optional[dict], mode: str = "short") -> str:
     return text
 
 
-# ── işlem grupları (rozet ipucu) ─────────────────────────────────────────────────────────────
+# ── action groups (badge tooltip) ─────────────────────────────────────────────────────────────
+# Group ids are stored identifiers (activity_log.grp) / UI maps this text; do not translate.
+# Okuma=Reading, Kod=Code, Sınama=Tests (writing), Test=Test runs, Belge=Docs, Git, Commit, Derleme=Build,
+# Çalıştırma=Run, Web, Görsel=Images, Düşünme=Thinking, Plan, Soru=Questions, Ajan=Agents, Hafıza=Memory, Diğer=Other.
 GROUPS = ("Okuma", "Kod", "Sınama", "Test", "Belge", "Git", "Commit", "Derleme", "Çalıştırma", "Web", "Görsel",
           "Düşünme", "Plan", "Soru", "Ajan", "Hafıza", "Diğer")
 _GIT_LOOK = {"status", "log", "diff", "show", "branch", "blame", "remote", "config", "describe", "shortlog",
@@ -382,7 +392,7 @@ def _under(path: str, roots) -> bool:
 
 
 def group_for(info: Optional[dict], tool_name: str = "", args: Optional[dict] = None, vault_roots=()) -> str:
-    """Etkinlik → tek kelimelik grup. ``args``/``vault_roots`` yoksa (eski kayıt) yalnız tür/fiilden çıkarılır."""
+    """Activity → one-word group id. Without ``args``/``vault_roots`` (old rows) it is inferred from kind/verb only."""
     info = info or {}
     kind = info.get("kind") or ""
     verb = str(info.get("verb") or "")
@@ -425,7 +435,7 @@ def group_for(info: Optional[dict], tool_name: str = "", args: Optional[dict] = 
         return "Ajan"
     if kind == "memory":
         return "Hafıza"
-    if kind == "tool":  # eski kayıtlar: "araç: <ad>"
+    if kind == "tool":  # old rows: "araç: <name>"
         name = verb.split(":", 1)[-1].strip() if ":" in verb else tool_name
         if name.startswith(_BOARD_TOOLS_PREFIX):
             return "Plan"
@@ -435,7 +445,7 @@ def group_for(info: Optional[dict], tool_name: str = "", args: Optional[dict] = 
 
 
 def line_delta(tool_name: str, args: Optional[dict]) -> Optional[tuple[int, int]]:
-    """Düzenleme aracının satır farkı (+eklenen, −silinen); içerik saklanmaz, yalnız sayı."""
+    """Line delta of an edit tool (+added, −removed); content is never stored, only the counts."""
     args = args if isinstance(args, dict) else {}
     if tool_name == "write_file":
         content = str(args.get("content") or "")
@@ -465,7 +475,7 @@ def line_delta(tool_name: str, args: Optional[dict]) -> Optional[tuple[int, int]
 
 
 def outcome(status: Optional[str], parsed: Optional[dict]) -> Optional[bool]:
-    """Araç sonucu: True ✓ / False ✗ / None (arka plana alındı, sonuç belli değil)."""
+    """Tool outcome: True ✓ / False ✗ / None (moved to the background, result unknown)."""
     parsed = parsed if isinstance(parsed, dict) else {}
     if status not in (None, "", "ok", "success"):
         return False
@@ -475,7 +485,7 @@ def outcome(status: Optional[str], parsed: Optional[dict]) -> Optional[bool]:
         return False
     code = parsed.get("exit_code")
     if isinstance(code, int) and not isinstance(code, bool) and code != 0:
-        return False  # bilinen çıkış kodu arka plan işaretinden önce gelir (process_manage poll)
+        return False  # a known exit code wins over background markers (process_manage poll)
     if (parsed.get("session_id") or parsed.get("pid") or parsed.get("process_id")
             or str(parsed.get("status") or "") == "yielded_to_background"):
         return None
@@ -483,13 +493,14 @@ def outcome(status: Optional[str], parsed: Optional[dict]) -> Optional[bool]:
 
 
 def _item_text(e: dict) -> str:
+    # 'arama: ' / 'pano: ' prefixes are stored-format text the UI maps; do not translate
     verb = str(e.get("verb") or "")
     target = str(e.get("target") or "")
     if verb == "arıyor":
         return f"arama: {target}" if target else verb
     if e.get("kind") == "board":
         return f"pano: {target}" if target else verb
-    if e.get("kind") == "think" and target:  # düşünmenin kısa özeti (state.db'den, /board ekler)
+    if e.get("kind") == "think" and target:  # short thinking snippet (from state.db, added by /board)
         return target
     if e.get("kind") in ("think", "reply", "git", "review"):
         return verb
@@ -497,14 +508,14 @@ def _item_text(e: dict) -> str:
 
 
 def _with_ok(e: dict) -> dict:
-    """Eski / geri dönüş yolundaki test satırları: ``ok`` boşsa test sonucundan alınır."""
+    """Old / fallback-path test rows: when ``ok`` is empty it is taken from the test result."""
     if e.get("ok") is None and isinstance(e.get("result"), dict) and e["result"].get("ok") is not None:
         return {**e, "ok": bool(e["result"]["ok"])}
     return e
 
 
 def summarize(entries: list[dict], max_groups: int = len(GROUPS), max_items: int = 50) -> dict:
-    """Günlük (eskiden yeniye) → rozet ipucu özeti: gruplar yeniden eskiye, her grupta son ``max_items`` işlem."""
+    """Log (oldest → newest) → badge tooltip summary: groups newest first, the last ``max_items`` actions each."""
     out = {"total": len(entries), "span": 0, "failed": 0, "tests": [], "tests_more": 0, "groups": [], "hidden": [],
            "timeline": []}
     if not entries:
@@ -522,7 +533,7 @@ def summarize(entries: list[dict], max_groups: int = len(GROUPS), max_items: int
                                  "at": 0, "items": []})
         g["count"] += 1
         g["failed"] += 1 if e.get("ok") is False else 0
-        if e.get("ok") is False:  # başarısız düzenleme dosyayı değiştirmedi: satır farkı sayılmaz
+        if e.get("ok") is False:  # a failed edit did not change the file: its line delta is not counted
             e = {**e, "added": None, "removed": None}
         g["added"] += int(e.get("added") or 0)
         g["removed"] += int(e.get("removed") or 0)
@@ -534,7 +545,7 @@ def summarize(entries: list[dict], max_groups: int = len(GROUPS), max_items: int
         timeline.append({**item, "group": name})
     for g in by.values():
         g["items"] = list(reversed(g["items"]))[:max_items]
-    # zaman çizelgesi: tüm gruplar karışık, yeniden eskiye; aynı saniyede günlük sırası korunur
+    # timeline: all groups mixed, newest first; log order is kept within the same second
     order = sorted(range(len(timeline)), key=lambda i: (float(timeline[i]["at"] or 0), i), reverse=True)
     out["timeline"] = [timeline[i] for i in order[:max_items]]
     ordered = sorted(by.values(), key=lambda g: g["at"], reverse=True)
@@ -553,7 +564,8 @@ _MD = re.compile(r"[*`#>]+")
 
 
 def thought_snippet(text: Any, limit: int = 90) -> str:
-    """Model düşünmesinin çok kısa özeti: ilk cümle, biçim işaretleri atılır, gizli görünen kelimeler maskelenir."""
+    """Very short snippet of the model's thinking: first sentence, markup stripped, secret-looking words masked.
+    Shown in the model's own language (user data; never translated)."""
     raw = _MD.sub("", str(text or "")).strip()
     if not raw:
         return ""

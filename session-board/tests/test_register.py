@@ -1,4 +1,4 @@
-"""register(ctx): araçlar, kancalar, skill ve sistem istemi bölümü doğru kaydediliyor mu."""
+"""register(ctx): are the tools, hooks, skill and system-prompt section registered correctly."""
 
 import importlib.util
 import json
@@ -61,7 +61,7 @@ class Register(unittest.TestCase):
         self.assertEqual(self.pkg.runtime.get_store().get("s9")["delegation"], "ben")
 
     def test_hooks_registered_and_match_manifest(self):
-        from ruamel.yaml import YAML  # hermes ortamında mevcut
+        from ruamel.yaml import YAML  # available in the hermes environment
         manifest = YAML(typ="safe").load((PKG / "plugin.yaml").read_text())
         self.assertEqual(set(self.ctx.hooks), set(manifest["provides_hooks"]))
         self.assertEqual(set(self.ctx.tools), set(manifest["provides_tools"]))
@@ -72,7 +72,7 @@ class Register(unittest.TestCase):
         text = self.ctx.sections["session-board.guidance"]
         self.assertIn("session_classify", text)
         self.assertIn("session_define", text)
-        self.assertIn("ilk yanıt", text.lower())
+        self.assertIn("first reply", text.lower())
         self.assertLessEqual(len(text), 600)
         self.assertIn("todo_list", text)
 

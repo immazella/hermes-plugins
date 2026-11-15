@@ -1,46 +1,51 @@
-# İşlem grupları — rozet ipucunda (tasarım)
+# Action groups — in the badge tooltip (design)
 
-Onaylı görsel taslak: `~/hermes-plugins/tools/preview/session-board/islem-gruplari-ipucu.html`.
+Approved visual draft: `~/hermes-plugins/tools/preview/session-board/islem-gruplari-ipucu.html`.
 
-## Kullanıcı kararları (2026-11-15)
-- Kanban tablosu aynı kalır. Ayrıntı yalnız rozetin fare ipucunda: düz "Son işlemler" listesi yerine gruplu görünüm.
-- Her işlemde saat + dosya/hedef kalır; ayrıca süre, ✓/✗, satır farkı (+n −m).
-- Grup adları tek kelime; 16 grup: Okuma, Kod, Sınama, Test, Belge, Git, Commit, Derleme, Çalıştırma, Web, Görsel,
-  Düşünme, Plan, Soru, Ajan, Hafıza (+ Diğer). Uzak/Kabuk/Arama/Arayüz/Ayar ayrı grup değil.
-- Her grubun kendi rengi; ✗ her zaman kırmızı, bekleme (onay?/bilgi?/erişim?) önde ve kendi renginde.
-- Rozet rengi model çalışırken anlık işin grubunun rengi.
-- Test ve Ajan ipucunda hap: `● test · 21/21`, `● ajan · 1/3 ⟳2`.
-- Düşünme grubu: "düşündü / yanıt yazdı" + süre; art arda gelenler tek satır.
+## User decisions (2026-11-15)
+- The Kanban board stays the same. Details only in the badge's hover tooltip: a grouped view instead of the flat
+  "Recent actions" list.
+- Every action keeps its time + file/target; plus duration, ✓/✗, line delta (+n −m).
+- Group names are one word; 16 groups (stored ids, English in brackets): Okuma (Reading), Kod (Code), Sınama (writing
+  tests), Test (test runs), Belge (Docs), Git, Commit, Derleme (Build), Çalıştırma (Run), Web, Görsel (Images),
+  Düşünme (Thinking), Plan, Soru (Questions), Ajan (Agents), Hafıza (Memory) (+ Diğer, Other). Remote/Shell/Search/UI/
+  Config are not separate groups.
+- Every group has its own colour; ✗ is always red; waiting states (approval?/info?/access?) come first, in their own
+  colour.
+- While the model works the badge colour is the colour of the live action's group.
+- Pills for Test and Ajan in the tooltip: `● test · 21/21`, `● ajan · 1/3 ⟳2`.
+- Düşünme group: "düşündü / yanıt yazdı" (thought / wrote a reply) + duration; consecutive ones form one row.
 
-## Eşleme (activity.group)
-| Grup | Kaynak |
+## Mapping (activity.group)
+| Group | Source |
 |---|---|
-| Okuma | read_file, search_files, ls/find/tree/rg komutları |
-| Kod | kod / arayüz / ayar / diğer dosya yazımı |
-| Sınama | test dosyası yazımı |
-| Belge | doküman / tasarım / plan dokümanı yazımı |
-| Test | test komutları |
+| Okuma | read_file, search_files, ls/find/tree/rg commands |
+| Kod | code / UI / config / other file writes |
+| Sınama | test file writes |
+| Belge | doc / design / plan document writes |
+| Test | test commands |
 | Git | git status/log/diff/show/branch/blame/remote/config… |
 | Commit | git add/commit/merge/checkout/switch/stash/push/pull/fetch/clone/rebase/reset/tag/restore… |
-| Derleme | build, install, sunucu başlatma |
-| Çalıştırma | execute_code, diğer kabuk komutları (cat/head/grep/rm/mv/node…) |
+| Derleme | build, install, server start |
+| Çalıştırma | execute_code, other shell commands (cat/head/grep/rm/mv/node…) |
 | Web | web_search, web_extract, browser_* |
 | Görsel | vision_analyze |
-| Düşünme | model düşünmesi, yanıt yazımı |
-| Plan | todo_list, skill_view, session_* araçları |
+| Düşünme | model thinking, reply writing |
+| Plan | todo_list, skill_view, session_* tools |
 | Soru | clarify |
 | Ajan | delegate_task |
-| Hafıza | memory, context_notes, skill_manage, vault altındaki dosya yazımı, beyin.py |
-| Diğer | kalanlar (araç adıyla) |
+| Hafıza | memory, context_notes, skill_manage, file writes under the vault, beyin.py |
+| Diğer | the rest (by tool name) |
 
-## Veri
-- `activity_log` yeni kolonlar: `grp`, `ms`, `ok`, `added`, `removed`. Sınır 20 → 50.
-- Süre ve ✓/✗ `post_tool_call`'dan (`duration_ms`, `status`, `tool_call_id` ile eşlenir; yoksa araç adına göre FIFO).
-- Satır farkı: patch (old/new_string, V4A patch metni) ve write_file (yalnız +satır). İçerik saklanmaz.
-- Heredoc gövdesi komut sayılmaz.
-- `/board` kart başına `log` yerine `groups` özeti: toplam, süre, ✗ sayısı, son 3 test koşusu, en çok 6 grup
-  (yeniden eskiye), her grupta en çok 3 işlem, kalan gruplar ad+sayı.
-- Eski kayıtlar: grup fiil/türden tahmin; süre/✓✗/satır farkı yok.
+## Data
+- New `activity_log` columns: `grp`, `ms`, `ok`, `added`, `removed`. Limit 20 → 50.
+- Duration and ✓/✗ come from `post_tool_call` (`duration_ms`, `status`, matched by `tool_call_id`; otherwise FIFO
+  by tool name).
+- Line delta: patch (old/new_string, V4A patch text) and write_file (+lines only). Content is never stored.
+- Heredoc bodies do not count as commands.
+- `/board` returns a `groups` summary per card instead of `log`: total, duration, ✗ count, the last 3 test runs, at
+  most 6 groups (newest first), at most 3 actions per group, remaining groups as name+count.
+- Old rows: the group is inferred from verb/kind; no duration/✓✗/line delta.
 
-## Gizlilik
-Komuttan en çok ilk iki kelime, dosyadan yalnız ad (mevcut kurallar). Satır farkı yalnız sayı.
+## Privacy
+At most the first two words of a command, only the name of a file (existing rules). The line delta is only a count.

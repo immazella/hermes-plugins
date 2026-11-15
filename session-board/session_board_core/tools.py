@@ -1,4 +1,7 @@
-"""Ajan araçları: oturumu sınıflandır, tanımla, alt durumu bildir. Handler'lar JSON metin döndürür."""
+"""Agent tools: classify the session, define it, report the substate. Handlers return JSON text.
+
+Enum values (substates, labels) are Turkish stored identifiers; descriptions explain them in English.
+"""
 
 from __future__ import annotations
 
@@ -20,7 +23,7 @@ def _err(message: str) -> str:
 
 def session_set_substate(store: Store, args: dict, session_id: Optional[str] = None) -> str:
     if not session_id:
-        return _err("oturum kimliği yok")
+        return _err("no session id")
     substate = (args or {}).get("substate")
     card, err = store.set_state(session_id, substate=substate, actor="agent")
     if err:
@@ -33,11 +36,11 @@ def session_set_substate(store: Store, args: dict, session_id: Optional[str] = N
 
 def session_classify(store: Store, args: dict, session_id: Optional[str] = None) -> str:
     if not session_id:
-        return _err("oturum kimliği yok")
+        return _err("no session id")
     args = args or {}
     missing = [k for k in ("delegation", "risk", "verification") if not args.get(k)]
     if missing:
-        return _err(f"eksik etiket: {', '.join(missing)}")
+        return _err(f"missing labels: {', '.join(missing)}")
     changes = {k: args[k] for k in ("delegation", "risk", "verification", "work_type") if args.get(k)}
     card, err = store.set_labels(session_id, changes)
     return _err(err) if err else _ok(card)
@@ -45,11 +48,11 @@ def session_classify(store: Store, args: dict, session_id: Optional[str] = None)
 
 def session_define(store: Store, args: dict, session_id: Optional[str] = None) -> str:
     if not session_id:
-        return _err("oturum kimliği yok")
+        return _err("no session id")
     args = args or {}
     criteria = str(args.get("acceptance_criteria") or "").strip()
     if not criteria:
-        return _err("kabul kriteri boş olamaz")
+        return _err("acceptance criteria must not be empty")
     refs = args.get("context_refs") or []
     if isinstance(refs, str):
         refs = [refs]
@@ -58,33 +61,41 @@ def session_define(store: Store, args: dict, session_id: Optional[str] = None) -
 
 
 _SUBSTATE_HELP = (
-    "aktif: okunuyor, okundu-yazilmadi, yaziliyor, yazildi-test-edilmedi; "
-    "bekleme (aşama değişmez): onay-bekliyor, bilgi-bekliyor, erisim-bekliyor; "
-    "inceleme: yazildi-incelenmedi, duzeltme-istendi. 'onaylandi' yalnızca kullanıcının onayıyla olur."
+    "Active: okunuyor (reading), okundu-yazilmadi (read, nothing written), yaziliyor (writing), "
+    "yazildi-test-edilmedi (written, not tested). "
+    "Waiting (stage unchanged): onay-bekliyor (awaiting approval), bilgi-bekliyor (awaiting information), "
+    "erisim-bekliyor (awaiting access). "
+    "Review: yazildi-incelenmedi (written, not reviewed), duzeltme-istendi (changes requested). "
+    "'onaylandi' (approved) only happens with the user's approval."
 )
 
 SCHEMAS = {
     "session_set_substate": {
         "name": "session_set_substate",
-        "description": "Bu oturumun session-board alt durumunu güncelle (aşama alt durumdan türetilir). " + _SUBSTATE_HELP,
+        "description": "Update this session's session-board substate (the stage is derived from the substate). "
+                       + _SUBSTATE_HELP,
         "parameters": {
             "type": "object",
             "properties": {
                 "substate": {"type": "string", "enum": [s for s in rules.SUBSTATES if s != "onaylandi"]},
-                "note": {"type": "string", "description": "Kısa açıklama (ör. hangi bilgi bekleniyor)."},
+                "note": {"type": "string", "description": "Short explanation (e.g. which information is awaited)."},
             },
             "required": ["substate"],
         },
     },
     "session_classify": {
         "name": "session_classify",
-        "description": "Yeni bir işe başlarken oturumu sınıflandır. risk 'yuksek' iken delegation 'otonom' olamaz.",
+        "description": ("Classify the session when starting new work. delegation: ben (me) | yz-destekli (AI-assisted) | "
+                        "yz-yapar-ben-onaylarim (AI does, I approve) | otonom (autonomous). verification: test | "
+                        "goz (eyeball) | kaynak (sources) | uzman (expert). work_type: kod (code) | arastirma (research) "
+                        "| veri (data) | yazi (writing) | tasarim (design). delegation cannot be 'otonom' while risk "
+                        "is 'yuksek'."),
         "parameters": {
             "type": "object",
             "properties": {
                 "delegation": {"type": "string", "enum": list(rules.LABEL_VALUES["delegation"])},
                 "risk": {"type": "string", "enum": list(rules.LABEL_VALUES["risk"]),
-                         "description": "dusuk: geri alınır; yuksek: geri alınmaz / dışarı gider."},
+                         "description": "dusuk (low): reversible; orta (medium); yuksek (high): irreversible / leaves the machine."},
                 "verification": {"type": "string", "enum": list(rules.LABEL_VALUES["verification"])},
                 "work_type": {"type": "string", "enum": list(rules.LABEL_VALUES["work_type"])},
             },
@@ -93,13 +104,13 @@ SCHEMAS = {
     },
     "session_define": {
         "name": "session_define",
-        "description": "Oturumun kabul kriterini ve bağlam referanslarını yaz (fikir → tanimli).",
+        "description": "Write the session's acceptance criteria and context references (stage fikir → tanimli).",
         "parameters": {
             "type": "object",
             "properties": {
-                "acceptance_criteria": {"type": "string", "description": "Doğrulanabilir kabul kriteri."},
+                "acceptance_criteria": {"type": "string", "description": "Verifiable acceptance criteria."},
                 "context_refs": {"type": "array", "items": {"type": "string"},
-                                 "description": "Dosya yolları, URL'ler, not başlıkları."},
+                                 "description": "File paths, URLs, note titles."},
             },
             "required": ["acceptance_criteria", "context_refs"],
         },

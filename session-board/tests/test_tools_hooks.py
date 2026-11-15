@@ -1,4 +1,4 @@
-"""Ajan araçları ve kanca adaptörleri (Hermes kwargs → Deriver)."""
+"""Agent tools and hook adapters (Hermes kwargs → Deriver)."""
 
 import json
 import os

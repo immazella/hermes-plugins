@@ -1,7 +1,7 @@
 {
   "name": "session-board",
   "label": "Session Board",
-  "description": "Oturum Kanban'ı — REST arka ucu (masaüstü yarısı desktop/plugin.js). Web panelinde sekme yok.",
+  "description": "Session Kanban — REST backend (the desktop half is desktop/plugin.js). No tab in the web dashboard.",
   "icon": "Package",
   "version": "0.1.0",
   "tab": { "path": "/session-board", "hidden": true },
