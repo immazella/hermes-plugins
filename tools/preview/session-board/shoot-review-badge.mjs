@@ -1,8 +1,10 @@
 // Opens the "review" badge case page (review-badge.html) in every settings combination and language, prints the
 // expected-vs-actual result of the list view and takes a screenshot of each combination.
 // Usage: node tools/preview/session-board/shoot-review-badge.mjs [output dir] [en|tr|all]   (default: $TMPDIR/review-badge-shots, all)
-// Languages: en → ?locale=en, tr → ?locale=tr (both with the language setting on Auto). Two extra list checks cover
-// the manual override (lang=tr with an English app locale and lang=en with a Turkish one).
+// Languages: en → ?system=en&locale=en, tr → ?system=tr&locale=tr (both with the language setting on Auto, which follows
+// the backend's system_language). Extra list checks (with `all`): the manual override (lang=tr on an English system,
+// lang=en on a Turkish one), Auto preferring the system language over the app locale (system=tr, locale=en), and the
+// app-locale fallback of an older backend without system_language (system=none, locale=tr).
 import { createRequire } from 'node:module'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -49,7 +51,7 @@ for (const lang of langs) {
     for (const theme of ['light', 'dark']) {
       for (const mode of ['short', 'long']) {
         for (const activity of ['on', 'off']) {
-          const r = await run({ view, mode, activity, theme, locale: lang, lang: 'auto' }, `${lang}-${view}-${theme}-${mode}-${activity}.png`)
+          const r = await run({ view, mode, activity, theme, system: lang, locale: lang, lang: 'auto' }, `${lang}-${view}-${theme}-${mode}-${activity}.png`)
           if (r) results.push(r)
         }
       }
@@ -59,8 +61,12 @@ for (const lang of langs) {
 }
 if (which === 'all') {
   summary.override = [
-    await run({ view: 'list', mode: 'short', activity: 'on', theme: 'light', locale: 'en', lang: 'tr' }, 'override-locale-en-lang-tr.png'),
-    await run({ view: 'list', mode: 'long', activity: 'on', theme: 'light', locale: 'tr', lang: 'en' }, 'override-locale-tr-lang-en.png')
+    await run({ view: 'list', mode: 'short', activity: 'on', theme: 'light', system: 'en', locale: 'en', lang: 'tr' }, 'override-system-en-lang-tr.png'),
+    await run({ view: 'list', mode: 'long', activity: 'on', theme: 'light', system: 'tr', locale: 'tr', lang: 'en' }, 'override-system-tr-lang-en.png')
+  ]
+  summary.auto = [
+    await run({ view: 'list', mode: 'short', activity: 'on', theme: 'light', system: 'tr', locale: 'en', lang: 'auto' }, 'auto-system-tr-locale-en.png'),
+    await run({ view: 'list', mode: 'short', activity: 'on', theme: 'light', system: 'none', locale: 'tr', lang: 'auto' }, 'auto-oldbackend-locale-tr.png')
   ]
 }
 await browser.close()

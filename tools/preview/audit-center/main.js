@@ -1,5 +1,7 @@
 // Preview shell for audit-center (demo data from make_demo_data.py, mock SDK — not the live app).
-// URL parameters: ?locale=en|tr (app locale, useI18n)  &lang=auto|tr|en (seeds ctx.storage 'language')
+// URL parameters: ?system=en|tr|none (the computer's system language the mock backend reports as meta.system_lang and
+//                 from GET /locale; default en; none = an older backend without both → app-locale fallback)
+//                 &locale=en|tr (app locale, useI18n)  &lang=auto|tr|en (seeds ctx.storage 'language')
 import { createRoot } from 'react-dom/client'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { jsx, jsxs } from 'react/jsx-runtime'
@@ -8,6 +10,7 @@ import { queryClient, LOCALE } from './mock-sdk.js'
 import demo from './demo-data.json'
 
 const params = new URLSearchParams(location.search)
+const SYSTEM = ['tr', 'en', 'none'].includes(params.get('system')) ? params.get('system') : 'en'
 const appLang = LOCALE.toLowerCase().startsWith('tr') ? 'tr' : 'en'
 document.documentElement.lang = appLang
 
@@ -28,10 +31,17 @@ const i18n = {
   onLocaleChange: () => () => {}
 }
 
-// The backend answers in the requested `lang` (tr|en); demo-data.json holds one response per language.
+// The backend answers in the requested `lang` (tr|en); without `lang` it answers in the system language (an older
+// backend defaulted to Turkish). demo-data.json holds one response per language; meta.system_lang is set from ?system=.
 const pick = (entry, path) => {
-  const lang = new URLSearchParams(path.split('?')[1] || '').get('lang') === 'tr' ? 'tr' : 'en'
-  return entry[lang]
+  const asked = new URLSearchParams(path.split('?')[1] || '').get('lang')
+  const lang = asked === 'tr' || asked === 'en' ? asked : SYSTEM === 'none' ? 'tr' : SYSTEM
+  const res = entry[lang]
+  if (!res?.meta) return res
+  const meta = { ...res.meta }
+  if (SYSTEM === 'none') delete meta.system_lang
+  else meta.system_lang = SYSTEM
+  return { ...res, meta }
 }
 
 const reg = []
@@ -43,6 +53,7 @@ plugin.register({
   i18n,
   rest: async path => {
     await new Promise(r => setTimeout(r, 20))
+    if (path === '/locale' && SYSTEM !== 'none') return { system_language: SYSTEM }
     if (path.startsWith('/snapshot')) return pick(demo.snapshot, path)
     if (path.startsWith('/export')) return pick(demo.export, path)
     throw new Error('404')

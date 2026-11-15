@@ -1,7 +1,8 @@
 // Preview shell (demo data, mock SDK — not the live app): a fake sidebar (Capabilities, Messaging, Artifacts,
 // Kanban + session rows) plus the route / badge / settings contributions the plugin registers itself.
 // The plugin code is loaded unchanged ('sb-plugin' → build.cjs).
-// URL parameters: ?view=board|settings|chat  &locale=en|tr (app locale)  &lang=auto|tr|en (settings.language)
+// URL parameters: ?view=board|settings|chat  &system=en|tr|none (backend system_language)  &locale=en|tr (app locale)
+//                 &lang=auto|tr|en (settings.language)
 import { createRoot } from 'react-dom/client'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { useState } from 'react'

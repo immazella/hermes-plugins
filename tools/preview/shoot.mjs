@@ -1,7 +1,9 @@
 // Capture README screenshots from the preview harnesses (demo data, mock SDK).
 // Usage: node tools/preview/shoot.mjs [session-board|audit-center|all] [en|tr]   (defaults: all, en)
 // en writes the README file names (board.png, costs.png, …); tr writes the same names with a -tr suffix (board-tr.png, …).
-// The language is set through the app locale (?locale=en|tr) with the plugins' language setting on Auto.
+// The language comes from the computer's system language the mock backend reports (?system=en|tr → session-board
+// `system_language`, audit-center `meta.system_lang` / GET /locale) with the plugins' language setting on Auto;
+// the app locale (?locale=) and the browser locale match it so the host chrome is in the same language.
 // Build the bundles first (node tools/preview/session-board/build.cjs, node tools/preview/audit-center/build.cjs).
 // Needs playwright + chromium from a hermes-agent checkout (HERMES_AGENT_ROOT, default ~/.hermes/hermes-agent).
 import { createRequire } from 'node:module'
@@ -49,7 +51,7 @@ const out = (plugin, name) => {
   return file
 }
 const url = (plugin, file, query = {}) =>
-  pathToFileURL(path.join(here, plugin, file)).href + '?' + new URLSearchParams({ locale: lang, ...query })
+  pathToFileURL(path.join(here, plugin, file)).href + '?' + new URLSearchParams({ system: lang, locale: lang, ...query })
 
 async function open(plugin, query = {}, p = page) {
   await p.goto(url(plugin, 'index.html', query))

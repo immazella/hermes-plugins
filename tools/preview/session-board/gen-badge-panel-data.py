@@ -1,6 +1,7 @@
 # Produces sample sessions with the real session-board core (Store + Deriver + hooks) → badge-panel-data.json.
 # The preview (badge-panel.html) shows this JSON: the groups in the badge panel are not hand-written, they are the output
 # of the real derivation. Row titles carry an English `title` and a Turkish `title_tr` (fixture data only).
+# All stored values (stage / substate / labels, activity verbs and groups) are the core's English ids.
 # Usage: python3 gen-badge-panel-data.py [plugin root]  (default: the monorepo copy, ../../../session-board)
 import json
 import time
@@ -63,7 +64,7 @@ def reply(sid, sec):
 def start(sid, labels=True):
     d.on_user_message(sid, model="claude-opus-5-5")
     if labels:
-        store.set_labels(sid, {"delegation": "yz-yapar-ben-onaylarim", "risk": "orta", "verification": "test", "work_type": "kod"})
+        store.set_labels(sid, {"delegation": "ai-does-human-approves", "risk": "medium", "verification": "test", "work_type": "code"})
 
 
 # ── 1: typical coding session, thinking right now ────────────────────────────────────────────────────
@@ -89,12 +90,12 @@ tool(s, "todo_list", {"todos": []}, json.dumps({"todos": [
     {"id": "3", "content": "Preview", "status": "pending"},
     {"id": "4", "content": "Review", "status": "pending"}]}))
 tool(s, "write_file", {"path": "/Users/demo/Documents/cr7/Log/2026-11-15.md", "content": "a\nb\nc"})
-tool(s, "session_set_substate", {"substate": "yaziliyor"})
+tool(s, "session_set_substate", {"substate": "writing"})
 reply(s, 6)
 think(s, 4)  # thinking still running: pink badge "thinking · 1/4"
 
 # ── 2: tests failing (red), one edit failed ──────────────────────────────────────
-s = "p-odeme"
+s = "p-payments"
 start(s)
 tool(s, "read_file", {"path": "/r/payments.py"})
 tool(s, "search_files", {"pattern": "refund"})
@@ -112,9 +113,9 @@ d.on_tool_end(s, "terminal", {"command": "pytest tests -q"},
 store.update(s, activity={**store.get(s)["activity"], "active": True})  # show the result in red on the badge
 
 # ── 3: research + subagents ───────────────────────────────────────────────────────────────
-s = "p-arastirma"
+s = "p-research"
 start(s)
-store.set_labels(s, {"work_type": "arastirma", "verification": "kaynak"})
+store.set_labels(s, {"work_type": "research", "verification": "sources"})
 think(s, 7)
 tool(s, "web_search", {"query": "e-commerce market share 2026"}, sec=1.4)
 tool(s, "web_extract", {"urls": ["https://www.statista.com/x"]}, sec=2.0)
@@ -126,9 +127,9 @@ tick(120)
 store.subagent_stopped("k1", parent_id=s, status="completed", summary="12 competitors", duration_ms=120000, tool_count=9)
 
 # ── 4: many groups + awaiting approval ──────────────────────────────────────────────────────────────
-s = "p-goc"
+s = "p-migration"
 start(s)
-store.set_labels(s, {"risk": "yuksek", "verification": "uzman"})
+store.set_labels(s, {"risk": "high", "verification": "expert"})
 for p in ("models.py", "0042_migration.py", "settings.toml"):
     tool(s, "read_file", {"path": f"/r/{p}"})
 tool(s, "terminal", {"command": "ls -la migrations"})
@@ -148,16 +149,16 @@ tool(s, "clarify", {"questions": []}, end=False)
 d.on_human_input(s, "approval", "r1")
 
 # ── 5: no actions yet ───────────────────────────────────────────────────────────────────────
-start("p-bos")
+start("p-empty")
 
 # ── /board-like output ─────────────────────────────────────────────────────────────────────
 from session_board_core import rules  # noqa: E402
 
 ROWS = [("p-kanban", "Kanban review badges", "Kanban incele rozetleri"),
-        ("p-odeme", "Payments API fix", "Ödeme API düzeltmesi"),
-        ("p-arastirma", "Market research", "Pazar araştırması"),
-        ("p-goc", "Prod database migration", "Prod veritabanı göçü"),
-        ("p-bos", "Weekly report idea", "Haftalık rapor fikri")]
+        ("p-payments", "Payments API fix", "Ödeme API düzeltmesi"),
+        ("p-research", "Market research", "Pazar araştırması"),
+        ("p-migration", "Prod database migration", "Prod veritabanı göçü"),
+        ("p-empty", "Weekly report idea", "Haftalık rapor fikri")]
 now = clock.t
 SNIPPETS = ["I'm checking whether the SDK Tip component supports hovering into it.",
             "Streaming reasoning deltas is turned off, so the thinking text isn't available that way.",

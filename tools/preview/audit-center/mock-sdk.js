@@ -1,5 +1,6 @@
 // Mock @hermes/plugin-sdk for the browser preview (demo data). NOT the live app.
 // URL parameter ?locale=en|tr… is the app locale returned by useI18n() (default 'en').
+// The system language (?system=en|tr|none) is answered by the mock backend in main.js (meta.system_lang, GET /locale).
 import { QueryClient, useQuery as rqUseQuery } from '@tanstack/react-query'
 import {
   IconShieldLock, IconActivity, IconLock, IconFileText, IconDownload, IconRefresh,

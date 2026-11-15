@@ -7,7 +7,8 @@ its JSON responses next to this file. Nothing from a real profile is read.
 The data itself is language-neutral (model names, tool names, English session titles). The backend's
 generated notice text depends on `lang`, so the snapshot and the export are stored once per UI
 language: {"snapshot": {"en": ..., "tr": ...}, "export": {"en": ..., "tr": ...}}. The preview
-(main.js) answers each request with the entry for its `lang` query parameter.
+(main.js) answers each request with the entry for its `lang` query parameter (no `lang` → the ?system= language)
+and overwrites `meta.system_lang` with the preview's ?system= value, so the host's own system language does not matter.
 
 Run with the gateway venv python (has fastapi; hermes-agent is added to sys.path below):
     PY=$(ls -td ~/.hermes/installs/*/environments/*/venv/bin/python | head -1)

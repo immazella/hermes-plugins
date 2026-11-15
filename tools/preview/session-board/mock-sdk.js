@@ -1,10 +1,12 @@
 // Mock @hermes/plugin-sdk for the browser preview (real React Query + Radix). NOT the live app.
 // URL parameters (read by every page that bundles this mock):
-//   ?locale=en|tr…   app locale returned by useI18n() (default 'en')
-//   ?lang=auto|tr|en the plugin's settings.language in /board and /settings (default 'auto')
+//   ?system=en|tr|none  the computer's system language the backend reports as `system_language` in /board and
+//                       /settings (default 'en'; 'none' = an older backend without the field → app-locale fallback)
+//   ?locale=en|tr…      app locale returned by useI18n() (default 'en')
+//   ?lang=auto|tr|en    the plugin's settings.language in /board and /settings (default 'auto')
 // Demo fixtures (titles, notes, subagent goals) follow the resolved UI language. Stored identifiers and
-// backend messages (stage / substate values, 'kriter yeniden yazılmalı', 409 texts) stay as the backend
-// stores them; the plugin translates them.
+// backend messages (English stage / substate / label ids, activity verbs, 'acceptance criteria must be
+// rewritten', 409 texts from session_board_core/rules.py) stay as the backend stores them; the plugin translates them.
 import { QueryClient, useQuery as rqUseQuery } from '@tanstack/react-query'
 import * as RPopover from '@radix-ui/react-popover'
 import * as RTooltip from '@radix-ui/react-tooltip'
@@ -17,43 +19,49 @@ export const useQuery = opts => rqUseQuery(opts, queryClient)
 const params = new URLSearchParams(globalThis.location?.search || '')
 export const LOCALE = params.get('locale') || 'en'
 export const LANG_PREF = ['auto', 'tr', 'en'].includes(params.get('lang')) ? params.get('lang') : 'auto'
-// Same contract as the plugin's resolveLang(): a manual choice wins, Auto follows the app locale.
-export const DEMO_LANG = LANG_PREF !== 'auto' ? LANG_PREF : (LOCALE.toLowerCase().startsWith('tr') ? 'tr' : 'en')
+export const SYSTEM = ['tr', 'en', 'none'].includes(params.get('system')) ? params.get('system') : 'en'
+// Same contract as the plugin's resolveLang(pref, systemLang, appLocale): a manual choice wins, Auto follows the
+// backend's system_language, and only without it (older backend) the app locale.
+export const DEMO_LANG = LANG_PREF !== 'auto' ? LANG_PREF
+  : SYSTEM !== 'none' ? SYSTEM : (LOCALE.toLowerCase().startsWith('tr') ? 'tr' : 'en')
+const withSystem = obj => (SYSTEM === 'none' ? obj : { ...obj, system_language: SYSTEM })
 export const useI18n = () => ({ locale: LOCALE })
 const L = (en, tr) => (DEMO_LANG === 'tr' ? tr : en)
 
 const now = Date.now() / 1000
 const c = (id, over) => ({
-  session_id: id, stage: 'fikir', substate: null, delegation: 'yz-destekli', risk: 'orta', verification: 'goz',
-  work_type: 'kod', rounds: 0, model_tool: 'claude-opus-5-5', manual_override: false, needs_rewrite: false,
+  session_id: id, stage: 'idea', substate: null, delegation: 'ai-assisted', risk: 'medium', verification: 'visual',
+  work_type: 'code', rounds: 0, model_tool: 'claude-opus-5-5', manual_override: false, needs_rewrite: false,
   note: null, substate_changed_at: now - 600, ...over
 })
 export const ROWS = [
   { id: 's-board', title: L('session-board plugin', 'session-board eklentisi'), preview: '' },
   { id: 's-vax', title: L('Webshop checkout flow', 'Webshop ödeme akışı'), preview: '' },
-  { id: 's-arastir', title: L('GRPO paper survey', 'GRPO makale taraması'), preview: '' },
-  { id: 's-veri', title: L('Sales CSV cleanup', 'Satış CSV temizliği'), preview: '' },
-  { id: 's-yazi', title: L('Blog: second brain', 'Blog: ikinci beyin'), preview: '' },
+  { id: 's-research', title: L('GRPO paper survey', 'GRPO makale taraması'), preview: '' },
+  { id: 's-data', title: L('Sales CSV cleanup', 'Satış CSV temizliği'), preview: '' },
+  { id: 's-writing', title: L('Blog: second brain', 'Blog: ikinci beyin'), preview: '' },
   { id: 's-deploy', title: L('Prod database migration', 'Prod veritabanı göçü'), preview: '' },
   { id: 's-ui', title: L('Settings screen design', 'Ayar ekranı tasarımı'), preview: '' },
   { id: 's-test', title: L('Fix CI tests', 'CI testleri düzelt'), preview: '' },
   { id: 's-api', title: L('API key rotation', 'API anahtarı yenileme'), preview: '' },
-  { id: 's-fikir', title: L('Weekly report idea', 'Haftalık rapor fikri'), preview: '' },
-  { id: 's-eski', title: L('Old chat', 'Eski sohbet'), preview: '' }
+  { id: 's-idea', title: L('Weekly report idea', 'Haftalık rapor fikri'), preview: '' },
+  { id: 's-old', title: L('Old chat', 'Eski sohbet'), preview: '' }
 ]
 const CARDS = {
-  's-board': c('s-board', { stage: 'yapay-zekada', substate: 'yaziliyor', delegation: 'yz-yapar-ben-onaylarim', model_tool: 'claude-opus-5-5 · patch', rounds: 0, substate_changed_at: now - 240 }),
-  's-vax': c('s-vax', { stage: 'incelemede', substate: 'yazildi-incelenmedi', risk: 'yuksek', delegation: 'yz-destekli', verification: 'uzman', model_tool: 'claude-opus-5-5 · terminal', rounds: 1, substate_changed_at: now - 3900 }),
-  's-arastir': c('s-arastir', { stage: 'yapay-zekada', substate: 'okundu-yazilmadi', work_type: 'arastirma', verification: 'kaynak', model_tool: 'claude-opus-5-5 · web_extract', substate_changed_at: now - 1300 }),
-  's-veri': c('s-veri', { stage: 'duzeltmede', substate: 'yazildi-test-edilmedi', work_type: 'veri', risk: 'dusuk', verification: 'test', rounds: 2, model_tool: 'claude-opus-5-5 · execute_code' }),
-  's-yazi': c('s-yazi', { stage: 'incelemede', substate: 'bilgi-bekliyor', work_type: 'yazi', risk: 'dusuk', delegation: 'yz-destekli', note: L('Who is the target reader?', 'Hedef okur kim?') }),
-  's-deploy': c('s-deploy', { stage: 'yapay-zekada', substate: 'onay-bekliyor', risk: 'yuksek', delegation: 'yz-yapar-ben-onaylarim', verification: 'uzman', model_tool: 'claude-opus-5-5 · terminal', substate_changed_at: now - 45 }),
-  's-ui': c('s-ui', { stage: 'incelemede', substate: 'duzeltme-istendi', work_type: 'tasarim', verification: 'goz', rounds: 1 }),
-  's-test': c('s-test', { stage: 'incelemede', substate: 'yazildi-incelenmedi', risk: 'dusuk', verification: 'test', delegation: 'otonom' }),
-  's-api': c('s-api', { stage: 'yapay-zekada', substate: 'erisim-bekliyor', risk: 'orta', model_tool: 'claude-opus-5-5 · web_search' }),
+  's-board': c('s-board', { stage: 'with-ai', substate: 'writing', delegation: 'ai-does-human-approves', model_tool: 'claude-opus-5-5 · patch', rounds: 0, substate_changed_at: now - 240,
+    // Activity verbs are stored in English by the backend (activity.describe); the plugin translates them.
+    activity: { kind: 'edit', verb: 'writing code', target: 'desktop/plugin.js', active: true, at: now - 20 } }),
+  's-vax': c('s-vax', { stage: 'in-review', substate: 'written-not-reviewed', risk: 'high', delegation: 'ai-assisted', verification: 'expert', model_tool: 'claude-opus-5-5 · terminal', rounds: 1, substate_changed_at: now - 3900 }),
+  's-research': c('s-research', { stage: 'with-ai', substate: 'read-not-written', work_type: 'research', verification: 'sources', model_tool: 'claude-opus-5-5 · web_extract', substate_changed_at: now - 1300 }),
+  's-data': c('s-data', { stage: 'fixing', substate: 'written-not-tested', work_type: 'data', risk: 'low', verification: 'test', rounds: 2, model_tool: 'claude-opus-5-5 · execute_code' }),
+  's-writing': c('s-writing', { stage: 'in-review', substate: 'awaiting-info', work_type: 'writing', risk: 'low', delegation: 'ai-assisted', note: L('Who is the target reader?', 'Hedef okur kim?') }),
+  's-deploy': c('s-deploy', { stage: 'with-ai', substate: 'awaiting-approval', risk: 'high', delegation: 'ai-does-human-approves', verification: 'expert', model_tool: 'claude-opus-5-5 · terminal', substate_changed_at: now - 45 }),
+  's-ui': c('s-ui', { stage: 'in-review', substate: 'changes-requested', work_type: 'design', verification: 'visual', rounds: 1 }),
+  's-test': c('s-test', { stage: 'in-review', substate: 'written-not-reviewed', risk: 'low', verification: 'test', delegation: 'autonomous' }),
+  's-api': c('s-api', { stage: 'with-ai', substate: 'awaiting-access', risk: 'medium', model_tool: 'claude-opus-5-5 · web_search' }),
   // The note is the backend's stored rules.REWRITE_NOTE, not user text: the plugin translates it.
-  's-fikir': c('s-fikir', { stage: 'fikir', substate: null, needs_rewrite: true, note: 'kriter yeniden yazılmalı', rounds: 3, work_type: 'yazi' }),
-  's-done': c('s-done', { stage: 'bitti', substate: 'onaylandi', risk: 'dusuk', verification: 'test' })
+  's-idea': c('s-idea', { stage: 'idea', substate: null, needs_rewrite: true, note: 'acceptance criteria must be rewritten', rounds: 3, work_type: 'writing' }),
+  's-done': c('s-done', { stage: 'done', substate: 'approved', risk: 'low', verification: 'test' })
 }
 ROWS.push({ id: 's-done', title: L('README update', 'README güncellemesi'), preview: '' })
 const META = { 's-board': { project: 'session-board' }, 's-vax': { project: 'webshop' }, 's-ui': { project: 'webshop' }, 's-test': { project: 'webshop' } }
@@ -61,7 +69,7 @@ const SUBAGENTS = {
   's-board': [
     { child_session_id: 'c1', root_id: 's-board', depth: 1, goal: L('Write the store tests', 'Store testlerini yaz'), role: 'leaf', status: 'completed', summary: L('Added 12 tests, all passing.', '12 test eklendi, hepsi geçti.'), tool_count: 14, started_at: now - 900, ended_at: now - 610, duration_ms: 290000 },
     { child_session_id: 'c2', root_id: 's-board', depth: 1, goal: L('Review the desktop badge', 'Masaüstü rozetini incele'), role: 'leaf', status: 'completed', summary: L('Fixed the contrast issue.', 'Kontrast sorunu düzeltildi.'), tool_count: 6, started_at: now - 880, ended_at: now - 700, duration_ms: 180000 },
-    { child_session_id: 'c3', root_id: 's-board', depth: 1, goal: L('Document the API endpoints', 'API uç noktalarını dokümante et'), role: 'leaf', status: 'running', last_tool: 'write_file', tool_count: 9, started_at: now - 300 },
+    { child_session_id: 'c3', root_id: 's-board', depth: 1, goal: L('Document the API endpoints', 'API uç noktalarını dokümante et'), role: 'leaf', status: 'running', last_tool: 'writing docs: docs/api.md', tool_count: 9, started_at: now - 300 },
     { child_session_id: 'c4', root_id: 's-board', depth: 2, goal: L('Verify the sample requests', 'Örnek istekleri doğrula'), role: 'leaf', status: 'failed', summary: L('404: route not found', '404: rota bulunamadı'), tool_count: 3, started_at: now - 250, ended_at: now - 200, duration_ms: 50000 }
   ]
 }
@@ -85,7 +93,7 @@ export function setDemo({ rows, cards, meta = {}, subagents = {}, settings = {} 
 const decorate = card => ({
   ...card,
   classified: !!(card.delegation && card.risk && card.verification),
-  stale: card.substate === 'okundu-yazilmadi' && Date.now() / 1000 - card.substate_changed_at > SETTINGS.stale_minutes * 60,
+  stale: card.substate === 'read-not-written' && Date.now() / 1000 - card.substate_changed_at > SETTINGS.stale_minutes * 60,
   time_in_state: Date.now() / 1000 - card.substate_changed_at
 })
 
@@ -94,11 +102,11 @@ export async function mockRest(path, opts = {}) {
   if (path === '/board') {
     const cards = {}
     for (const [k, v] of Object.entries(CARDS)) cards[k] = decorate(v)
-    return { cards, meta: META, archived: [], subagents: SUBAGENTS, settings: SETTINGS }
+    return withSystem({ cards, meta: META, archived: [], subagents: SUBAGENTS, settings: SETTINGS })
   }
   if (path === '/settings') {
     if (opts.method === 'PUT' && opts.body) Object.assign(SETTINGS, opts.body)
-    return { settings: SETTINGS }
+    return withSystem({ settings: SETTINGS })
   }
   const m = path.match(/^\/cards\/([^/]+)\/(stage|substate|labels)$/)
   if (m) {
@@ -106,17 +114,17 @@ export async function mockRest(path, opts = {}) {
     const card = CARDS[id] || (CARDS[id] = c(id, { delegation: null, risk: null, verification: null, work_type: null }))
     if (m[2] === 'stage') {
       const to = opts.body.stage
-      if (to === 'bitti' && card.risk === 'yuksek' && card.stage !== 'incelemede') {
-        // Same stable (Turkish) source text as the backend rules; the plugin maps it to the UI language.
-        throw new Error(`Error invoking remote method 'hermes:api': Error: 409: {"detail":"risk yüksek: oturum 'incelemede' aşamasını atlayamaz"}`)
+      if (to === 'done' && card.risk === 'high' && card.stage !== 'in-review') {
+        // Same canonical English text as session_board_core/rules.py; the plugin maps it to the UI language.
+        throw new Error(`Error invoking remote method 'hermes:api': Error: 409: {"detail":"high risk: the session cannot skip the 'in-review' stage"}`)
       }
-      Object.assign(card, { stage: to, substate: { fikir: null, tanimli: null, 'yapay-zekada': 'okunuyor', incelemede: 'yazildi-incelenmedi', duzeltmede: 'okunuyor', bitti: 'onaylandi' }[to], manual_override: true, substate_changed_at: Date.now() / 1000 })
+      Object.assign(card, { stage: to, substate: { idea: null, defined: null, 'with-ai': 'reading', 'in-review': 'written-not-reviewed', fixing: 'reading', done: 'approved' }[to], manual_override: true, substate_changed_at: Date.now() / 1000 })
     } else if (m[2] === 'substate') {
       card.substate = opts.body.substate
     } else {
       const merged = { ...card, ...opts.body }
-      if (merged.risk === 'yuksek' && merged.delegation === 'otonom') {
-        throw new Error('409: {"detail":"risk yüksekken delegasyon \'otonom\' seçilemez"}')
+      if (merged.risk === 'high' && merged.delegation === 'autonomous') {
+        throw new Error('409: {"detail":"delegation \'autonomous\' is not allowed while risk is \'high\'"}')
       }
       Object.assign(card, opts.body)
     }

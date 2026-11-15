@@ -1,15 +1,16 @@
-// Visual test cases for the "review" badge (substate 'yazildi-incelenmedi'; demo data, mock SDK — NOT the live app).
+// Visual test cases for the "review" badge (substate 'written-not-reviewed'; demo data, mock SDK — NOT the live app).
 // The plugin code is loaded unchanged ('sb-plugin' → build.cjs, default: the monorepo copy session-board/desktop/plugin.js).
 // The page checks itself: the expected badge text comes from a per-language table below (independent of the plugin),
 // the actual text from the plugin's rendered badge; body[data-result] = "<pass>/<total>".
 // URL parameters: ?view=list|board  &mode=short|long  &activity=on|off  &theme=light|dark
-//                 &locale=en|tr (app locale, useI18n)  &lang=auto|tr|en (settings.language)
+//                 &system=en|tr|none (backend system_language)  &locale=en|tr (app locale, useI18n)
+//                 &lang=auto|tr|en (settings.language)
 import { createRoot } from 'react-dom/client'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { jsx, jsxs } from 'react/jsx-runtime'
 import plugin from 'sb-plugin'
-import { queryClient, mockRest, setDemo, demoCard, DEMO_LANG, LOCALE, LANG_PREF } from './mock-sdk.js'
+import { queryClient, mockRest, setDemo, demoCard, DEMO_LANG, LOCALE, LANG_PREF, SYSTEM } from './mock-sdk.js'
 
 const params = new URLSearchParams(location.search)
 const P = {
@@ -17,6 +18,7 @@ const P = {
   mode: params.get('mode') === 'long' ? 'long' : 'short',
   activity: params.get('activity') === 'off' ? 'off' : 'on',
   theme: params.get('theme') === 'dark' ? 'dark' : 'light',
+  system: SYSTEM,
   locale: LOCALE,
   lang: LANG_PREF
 }
@@ -62,14 +64,14 @@ const plan = (done, total, cancelled = 0) => [
   ...Array.from({ length: cancelled }, (_, i) => ({ id: `x${i}`, content: X.dropped, status: 'cancelled' }))
 ]
 const reviewCard = (id, over = {}) => demoCard(id, {
-  stage: 'incelemede', substate: 'yazildi-incelenmedi', delegation: 'yz-yapar-ben-onaylarim', risk: 'orta',
-  verification: 'goz', work_type: 'kod', rounds: 1, model_tool: 'claude-opus-5-5 · terminal',
+  stage: 'in-review', substate: 'written-not-reviewed', delegation: 'ai-does-human-approves', risk: 'medium',
+  verification: 'visual', work_type: 'code', rounds: 1, model_tool: 'claude-opus-5-5 · terminal',
   substate_changed_at: now - 1500, ...over
 })
 const S = X.short
 const L = X.long
 
-// Activity verbs are stored by the backend in Turkish ('test koşuyor', 'düşünüyor', …); the plugin translates them.
+// Activity verbs are stored by the backend in English ('running tests', 'thinking', …); the plugin translates them.
 // exp: { short, long } badge text; off: when different with live activity off; extra: suffix next to the badge (⟳n).
 const CASES = [
   { id: 'i01', title: X.t.i01, card: {}, exp: { short: S, long: L } },
@@ -79,7 +81,7 @@ const CASES = [
   {
     id: 'i05', title: X.t.i05,
     card: {
-      activity: { kind: 'test', verb: 'test koşuyor', target: 'python -m unittest', active: false, at: now - 180, result: { passed: 119, total: 119, ok: true } },
+      activity: { kind: 'test', verb: 'running tests', target: 'python -m unittest', active: false, at: now - 180, result: { passed: 119, total: 119, ok: true } },
       turn: { file_count: 3, tool_count: 14, last_test: { passed: 119, total: 119, ok: true }, started_at: now - 900, ended_at: now - 180 }
     },
     exp: { short: S, long: L }
@@ -88,27 +90,27 @@ const CASES = [
     id: 'i06', title: X.t.i06,
     card: {
       plan: plan(3, 5),
-      activity: { kind: 'test', verb: 'test koşuyor', target: 'pytest tests/test_api.py', active: true, at: now - 20, result: { passed: 12, total: 12, ok: true } }
+      activity: { kind: 'test', verb: 'running tests', target: 'pytest tests/test_api.py', active: true, at: now - 20, result: { passed: 12, total: 12, ok: true } }
     },
     exp: { short: `${X.runningTests} 12/12 ✓ · 3/5`, long: `${X.runningTests}: pytest tests/test_api.py 12/12 ✓ · 3/5` },
     off: { short: `${S} · 3/5`, long: `${L} · 3/5` }
   },
   {
     id: 'i07', title: X.t.i07,
-    card: { activity: { kind: 'think', verb: 'düşünüyor', target: '', active: true, at: now - 5 } },
+    card: { activity: { kind: 'think', verb: 'thinking', target: '', active: true, at: now - 5 } },
     exp: { short: X.thinking, long: X.thinking }, off: { short: S, long: L }
   },
   {
     id: 'i08', title: X.t.i08,
-    card: { plan: plan(4, 4), activity: { kind: 'reply', verb: 'yanıt yazıyor', target: '', active: true, at: now - 3 } },
+    card: { plan: plan(4, 4), activity: { kind: 'reply', verb: 'replying', target: '', active: true, at: now - 3 } },
     exp: { short: `${X.replying} · 4/4`, long: `${X.replying} · 4/4` }, off: { short: `${S} · 4/4`, long: `${L} · 4/4` }
   },
-  { id: 'i09', title: X.t.i09, card: { risk: 'yuksek', verification: 'uzman', delegation: 'yz-destekli' }, exp: { short: S, long: L } },
+  { id: 'i09', title: X.t.i09, card: { risk: 'high', verification: 'expert', delegation: 'ai-assisted' }, exp: { short: S, long: L } },
   { id: 'i10', title: X.t.i10, card: {}, exp: { short: S, long: L }, extra: '⟳2' },
   {
     // The note is the backend's stored rules.REWRITE_NOTE, not user text.
     id: 'i11', title: X.t.i11,
-    card: { needs_rewrite: true, rounds: 3, note: 'kriter yeniden yazılmalı' }, exp: { short: S, long: L }
+    card: { needs_rewrite: true, rounds: 3, note: 'acceptance criteria must be rewritten' }, exp: { short: S, long: L }
   },
   { id: 'i12', title: X.t.i12, card: { manual_override: true }, exp: { short: S, long: L } },
   {
@@ -125,10 +127,10 @@ const CASES = [
     id: 'i16', title: X.t.i16,
     card: {
       rounds: 2,
-      activity: { kind: 'edit', verb: 'kod yazıyor', target: 'store.py', active: false, at: now - 400 },
+      activity: { kind: 'edit', verb: 'writing code', target: 'store.py', active: false, at: now - 400 },
       log: [
-        { at: now - 700, kind: 'read', verb: 'okuyor', target: 'store.py', result: null },
-        { at: now - 400, kind: 'edit', verb: 'kod yazıyor', target: 'store.py', result: null }
+        { at: now - 700, kind: 'read', verb: 'reading', target: 'store.py', result: null },
+        { at: now - 400, kind: 'edit', verb: 'writing code', target: 'store.py', result: null }
       ]
     },
     exp: { short: S, long: L }
@@ -137,7 +139,7 @@ const CASES = [
 
 const sub = (id, n, status) => ({
   child_session_id: `${id}-c${n}`, root_id: id, depth: 1, goal: `${X.subtask} ${n}`, role: 'leaf', status,
-  last_tool: status === 'running' ? 'terminal' : null, tool_count: 4, started_at: now - 200 + n,
+  last_tool: status === 'running' ? 'running tests: pytest -q' : null, tool_count: 4, started_at: now - 200 + n,
   ...(status === 'running' ? {} : { ended_at: now - 60, duration_ms: 140000 })
 })
 
@@ -200,6 +202,7 @@ function Toolbar() {
       jsx(Toggle, { label: 'Badge text', k: 'mode', options: [['short', 'Short'], ['long', 'Long']] }),
       jsx(Toggle, { label: 'Live activity', k: 'activity', options: [['on', 'On'], ['off', 'Off']] }),
       jsx(Toggle, { label: 'Theme', k: 'theme', options: [['light', 'Light'], ['dark', 'Dark']] }),
+      jsx(Toggle, { label: 'System language', k: 'system', options: [['en', 'en'], ['tr', 'tr'], ['none', 'none (old backend)']] }),
       jsx(Toggle, { label: 'App locale', k: 'locale', options: [['en', 'en'], ['tr', 'tr']] }),
       jsx(Toggle, { label: 'Language setting', k: 'lang', options: [['auto', 'Auto'], ['tr', 'Türkçe'], ['en', 'English']] }),
       jsx('span', { id: 'summary', style: { fontSize: 12, color: 'var(--ui-text-tertiary)' } })
