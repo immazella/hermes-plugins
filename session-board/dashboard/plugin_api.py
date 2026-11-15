@@ -9,7 +9,9 @@ normalized (``session_board_core.ids``). Responses are always English.
 
 Settings (``GET/PUT /settings``, also returned by ``/board``) include ``language`` (``auto|tr|en``) for the desktop
 UI. ``/board`` and ``GET/PUT /settings`` also carry a top-level ``system_language`` (``tr|en``, the computer's
-system language) that the desktop uses when ``language`` is ``auto``. Error ``detail`` strings are canonical English;
+system language; ``null`` when it cannot be determined → the desktop uses the app locale) that the desktop uses when
+``language`` is ``auto``. It is detected in a worker thread (the first detection may run a subprocess for up to a few
+seconds; it must not block the server's event loop) and cached for the process. Error ``detail`` strings are canonical English;
 the desktop maps known rule rejections to its language.
 """
 
@@ -24,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Body, HTTPException
+from starlette.concurrency import run_in_threadpool
 
 _PKG = Path(__file__).resolve().parent.parent
 _CORE = "session_board_core"
@@ -49,6 +52,11 @@ backfill = core("backfill")
 activity = core("activity")
 locale_detect = core("locale_detect")
 router = APIRouter()
+
+
+async def _system_language():
+    """``tr`` | ``en`` | ``None``, off the event loop (cached after the first call)."""
+    return await run_in_threadpool(locale_detect.system_language)
 
 
 def state_db_path() -> Path:
@@ -190,7 +198,7 @@ async def board(body: dict = Body(default={})) -> dict[str, Any]:
     return {"cards": cards, "meta": meta, "archived": archived, "settings": settings,
             "subagents": _subagents(store, ids),
             "counts": {stage: store.count_stage(stage) for stage in rules.STAGES}, "now": now,
-            "system_language": locale_detect.system_language()}
+            "system_language": await _system_language()}
 
 
 @router.post("/cards/{session_id}/stage")
@@ -211,7 +219,7 @@ async def set_labels(session_id: str, body: dict = Body(...)) -> dict:
 
 @router.get("/settings")
 async def get_settings() -> dict:
-    return {"settings": runtime.get_store().settings(), "system_language": locale_detect.system_language()}
+    return {"settings": runtime.get_store().settings(), "system_language": await _system_language()}
 
 
 @router.put("/settings")
@@ -219,4 +227,4 @@ async def put_settings(body: dict = Body(...)) -> dict:
     settings, err = runtime.get_store().set_settings(body)
     if err:
         raise HTTPException(status_code=422, detail=err)
-    return {"settings": settings, "system_language": locale_detect.system_language()}
+    return {"settings": settings, "system_language": await _system_language()}

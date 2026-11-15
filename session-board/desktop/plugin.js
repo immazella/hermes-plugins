@@ -7,7 +7,8 @@
 // language that the backend reports as `system_language`, then the app locale). Stored data and identifiers
 // (stage / substate / label values, group ids, activity verbs, backend messages) are English
 // (docs/english-ids-design.md) and are translated only here, at the presentation boundary. A backend that
-// still runs the old version sends Turkish identifiers: LEGACY maps them to English when /board data is read.
+// still runs the old version sends Turkish identifiers: LEGACY maps them to English when /board data is read,
+// and toBackendBody() maps outgoing ids back to Turkish for it (detected by a missing `system_language`).
 // User data (titles, notes, file names, commands, thinking snippets) is never translated.
 import * as sdk from '@hermes/plugin-sdk'
 import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState } from 'react'
@@ -120,6 +121,14 @@ const TR_BACKEND = {
   "high risk: the session cannot skip the 'in-review' stage": "risk yüksek: oturum 'İncelemede' aşamasını atlayamaz",
   "'done' needs user approval (an automatic move needs low risk + test verification + passing tests)":
     "'Bitti' yalnızca kullanıcı onayıyla olur (otomatik geçiş için risk düşük + doğrulama test + geçen testler gerekir)"
+}
+// English display: the same messages with the column / label names instead of the raw ids (backend text unchanged).
+const EN_BACKEND = {
+  'acceptance criteria must be rewritten': 'acceptance criteria must be rewritten',
+  "delegation 'autonomous' is not allowed while risk is 'high'": "delegation 'Autonomous' is not allowed while risk is 'High'",
+  "high risk: the session cannot skip the 'in-review' stage": "high risk: the session cannot skip the 'In review' stage",
+  "'done' needs user approval (an automatic move needs low risk + test verification + passing tests)":
+    "'Done' needs user approval (an automatic move needs low risk + test verification + passing tests)"
 }
 const REWRITE_NOTE = 'acceptance criteria must be rewritten'  // rules.REWRITE_NOTE (stored card note)
 const identity = map => Object.fromEntries(Object.keys(map).map(k => [k, k]))
@@ -290,7 +299,7 @@ export const MESSAGES = {
     grouping: { none: 'None', work_type: 'Work type', delegation: 'Delegation', risk: 'Risk', project: 'Project' },
     group: EN_GROUP,
     verb: identity(TR_VERB),
-    backend: identity(TR_BACKEND),
+    backend: EN_BACKEND,
     backendPattern: {
       unknownStage: 'unknown stage: {value}',
       unknownSubstate: 'unknown substate: {value}',
@@ -491,7 +500,7 @@ export function backendText(message, lang = DEFAULT_LANG) {
   const s = String(message)
   const canonical = has(LEGACY.backend, s) ? LEGACY.backend[s] : s
   for (const key of Object.keys(TR_BACKEND)) {
-    if (canonical === key || s === TR_BACKEND[key]) return pick(lang, 'backend', key)
+    if (canonical === key || s === TR_BACKEND[key] || s === EN_BACKEND[key]) return pick(lang, 'backend', key)
   }
   for (const key of Object.keys(MESSAGES.tr.backendPattern)) {
     for (const source of ['tr', 'en']) {
@@ -521,8 +530,9 @@ export function legacyText(text) {
 
 function normalizeActivity(a) {
   if (!a || typeof a !== 'object') return a
-  return { ...a, verb: legacyText(a.verb), group: fromLegacy('group', a.group),
-    target: a.kind === 'board' ? fromLegacy('substate', a.target) : a.target }
+  // review: the target is the '<verb>: <target>' label of the review's current tool (like a subagent last tool)
+  const target = a.kind === 'board' ? fromLegacy('substate', a.target) : a.kind === 'review' ? legacyText(a.target) : a.target
+  return { ...a, verb: legacyText(a.verb), group: fromLegacy('group', a.group), target }
 }
 
 function normalizeGroups(g) {
@@ -556,6 +566,31 @@ export function normalizeBoard(data) {
     cards: mapValues(data.cards, normalizeCard),
     subagents: mapValues(data.subagents, list => (Array.isArray(list) ? list.map(r => ({ ...r, last_tool: legacyText(r.last_tool) })) : list))
   }
+}
+
+// ── old backend: outgoing requests ─────────────────────────────────────────────────────────────
+// A backend still on the old version (gateway not restarted) rejects English ids (409 'unknown stage'). A current
+// backend always sends `system_language` (null when unknown) in /board and /settings; without it the backend is
+// treated as legacy and outgoing stage / substate / label ids are mapped back to the old Turkish ones.
+const reverse = map => Object.fromEntries(Object.entries(map).map(([old, now]) => [now, old]))
+const TO_LEGACY = { stage: reverse(LEGACY.stage), substate: reverse(LEGACY.substate), value: reverse(LEGACY.value) }
+let legacyBackend = false
+
+export const isLegacyBackend = data => !!data && typeof data === 'object' && !('system_language' in data)
+
+// Record the backend version from a /board or /settings response.
+export function noteBackend(data) {
+  if (data && typeof data === 'object') legacyBackend = isLegacyBackend(data)
+}
+
+export function toBackendBody(body, legacy = legacyBackend) {
+  if (!legacy || !body || typeof body !== 'object') return body
+  const to = (ns, v) => (typeof v === 'string' && has(TO_LEGACY[ns], v) ? TO_LEGACY[ns][v] : v)
+  const out = { ...body }
+  if ('stage' in out) out.stage = to('stage', out.stage)
+  if ('substate' in out) out.substate = to('substate', out.substate)
+  for (const key of Object.keys(LABELS)) if (key in out) out[key] = to('value', out[key])
+  return out
 }
 
 // Filters persisted by an older version hold Turkish substate / label ids.
@@ -622,7 +657,9 @@ export function activityLabel(a, mode = 'short', lang = DEFAULT_LANG) {
   if (!a) return ''
   let text = verbLabel(a.verb || '', lang)
   if (mode === 'long' && a.target && a.target !== (a.verb || '')) {
-    text = `${text}: ${a.kind === 'board' ? boardTarget(a.target, lang) : a.target}`
+    const target = a.kind === 'board' ? boardTarget(a.target, lang)
+      : a.kind === 'review' ? lastToolLabel(legacyText(a.target), lang) : a.target
+    text = `${text}: ${target}`
   }
   if (a.kind === 'test' && a.result) {
     const mark = a.result.ok ? '✓' : '✗'
@@ -966,6 +1003,7 @@ async function fetchBoard(showArchived) {
   const ids = new Set()
   for (const r of rows) for (const id of idsOf(r)) ids.add(id)
   const data = await CTX.rest('/board', { method: 'POST', body: { ids: [...ids], include_archived: !!showArchived } })
+  noteBackend(data)
   const idsByRoot = {}
   for (const r of rows) idsByRoot[rootOf(r)] = [...idsOf(r)]
   return { ...data, rows, idsByRoot }
@@ -986,12 +1024,15 @@ function invalidate() {
 }
 
 async function post(path, body) {
-  const res = await CTX.rest(path, { method: 'POST', body })
+  const res = await CTX.rest(path, { method: 'POST', body: toBackendBody(body) })
   invalidate()
   return res
 }
 
 const enc = encodeURIComponent
+
+// Card change from the badge menu or a drag (English ids; an old backend gets the Turkish ones).
+export const sendCardChange = (sessionId, path, body) => post(`/cards/${enc(sessionId)}${path}`, body)
 
 // ── badge ──────────────────────────────────────────────────────────────────────────────────────
 function Chip({ card, mode, compact = false, settings }) {
@@ -1055,7 +1096,7 @@ export function CardMenu({ sessionId, card, lang: langProp }) {
   const run = async (path, body) => {
     setError('')
     try {
-      await post(`/cards/${enc(sessionId)}${path}`, body)
+      await sendCardChange(sessionId, path, body)
     } catch (e) {
       setError(backendText(extractError(e, lang), lang))
     }
@@ -1451,7 +1492,7 @@ function BoardPage() {
     try { payload = JSON.parse(e.dataTransfer.getData('text/plain')) } catch { return }
     if (!payload?.id || payload.from === stage) return
     try {
-      await post(`/cards/${enc(payload.id)}/stage`, { stage })
+      await sendCardChange(payload.id, '/stage', { stage })
     } catch (err) {
       const msg = extractError(err, lang)  // raw reason; KanbanCard translates known messages
       setRejected(r => ({ ...r, [payload.id]: msg }))
@@ -1559,7 +1600,7 @@ const inputStyle = {
 }
 
 function SettingsPage() {
-  const q = sdk.useQuery({ queryKey: [...QK, 'settings'], queryFn: () => CTX.rest('/settings') })
+  const q = sdk.useQuery({ queryKey: [...QK, 'settings'], queryFn: () => CTX.rest('/settings').then(res => { noteBackend(res); return res }) })
   const [edited, setDraft] = useState(null)
   const [status, setStatus] = useState(null)  // null | { ok, text }
   // The draft starts from the server settings until the first edit (no effect needed, so it renders at once).
@@ -1645,7 +1686,12 @@ export default {
     try { ctx.i18n?.onLocaleChange?.(() => { if (CTX === ctx) applyPalette() }) } catch { /* older host */ }
     Promise.resolve()
       .then(() => ctx.rest('/settings'))
-      .then(res => { if (res && typeof res === 'object' && CTX === ctx) syncPalette(res.settings?.language, res.system_language) })
+      .then(res => {
+        if (res && typeof res === 'object' && CTX === ctx) {
+          noteBackend(res)
+          syncPalette(res.settings?.language, res.system_language)
+        }
+      })
       .catch(() => { /* backend not loaded yet: keep the app-locale label */ })
     if (sdk.SESSION_ROW_AREAS) {
       ctx.register({ id: 'row-badge', area: sdk.SESSION_ROW_AREAS.trailing, data: { render: ({ sessionId }) => jsx(RowBadge, { sessionId }) } })

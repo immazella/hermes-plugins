@@ -95,3 +95,17 @@ Unchanged (already English): activity `kind`, subagent `status`, settings keys/v
 - audit-center: snapshot `meta.system_lang`, plus `GET /locale` → `{system_language}`. Backend default `lang` when the
   request has none = system language. Desktop Auto uses the backend value with the same fallbacks.
 - Agent-facing text is English regardless of language (user decision).
+
+## Review fixes (2026-11-16)
+
+- The v1 backup is taken **inside** the migration's write lock (`BEGIN IMMEDIATE` + `user_version` recheck) through
+  a separate read-only connection, created with `O_CREAT|O_EXCL`; an existing `<db>.bak-v1-*` is reused, so there is
+  exactly one backup holding the original Turkish data even with concurrent openers.
+- Mixed versions: every read path normalizes old Turkish ids; every open (and at most every 5 min while open) runs a
+  cheap check and rewrites leftover Turkish ids written by a not-yet-restarted old process (no backup for this).
+- Lock contention: migration/rewrite waits at most 0.5 s for the lock; if busy it writes nothing and retries later.
+- `system_language` is `null` when nothing usable is detected (UI falls back to the app locale); `Turkish*` → `tr`.
+  The detector runs off the event loop; macOS uses `/usr/bin/defaults`.
+- A backend response without the `system_language` key is treated as an old backend: the desktop maps outgoing
+  stage/substate/label ids back to Turkish.
+- English UI shows column/label names inside backend rule messages (e.g. 'In review'); backend text is unchanged.

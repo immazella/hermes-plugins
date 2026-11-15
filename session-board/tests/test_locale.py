@@ -1,4 +1,5 @@
-"""system_language(): macOS AppleLanguages → AppleLocale → env → locale.getlocale(); tr* → 'tr', else 'en'."""
+"""system_language(): macOS AppleLanguages → AppleLocale → env → locale.getlocale(); tr* / Turkish* → 'tr',
+anything else → 'en', nothing usable → None (the desktop then uses the app locale)."""
 
 import os
 import subprocess
@@ -58,7 +59,7 @@ class AppleLanguages(unittest.TestCase):
         fake = runner({"AppleLanguages": '("tr")'})
         detect_out = ld.detect(runner=fake, env={}, getlocale=lambda: (None, None), platform="darwin")
         self.assertEqual(detect_out, "tr")
-        self.assertEqual(fake.calls[0], ["defaults", "read", "-g", "AppleLanguages"])
+        self.assertEqual(fake.calls[0], ["/usr/bin/defaults", "read", "-g", "AppleLanguages"])
 
 
 class EnvAndLocale(unittest.TestCase):
@@ -68,14 +69,23 @@ class EnvAndLocale(unittest.TestCase):
         self.assertEqual(detect(env={"LC_ALL": "POSIX", "LANG": "C.UTF-8"}, getlocale=lambda: ("tr_TR", "UTF-8")),
                          "tr")
 
-    def test_getlocale_last_and_default_en(self):
+    def test_getlocale_last_and_unknown_is_none(self):
         self.assertEqual(detect(getlocale=lambda: ("en_US", "UTF-8")), "en")
-        self.assertEqual(detect(), "en")
+        self.assertIsNone(detect())
 
         def broken():
             raise ValueError("bad locale")
 
-        self.assertEqual(detect(getlocale=broken), "en")
+        self.assertIsNone(detect(getlocale=broken))
+
+    def test_windows_getlocale_names(self):
+        self.assertEqual(detect(getlocale=lambda: ("Turkish_Türkiye", "1254")), "tr")
+        self.assertEqual(detect(getlocale=lambda: ("Turkish_Turkey", "1254")), "tr")
+        self.assertEqual(detect(getlocale=lambda: ("English_United States", "1252")), "en")
+
+    def test_posix_utf8_is_ignored(self):
+        self.assertEqual(detect(env={"LANG": "POSIX.UTF-8"}, getlocale=lambda: ("tr_TR", "UTF-8")), "tr")
+        self.assertIsNone(detect(env={"LC_ALL": "POSIX.UTF-8", "LANG": "C.UTF-8"}))
 
 
 class Cached(unittest.TestCase):
@@ -104,9 +114,26 @@ class Cached(unittest.TestCase):
         original = ld._detect_default
         ld._detect_default = lambda: 1 / 0
         try:
-            self.assertEqual(ld.system_language(), "en")
+            self.assertIsNone(ld.system_language())
         finally:
             ld._detect_default = original
+
+    def test_unknown_is_cached_too(self):
+        calls = []
+
+        def fake_detect():
+            calls.append(1)
+            return None
+
+        ld.reset_cache()
+        original = ld._detect_default
+        ld._detect_default = fake_detect
+        try:
+            self.assertIsNone(ld.system_language())
+            self.assertIsNone(ld.system_language())
+        finally:
+            ld._detect_default = original
+        self.assertEqual(len(calls), 1)
 
     def test_default_runner_uses_timeout(self):
         seen = {}
@@ -122,6 +149,7 @@ class Cached(unittest.TestCase):
         finally:
             ld.subprocess.run = original
         self.assertEqual(seen.get("timeout"), 2)
+        self.assertIs(seen.get("stdin"), subprocess.DEVNULL)  # never inherits (or waits on) the server's stdin
 
 
 if __name__ == "__main__":

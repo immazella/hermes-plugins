@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -59,6 +60,12 @@ class ApiBase(unittest.TestCase):
         app.include_router(self.api.router, prefix="/api/plugins/session-board")
         self.client = TestClient(app)
         self.addCleanup(self.client.close)
+        # hermetic: never run the real detector (`defaults` subprocess / host locale) in API tests
+        self.locale_detect = self.api.core("locale_detect")
+        self.system_language = mock.Mock(return_value="en")
+        patcher = mock.patch.object(self.locale_detect, "system_language", self.system_language)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def post(self, path, body):
         return self.client.post(f"/api/plugins/session-board{path}", json=body)
@@ -132,16 +139,37 @@ class Api(ApiBase):
         self.assertEqual(self.client.get(url).json()["settings"]["language"], "en")
 
     def test_system_language_on_board_and_settings(self):
-        locale_detect = self.api.core("locale_detect")
-        original = locale_detect.system_language
-        locale_detect.system_language = lambda: "tr"
-        self.addCleanup(setattr, locale_detect, "system_language", original)
+        self.system_language.return_value = "tr"
         url = "/api/plugins/session-board/settings"
         self.assertEqual(self.post("/board", {"ids": []}).json()["system_language"], "tr")
         got = self.client.get(url).json()
         self.assertEqual((got["system_language"], got["settings"]["language"]), ("tr", "auto"))
         self.assertEqual(self.client.put(url, json={"language": "en"}).json()["system_language"], "tr")
         self.assertNotIn("system_language", got["settings"])  # top level only, never a stored setting
+
+    def test_unknown_system_language_is_null(self):
+        self.system_language.return_value = None
+        self.assertIsNone(self.post("/board", {"ids": []}).json()["system_language"])
+        self.assertIsNone(self.client.get("/api/plugins/session-board/settings").json()["system_language"])
+
+    def test_system_language_is_detected_off_the_event_loop(self):
+        import asyncio
+        seen = []
+
+        def detect():
+            try:
+                asyncio.get_running_loop()
+                seen.append("loop")
+            except RuntimeError:
+                seen.append("thread")
+            return "tr"
+
+        self.system_language.side_effect = detect
+        self.assertEqual(self.post("/board", {"ids": []}).json()["system_language"], "tr")
+        url = "/api/plugins/session-board/settings"
+        self.assertEqual(self.client.get(url).json()["system_language"], "tr")
+        self.assertEqual(self.client.put(url, json={"language": "en"}).json()["system_language"], "tr")
+        self.assertEqual(seen, ["thread"] * 3)  # the (up to 4 s) detection never blocks the server's loop
 
     def test_turkish_aliases_are_normalized(self):
         r = self.post("/cards/s1/stage", {"stage": "incelemede"})

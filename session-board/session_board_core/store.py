@@ -11,6 +11,7 @@ desktop UI. Old Turkish ids are accepted as input aliases (``ids``) and an older
 from __future__ import annotations
 
 import json
+import sqlite3
 import threading
 import time
 from typing import Any, Callable, Iterable, Optional
@@ -125,6 +126,12 @@ _SUBAGENT_COLUMNS = (
 )
 
 
+def _subagent(row) -> dict:
+    sub = dict(zip(_SUBAGENT_COLUMNS, row))
+    sub["last_tool"] = ids.normalize_verb(sub["last_tool"])  # an old-version process may still write Turkish verbs
+    return sub
+
+
 class Store:
     def __init__(self, conn, *, now: Callable[[], float] = time.time,
                  on_change: Optional[Callable[[str], None]] = None):
@@ -133,14 +140,32 @@ class Store:
         self.on_change = on_change
         self.lock = threading.RLock()
         self.backup_path: Optional[str] = None
+        self._maintained_at = self.now()
         with self.lock:
-            pending = migrate.user_version(self.conn) < migrate.VERSION
-            if pending and migrate.has_data(self.conn):
-                try:  # copy the untouched v1 database before any schema or data change
-                    self.backup_path = migrate.backup(self.conn)
-                except Exception:  # noqa: BLE001 — no backup, no migration; the old data keeps working
-                    migrate.log.exception("session-board: backup before the v2 migration failed; not migrating")
-                    pending = False
+            self._ensure_schema()
+            self._maintain()  # v1 → v2 migration (backed up under the write lock) or cleanup; never waits long
+
+    def _schema_missing(self) -> tuple[bool, bool]:
+        """(a table / column is missing, an index is missing) — read-only, needs no write lock."""
+        names = {r[0] for r in self.conn.execute("SELECT name FROM sqlite_master WHERE type IN ('table', 'index')")}
+        tables = ("cards", "turns", "aliases", "settings", "subagents", "activity_log")
+        structural = any(t not in names for t in tables)
+        if not structural:
+            for table, wanted in _MIGRATIONS.items():
+                columns = {row[1] for row in self.conn.execute(f"PRAGMA table_info({table})")}
+                if any(column not in columns for column in wanted):
+                    structural = True
+                    break
+        return structural, any(i not in names for i in ("subagents_root", "activity_log_session"))
+
+    def _ensure_schema(self) -> None:
+        structural, index = self._schema_missing()
+        if not structural and not index:
+            return  # the common case: nothing to write, no lock needed
+        previous = migrate.busy_timeout(self.conn)
+        if not structural:  # only an index is missing: one try without waiting (the migration may wait next)
+            migrate.set_busy_timeout(self.conn, 0)
+        try:
             self.conn.executescript(_SCHEMA)
             for table, wanted in _MIGRATIONS.items():
                 columns = {row[1] for row in self.conn.execute(f"PRAGMA table_info({table})")}
@@ -148,8 +173,29 @@ class Store:
                     if column not in columns:
                         self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {spec}")
             self.conn.commit()
-            if pending:
-                migrate.to_v2(self.conn)
+        except sqlite3.OperationalError:
+            if self.conn.in_transaction:
+                self.conn.rollback()
+            if structural:
+                raise
+            migrate.log.info("session-board: database busy; missing indexes are created on a later open")
+        finally:
+            migrate.set_busy_timeout(self.conn, previous)
+
+    def _maintain(self) -> None:
+        result = migrate.maintain(self.conn)
+        if result.backup_path:
+            self.backup_path = result.backup_path
+
+    def maybe_maintain(self) -> None:
+        """Opportunistic retry of a skipped (busy) migration + cleanup of ids written by an old-version process; at
+        most every ``migrate.MAINTENANCE_INTERVAL_S``. Reads are normalized either way."""
+        now = self.now()
+        if now - self._maintained_at < migrate.MAINTENANCE_INTERVAL_S:
+            return
+        self._maintained_at = now
+        with self.lock:
+            self._maintain()
 
     # ── identity ──────────────────────────────────────────────────────────────────────────────
     def resolve(self, session_id: str) -> str:
@@ -184,7 +230,7 @@ class Store:
             card[col] = json.loads(card[col]) if card[col] else None
         for col in _BOOL_COLUMNS:
             card[col] = bool(card[col])
-        return card
+        return ids.normalize_card(card)  # an old-version process may still write Turkish ids
 
     def get(self, session_id: str) -> Optional[dict]:
         sid = self.resolve(session_id)
@@ -237,11 +283,13 @@ class Store:
             return self._require(sid)
 
     def all_cards(self) -> list[dict]:
+        self.maybe_maintain()
         with self.lock:
             rows = self.conn.execute(f"SELECT {', '.join(_CARD_COLUMNS)} FROM cards").fetchall()
         return [self._row_to_card(r) for r in rows]
 
     def cards_for(self, ids: Iterable[str]) -> dict[str, dict]:
+        self.maybe_maintain()
         out = {}
         for raw in ids:
             card = self.get(raw)
@@ -251,8 +299,10 @@ class Store:
 
     def count_stage(self, stage: str) -> int:
         stage = ids.normalize_stage(stage)
-        with self.lock:
-            return self.conn.execute("SELECT COUNT(*) FROM cards WHERE stage = ?", (stage,)).fetchone()[0]
+        names = [stage, *(old for old, new in ids.STAGES.items() if new == stage and old != stage)]
+        with self.lock:  # old Turkish ids an old-version process may still write count too
+            return self.conn.execute(f"SELECT COUNT(*) FROM cards WHERE stage IN ({','.join('?' * len(names))})",
+                                     names).fetchone()[0]
 
     # ── central transition ─────────────────────────────────────────────────────────────────────
     def set_state(self, session_id: str, *, stage: Optional[str] = None, substate: Any = _UNSET,
@@ -327,7 +377,7 @@ class Store:
     def _subagent_row(self, child_id: str) -> Optional[dict]:
         row = self.conn.execute(f"SELECT {', '.join(_SUBAGENT_COLUMNS)} FROM subagents WHERE child_session_id = ?",
                                 (child_id,)).fetchone()
-        return dict(zip(_SUBAGENT_COLUMNS, row)) if row else None
+        return _subagent(row) if row else None
 
     def _placement(self, parent_id: str) -> tuple[str, int]:
         """(root_id, depth): if the parent is a subagent (even a compacted one) its root and depth + 1,
@@ -450,7 +500,7 @@ class Store:
                     f"SELECT {', '.join(_SUBAGENT_COLUMNS)} FROM subagents WHERE root_id = ? "
                     "ORDER BY COALESCE(started_at, 0), rowid", (self.resolve(raw),)).fetchall()
                 if rows:
-                    out[raw] = [dict(zip(_SUBAGENT_COLUMNS, r)) for r in rows]
+                    out[raw] = [_subagent(r) for r in rows]
         return out
 
     # ── turn state ────────────────────────────────────────────────────────────────────────────
@@ -469,6 +519,7 @@ class Store:
         t["tests_passed"] = None if t["tests_passed"] is None else bool(t["tests_passed"])
         for k, empty in _TURN_JSON.items():
             t[k] = json.loads(t[k] or empty)
+        t["waiting"] = ids.normalize_waiting(t["waiting"])
         t["tool_count"] = int(t["tool_count"] or 0)
         return t
 
@@ -555,9 +606,13 @@ class Store:
             rows = self.conn.execute(
                 "SELECT at, kind, verb, target, result, grp, ms, ok, added, removed FROM activity_log "
                 "WHERE session_id = ? ORDER BY id DESC LIMIT ?", (sid, int(limit))).fetchall()
-        return [{"at": at, "kind": kind, "verb": verb, "target": target, "result": json.loads(res) if res else None,
-                 "grp": grp, "ms": ms, "ok": None if ok is None else bool(ok), "added": added, "removed": removed}
-                for at, kind, verb, target, res, grp, ms, ok, added, removed in reversed(rows)]
+        out = []
+        for at, kind, verb, target, res, grp, ms, ok, added, removed in reversed(rows):
+            verb, target, grp = ids.normalize_log(kind, verb, target, grp)  # old-version writers: Turkish ids
+            out.append({"at": at, "kind": kind, "verb": verb, "target": target,
+                        "result": json.loads(res) if res else None, "grp": grp, "ms": ms,
+                        "ok": None if ok is None else bool(ok), "added": added, "removed": removed})
+        return out
 
     # ── settings ──────────────────────────────────────────────────────────────────────────────
     def settings(self) -> dict:

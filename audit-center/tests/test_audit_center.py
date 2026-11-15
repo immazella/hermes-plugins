@@ -1493,20 +1493,27 @@ class AuditCenterBackendTests(unittest.TestCase):
             detect(failures, environ={"LANG": "C"}, getlocale=lambda: ("tr_TR", "UTF-8"))[0], "tr"
         )
         self.assertEqual(detect({}, getlocale=lambda: ("en_US", "UTF-8"))[0], "en")
-        # No information at all, or getlocale raising → English; never raises.
-        self.assertEqual(detect({})[0], "en")
+        # Windows-style getlocale names: 'Turkish_Türkiye' → tr, 'English_United States' → en.
+        self.assertEqual(detect({}, getlocale=lambda: ("Turkish_Türkiye", "1254"))[0], "tr")
+        self.assertEqual(detect({}, getlocale=lambda: ("Turkish_Turkey", "1254"))[0], "tr")
+        self.assertEqual(detect({}, getlocale=lambda: ("English_United States", "1252"))[0], "en")
+        # POSIX.UTF-8 / C.UTF-8 are not informative.
+        self.assertEqual(detect({}, environ={"LANG": "POSIX.UTF-8"}, getlocale=lambda: ("tr_TR", "UTF-8"))[0], "tr")
+        # No information at all, or getlocale raising → None (the desktop then uses the app locale); never raises.
+        self.assertIsNone(detect({})[0])
+        self.assertIsNone(detect({}, environ={"LANG": "POSIX.UTF-8", "LC_ALL": "C.UTF-8"})[0])
 
         def broken_getlocale():
             raise ValueError("unknown locale")
 
-        self.assertEqual(detect({}, environ={"LANG": "POSIX"}, getlocale=broken_getlocale)[0], "en")
+        self.assertIsNone(detect({}, environ={"LANG": "POSIX"}, getlocale=broken_getlocale)[0])
         self.assertEqual(detect({"AppleLanguages": RuntimeError("boom")}, environ={"LANG": "tr"})[0], "tr")
         # Not macOS: `defaults` is never run.
         lang, calls = detect({"AppleLanguages": '("tr-TR")'}, environ={"LANG": "en_US.UTF-8"}, platform="linux")
         self.assertEqual((lang, calls), ("en", []))
 
     def test_17_system_language_is_cached_per_process(self) -> None:
-        """`system_language()` detects once, `refresh=True` detects again, and a failing detector gives en."""
+        """`system_language()` detects once, `refresh=True` detects again; unknown or failing → None (cached)."""
         api = self._import_plugin_api(system_lang=None)
         with unittest.mock.patch.object(api, "detect_system_language", return_value="tr") as detector:
             self.assertEqual(api.system_language(), "tr")
@@ -1517,9 +1524,13 @@ class AuditCenterBackendTests(unittest.TestCase):
             self.assertEqual(api.system_language(), "en")
             self.assertEqual(detector.call_count, 2)
         with unittest.mock.patch.object(api, "detect_system_language", side_effect=RuntimeError("x")):
-            self.assertEqual(api.system_language(refresh=True), "en")
-        # The real detector on this machine answers tr or en.
-        self.assertIn(api.system_language(refresh=True), ("tr", "en"))
+            self.assertIsNone(api.system_language(refresh=True))
+        with unittest.mock.patch.object(api, "detect_system_language", return_value=None) as detector:
+            self.assertIsNone(api.system_language(refresh=True))
+            self.assertIsNone(api.system_language())
+            self.assertEqual(detector.call_count, 1, "an unknown language is cached too")
+        # The real detector on this machine answers tr, en or None.
+        self.assertIn(api.system_language(refresh=True), ("tr", "en", None))
 
     def test_18_snapshot_meta_and_locale_route_report_the_system_language(self) -> None:
         """Every snapshot (also an empty one) carries `meta.system_lang`; `GET /locale` returns it."""
@@ -1543,6 +1554,28 @@ class AuditCenterBackendTests(unittest.TestCase):
         for route in ("costs", "operations", "approvals"):
             meta = client.get(f"/api/plugins/audit-center/{route}?days=0").json()["meta"]
             self.assertEqual((meta["lang"], meta["system_lang"]), ("tr", "tr"), route)
+
+    def test_19_unknown_system_language_is_null_and_text_defaults_to_english(self) -> None:
+        """Nothing usable detected → `system_lang: null` / `{"system_language": null}`; a request without `lang`
+        gets English text, and the desktop falls back to the app locale."""
+        try:
+            from fastapi import FastAPI
+            from fastapi.testclient import TestClient
+        except ImportError:
+            self.skipTest("FastAPI TestClient not available in this interpreter")
+
+        api = self._import_plugin_api(system_lang=None)
+        api.system_language = lambda refresh=False: None
+        self.assertEqual(api.normalize_lang(None), "en")
+        self.assertEqual(api.normalize_lang("tr"), "tr")
+        empty = api.build_audit_snapshot(days=0)
+        self.assertEqual((empty["meta"]["lang"], empty["meta"]["system_lang"]), ("en", None))
+        app = FastAPI()
+        app.include_router(api.router, prefix="/api/plugins/audit-center")
+        client = TestClient(app)
+        self.assertEqual(client.get("/api/plugins/audit-center/locale").json(), {"system_language": None})
+        meta = client.get("/api/plugins/audit-center/costs?days=0").json()["meta"]
+        self.assertEqual((meta["lang"], meta["system_lang"]), ("en", None))
 
 
 if __name__ == "__main__":

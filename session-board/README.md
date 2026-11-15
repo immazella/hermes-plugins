@@ -92,8 +92,9 @@ the session row badge.
 
 **Auto** (the default) follows the computer's system language: on macOS the first entry of the preferred languages
 (`defaults read -g AppleLanguages`), otherwise `AppleLocale`, the `LC_ALL` / `LC_MESSAGES` / `LANG` environment, then
-Python's locale. Turkish (`tr*`) gives the Turkish UI, anything else English. The backend detects it once per process
-and returns it as `system_language` from `/board` and `/settings`. Override it in
+Python's locale. Turkish (`tr*`, or Windows-style `Turkish_…`) gives the Turkish UI, anything else English; if
+nothing usable is found it is `null` and Auto uses the Hermes Desktop app language. The backend detects it once per
+process (off the server's event loop) and returns it as `system_language` from `/board` and `/settings`. Override it in
 **Settings → Plugins → Session Board → Language** (`Auto / Türkçe / English`); the choice is stored in the backend
 setting `language` (`auto` | `tr` | `en`, default `auto`).
 
@@ -104,11 +105,17 @@ setting `language` (`auto` | `tr` | `en`, default `auto`).
   `bilgi-bekliyor`, …). Every tool argument and REST body still accepts them and normalizes them to the English id;
   responses are always English. The full old → new table is in `session_board_core/ids.py`.
 - **One-time migration:** when the plugin opens a database from an earlier version (`PRAGMA user_version` < 2) it
-  first copies it with the SQLite backup API to `data.db.bak-v1-<unix time>` in the same folder, then rewrites the
-  stored identifiers (stages, substates, labels, notes, activity verbs/groups, waiting state, subagent last tool)
-  to English in one transaction and sets `user_version = 2`. Unknown values are left as they are. If anything
-  fails, the transaction is rolled back, the old data stays and the next start tries again. To undo, stop the
-  gateway and copy the backup back over `data.db`.
+  takes the write lock (waiting at most 0.5 s), then copies the database with the SQLite backup API to
+  `data.db.bak-v1-<unix time>` in the same folder (exactly one backup: an existing `data.db.bak-v1-*` is reused),
+  rewrites the stored identifiers (stages, substates, labels, notes, activity verbs/groups, waiting state, subagent
+  last tool) to English in the same transaction and sets `user_version = 2`. Unknown values are left as they are.
+  If another process holds the lock, nothing is written (no backup) and the migration is retried on the next open or
+  within 5 minutes. If anything fails, the transaction is rolled back, the old data stays and the next attempt tries
+  again. To undo, stop the gateway and copy the backup back over `data.db`.
+- **Mixed versions:** a process still on the old version (gateway or CLI not restarted) may keep writing Turkish ids.
+  Every read normalizes them to English (board, rules, automatic updates), and every open (and at most every
+  5 minutes) rewrites any it finds. The desktop also maps its requests back to the Turkish ids when the backend is
+  an old version (its `/board` response has no `system_language`).
 - Model thinking snippets, session titles, notes and acceptance criteria appear as written (thinking in the model's
   own language).
 - Agent-facing text (tool descriptions, skill, system-prompt section, per-turn reminder) is English; the agent still
@@ -269,7 +276,7 @@ is not allowed while risk is 'high'`); the desktop shows them in the active lang
 Settings keys: `wip_limit_review`, `stale_minutes`, `read_tools`, `write_tools`, `test_patterns`,
 `access_error_patterns`, `default_grouping` (`none` / `work_type` / `delegation` / `risk` / `project`), `badge_text`
 (`short` / `long`), `badge_activity` (bool), `language` (`auto` / `tr` / `en`, default `auto`). `/board` returns the
-same settings object. `system_language` (`tr` / `en`) is not a setting: it is the detected system language, returned
+same settings object. `system_language` (`tr` / `en` / `null`) is not a setting: it is the detected system language, returned
 at the top level of `/board` and `/settings` for the Auto choice.
 
 Request bodies may use the old Turkish identifiers (see [Language](#language)); stored values and responses are

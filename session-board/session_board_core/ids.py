@@ -107,3 +107,62 @@ def normalize_item(value: Any) -> Any:
 
 def normalize_note(value: Any) -> Any:
     return NOTES.get(value, value) if isinstance(value, str) else value
+
+
+# ── whole rows (read path + migration) ───────────────────────────────────────────────────────────
+# A process still on the old version (gateway / CLI not restarted) may keep writing Turkish ids into a migrated
+# database; every read goes through these so the board, the rules and the deriver only ever see English.
+LABEL_KEYS = ("delegation", "risk", "verification", "work_type")
+
+
+def normalize_activity(value: Any) -> Any:
+    """``cards.activity`` object: verb, group and (for review / board rows) the target."""
+    if not isinstance(value, dict):
+        return value
+    out = dict(value)
+    if "verb" in out:
+        out["verb"] = normalize_verb(out["verb"])
+    if "group" in out:
+        out["group"] = normalize_group(out["group"])
+    if out.get("kind") == "review":  # target is a "<verb>: <target>" label of the review's current tool
+        out["target"] = normalize_verb(out.get("target"))
+    elif out.get("kind") == "board":  # target is the substate passed to session_set_substate
+        out["target"] = normalize_substate(out.get("target"))
+    return out
+
+
+def normalize_card(card: dict) -> dict:
+    """Card dict (stage, substate, labels, note, parsed activity) → English, in place; returns it."""
+    if "stage" in card:
+        card["stage"] = normalize_stage(card["stage"])
+    if "substate" in card:
+        card["substate"] = normalize_substate(card["substate"])
+    for key in LABEL_KEYS:
+        if key in card:
+            card[key] = normalize_label(key, card[key])
+    if "note" in card:
+        card["note"] = normalize_note(card["note"])
+    if isinstance(card.get("activity"), dict):
+        card["activity"] = normalize_activity(card["activity"])
+    return card
+
+
+def normalize_waiting(value: Any) -> Any:
+    """``turns.waiting`` object (request id → substate)."""
+    if not isinstance(value, dict):
+        return value
+    return {k: normalize_substate(v) for k, v in value.items()}
+
+
+def normalize_log(kind: Any, verb: Any, target: Any, grp: Any) -> tuple:
+    """One ``activity_log`` row → ``(verb, target, grp)`` in English."""
+    if kind == "board":
+        target = normalize_substate(target)
+    if kind in ("read", "board"):  # only search / board rows ever carried an 'arama: ' / 'pano: ' prefix
+        target = normalize_item(target)
+    return normalize_verb(verb), target, normalize_group(grp)
+
+
+def legacy(table: dict) -> list[str]:
+    """Old ids of a table that really change (``test`` → ``test`` is not legacy)."""
+    return [old for old, new in table.items() if old != new]

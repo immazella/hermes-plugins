@@ -434,8 +434,9 @@ function transformForVm(code) {
  * options.storage:   initial ctx.storage contents (Map-like object) or null for "no ctx.storage"
  * options.localStorage / options.navigatorLanguage / options.i18nProbe: host environment
  * options.systemLang: system language reported by the backend ('tr' | 'en'): snapshots carry
- *                    `meta.system_lang` and `GET /locale` answers. Undefined → an older backend
- *                    (no `system_lang`, no `/locale`, Turkish when the request has no `lang`).
+ *                    `meta.system_lang` and `GET /locale` answers. null → a current backend that
+ *                    could not detect it (`system_lang: null`, English when the request has no `lang`).
+ *                    Undefined → an older backend (no `system_lang`, no `/locale`, Turkish default).
  */
 function loadPlugin(options = {}) {
   const env = {
@@ -482,12 +483,12 @@ function loadPlugin(options = {}) {
     },
   };
 
-  const newBackend = typeof options.systemLang === 'string';
+  const newBackend = options.systemLang !== undefined;
   /** Snapshot as the mock backend would answer a request with `requestLang` (null = no `lang`). */
   const snapshotFor = (requestLang) => {
     const meta = { ...mockSnapshot.meta };
     if (newBackend) {
-      meta.lang = requestLang || options.systemLang;
+      meta.lang = requestLang || options.systemLang || 'en';
       meta.system_lang = options.systemLang;
     } else {
       meta.lang = requestLang || 'tr';
@@ -974,6 +975,37 @@ test('Auto on an older backend without system_lang re-asks in the app-locale lan
   const trResult = await trApp.env.queryCalls.at(-1).queryFn();
   assert.equal(snapshotCallsSince(trApp.env, before).length, 1);
   assert.equal(trResult.meta.lang, 'tr');
+});
+
+test('Auto snapshot queryKey carries the app-locale fallback so an older backend is not served stale', async () => {
+  const keyFor = (appLocale) => {
+    const app = loadPlugin({ storage: {}, appLocale });
+    app.render('costs');
+    return app.env.queryCalls.at(-1).queryKey;
+  };
+  const en = keyFor('en');
+  const tr = keyFor('tr');
+  assert.ok(en.includes('en'), en.join(','));
+  assert.ok(tr.includes('tr'), tr.join(','));
+  assert.notDeepEqual(en, tr, 'an app-locale change must re-key (and refetch) the Auto snapshot');
+  // An explicit language is keyed by itself only.
+  const pinned = loadPlugin({ storage: { language: 'en' }, appLocale: 'tr' });
+  pinned.render('costs');
+  assert.ok(!pinned.env.queryCalls.at(-1).queryKey.includes('tr'));
+});
+
+test('a current backend that reports system_lang null is treated like a missing one (app locale)', async () => {
+  const app = loadPlugin({ storage: {}, appLocale: 'tr', systemLang: null });
+  const text = collectText(app.render('costs')).join(' ');
+  assert.ok(text.includes('Maliyetler'), 'null system language → app locale (tr)');
+  const query = app.env.queryCalls.at(-1);
+  const before = app.env.restCalls.length;
+  const result = await query.queryFn();
+  const calls = app.env.restCalls.slice(before).filter((p) => p.startsWith('/snapshot'));
+  assert.match(calls.at(-1), /\blang=tr\b/, 'report text is re-asked in the app-locale language');
+  assert.equal(result.meta.lang, 'tr');
+  const enText = collectText(loadPlugin({ storage: {}, appLocale: 'en', systemLang: null }).render('costs')).join(' ');
+  assert.ok(enText.includes('Costs') && !enText.includes('Maliyetler'));
 });
 
 test('registration asks GET /locale without blocking and relabels Auto entries to the system language', async () => {

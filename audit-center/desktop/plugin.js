@@ -787,8 +787,12 @@ function createAuditCenterComponent(ctx, onLanguagePrefChange, systemLangStore =
         epoch,
         days,
         // Auto is keyed by the preference: the language comes back with the snapshot itself, so
-        // learning the system language never triggers a second load.
+        // learning the system language never triggers a second load. The app-locale fallback is
+        // part of the key too: an older backend (or one that cannot detect the system language)
+        // is asked in that language, so an app-locale change must refetch instead of serving the
+        // snapshot cached in the previous language.
         explicitLang || 'auto',
+        explicitLang ? null : fallbackLang,
         sourceFilter,
         modelFilter,
         toolFilter,

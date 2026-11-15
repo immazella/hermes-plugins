@@ -12,9 +12,10 @@ Strictly read-only:
 Language (`lang`, `tr` | `en`):
 - Every route accepts an optional `lang` query parameter. Missing or unrecognised values
   fall back to the computer's system language (`system_language()`: macOS AppleLanguages,
-  then AppleLocale, then LC_ALL / LC_MESSAGES / LANG, then Python's locale; `tr*` → `tr`,
-  anything else → `en`). Snapshots report it as `meta.system_lang`; `GET /locale` returns
-  `{"system_language": "tr" | "en"}`.
+  then AppleLocale, then LC_ALL / LC_MESSAGES / LANG, then Python's locale; `tr*` / `Turkish*` →
+  `tr`, anything else → `en`; nothing usable → unknown, and the text is English). Snapshots report
+  it as `meta.system_lang`; `GET /locale` returns `{"system_language": "tr" | "en" | null}` (null:
+  unknown — the desktop then uses the app locale).
 - Human-readable text is emitted under language-neutral keys (`time_semantics_notice`,
   `side_effect_notice`, `status_text`, `detail`, ...) in the requested language.
 - The legacy Turkish keys (`*_tr`) are kept, with unchanged Turkish text, whenever the
@@ -191,14 +192,16 @@ def _run_command(args: List[str], timeout: float) -> str:
 
 
 def _lang_from_locale_name(value: Any) -> Optional[str]:
-    """`tr_TR.UTF-8` → `tr`, `en-US` → `en`; empty, `C`, `POSIX`, `C.UTF-8` → None (not informative)."""
+    """`tr_TR.UTF-8` / `Turkish_Türkiye` → `tr`, `en-US` → `en`; empty, `C`, `POSIX`, `C.UTF-8`,
+    `POSIX.UTF-8` → None (not informative)."""
     text = str(value or "").strip().strip("\"'").strip()
     if not text:
         return None
     base = text.split(".", 1)[0].split("@", 1)[0].strip()
     if not base or base.upper() in _IGNORED_LOCALES:
         return None
-    return "tr" if base.lower().startswith("tr") else "en"
+    lowered = base.lower()
+    return "tr" if lowered.startswith("tr") or lowered.startswith("turkish") else "en"
 
 
 def _first_apple_language(output: str) -> Optional[str]:
@@ -215,11 +218,12 @@ def detect_system_language(
     environ: Optional[Mapping[str, str]] = None,
     getlocale: Optional[Callable[[], Any]] = None,
     platform: Optional[str] = None,
-) -> str:
-    """Detect the computer's language as `tr` or `en` (uncached). Never raises.
+) -> Optional[str]:
+    """Detect the computer's language as `tr` or `en` (uncached); None when nothing usable is found
+    (the desktop then falls back to the app locale). Never raises.
 
     Order: macOS `defaults read -g AppleLanguages` (first entry) → `defaults read -g AppleLocale` →
-    env `LC_ALL`, `LC_MESSAGES`, `LANG` (ignoring C/POSIX/C.UTF-8) → `locale.getlocale()` → `en`.
+    env `LC_ALL`, `LC_MESSAGES`, `LANG` (ignoring C/POSIX/C.UTF-8) → `locale.getlocale()` → None.
     """
     run = runner or _run_command
     env = os.environ if environ is None else environ
@@ -247,34 +251,36 @@ def detect_system_language(
         found = _lang_from_locale_name((get_locale() or (None,))[0])
     except Exception:  # noqa: BLE001
         found = None
-    return found or FALLBACK_LANG
+    return found
 
 
 _system_language_lock = threading.Lock()
-_system_language_cache: Optional[str] = None
+_UNSET: Any = object()
+_system_language_cache: Any = _UNSET
 
 
-def system_language(refresh: bool = False) -> str:
-    """The computer's language (`tr` | `en`), detected once per process. Never raises."""
+def system_language(refresh: bool = False) -> Optional[str]:
+    """The computer's language (`tr` | `en`, or None when unknown), detected once per process. Never raises."""
     global _system_language_cache
     with _system_language_lock:
-        if _system_language_cache is None or refresh:
+        if _system_language_cache is _UNSET or refresh:
             try:
                 detected = detect_system_language()
             except Exception:  # noqa: BLE001
-                detected = FALLBACK_LANG
-            _system_language_cache = detected if detected in SUPPORTED_LANGS else FALLBACK_LANG
+                detected = None
+            _system_language_cache = detected if detected in SUPPORTED_LANGS else None
         return _system_language_cache
 
 
 def normalize_lang(value: Any) -> str:
-    """Map a `lang` parameter to `tr` or `en`; a missing or unrecognised value gives the system language."""
+    """Map a `lang` parameter to `tr` or `en`; a missing or unrecognised value gives the system language
+    (English when it is unknown)."""
     text = str(value or "").strip().lower().replace("_", "-")
     if text.startswith("en"):
         return "en"
     if text.startswith("tr"):
         return "tr"
-    return system_language()
+    return system_language() or FALLBACK_LANG
 
 
 def _text(lang: str, key: str) -> str:

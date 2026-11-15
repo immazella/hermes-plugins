@@ -178,11 +178,12 @@ class MigratesV1(MigrationBase):
         self.assertEqual(self.store.count_stage("in-review"), 1)
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM cards WHERE stage = 'incelemede'").fetchone()[0], 0)
 
-    def test_second_open_does_nothing(self):
-        self.conn.execute("UPDATE cards SET stage = 'incelemede' WHERE session_id = 's5'")
+    def test_second_open_only_cleans_without_another_backup(self):
+        self.conn.execute("UPDATE cards SET stage = 'incelemede' WHERE session_id = 's5'")  # an old-version writer
         self.conn.commit()
         _store, conn2 = self.open()
-        self.assertEqual(card_row(conn2, "s5")[0], "incelemede")  # not migrated again
+        self.assertEqual(card_row(conn2, "s5")[0], "in-review")  # cleaned on open (mixed versions)
+        self.assertEqual(conn2.execute("PRAGMA user_version").fetchone()[0], 2)
         self.assertEqual(len(self.backups()), 1)
 
 

@@ -615,17 +615,25 @@ test('identifier labels: English stored verbs, item texts and backend messages',
   assert.equal(sb.itemText('store.py', 'tr'), 'store.py', 'file names are user data')
   const rule = "high risk: the session cannot skip the 'in-review' stage"
   const old = "risk yüksek: oturum 'incelemede' aşamasını atlayamaz"
-  assert.equal(sb.backendText(rule, 'en'), rule, 'canonical English is shown as is')
+  const ruleEn = "high risk: the session cannot skip the 'In review' stage"  // column name, not the raw id
+  assert.equal(sb.backendText(rule, 'en'), ruleEn, 'canonical English is shown with the column name')
   assert.equal(sb.backendText(rule, 'tr'), "risk yüksek: oturum 'İncelemede' aşamasını atlayamaz")
-  assert.equal(sb.backendText(old, 'en'), rule, 'an old backend message maps to the canonical English')
+  assert.equal(sb.backendText(old, 'en'), ruleEn, 'an old backend message maps to the same English display')
   assert.equal(sb.backendText(old, 'tr'), sb.backendText(rule, 'tr'))
-  assert.equal(sb.backendText(sb.backendText(rule, 'tr'), 'en'), rule, 'the Turkish rendering maps back to English')
+  assert.equal(sb.backendText(sb.backendText(rule, 'tr'), 'en'), ruleEn, 'the Turkish rendering maps back to English')
+  assert.equal(sb.backendText(ruleEn, 'tr'), sb.backendText(rule, 'tr'), 'the English rendering maps to Turkish')
   const done = "'done' needs user approval (an automatic move needs low risk + test verification + passing tests)"
-  assert.equal(sb.backendText(done, 'en'), done)
+  assert.equal(sb.backendText(done, 'en'),
+    "'Done' needs user approval (an automatic move needs low risk + test verification + passing tests)")
   assert.ok(sb.backendText(done, 'tr').startsWith("'Bitti' yalnızca kullanıcı onayıyla olur"))
   const deleg = "delegation 'autonomous' is not allowed while risk is 'high'"
+  const delegEn = "delegation 'Autonomous' is not allowed while risk is 'High'"
+  assert.equal(sb.backendText(deleg, 'en'), delegEn, 'label names, not raw ids')
   assert.equal(sb.backendText(deleg, 'tr'), "risk yüksekken delegasyon 'otonom' seçilemez")
-  assert.equal(sb.backendText("risk yüksekken delegasyon 'otonom' seçilemez", 'en'), deleg)
+  assert.equal(sb.backendText("risk yüksekken delegasyon 'otonom' seçilemez", 'en'), delegEn)
+  for (const raw of [rule, done, deleg]) {
+    assert.doesNotMatch(sb.backendText(raw, 'en'), /'(in-review|done|autonomous|high)'/, 'no raw ids in English')
+  }
   assert.equal(sb.backendText('acceptance criteria must be rewritten', 'tr'), 'kriter yeniden yazılmalı')
   assert.equal(sb.backendText('kriter yeniden yazılmalı', 'en'), 'acceptance criteria must be rewritten')
   assert.equal(sb.backendText('unknown stage: x', 'tr'), 'bilinmeyen aşama: x')
@@ -1019,7 +1027,7 @@ test('a board from an old backend (Turkish ids) renders exactly like the English
       "risk yüksek: oturum 'İncelemede' aşamasını atlayamaz"]) assert.ok(tipTr.includes(text.replace(/'/g, '&#x27;')), text)
     const tipEn = renderToString(jsx(sb.TipBody, { card: old.r6, subagents: [], lang: 'en' }))
     for (const text of ['Specs', 'Thinking', 'thought', 'memory review', 'search: TODO', 'board: awaiting approval', 'tool: mcp_x',
-      "high risk: the session cannot skip the 'in-review' stage"]) assert.ok(tipEn.includes(text.replace(/'/g, '&#x27;')), text)
+      "high risk: the session cannot skip the 'In review' stage"]) assert.ok(tipEn.includes(text.replace(/'/g, '&#x27;')), text)
     assert.deepEqual(residue(tipEn), [])
   } finally {
     mock.queryClient.setQueryData(BOARD_KEY, DATA)
@@ -1142,4 +1150,87 @@ test('palette label follows the setting + system language reported by the backen
   assert.equal(typeof onChange, 'function')
   onChange()
   assert.equal(palettes(ctx).length, 1)
+})
+
+// ── review findings: legacy backend requests, review targets, null system language ─────────────────────
+test('review activity target ("<verb>: <target>") is localized like a subagent last tool', () => {
+  const review = { kind: 'review', verb: 'reviewing memory', target: 'reading: x.py', active: true }
+  assert.equal(sb.activityLabel(review, 'long', 'tr'), 'hafıza inceliyor: okuyor: x.py')
+  assert.equal(sb.activityLabel(review, 'long', 'en'), 'reviewing memory: reading: x.py')
+  assert.equal(sb.activityLabel({ ...review, target: 'tool: mcp_x' }, 'long', 'tr'), 'hafıza inceliyor: araç: mcp_x')
+  // an old backend stores the Turkish label; normalized, then shown in either language
+  const old = sb.normalizeCard(card({ activity: { kind: 'review', verb: 'hafıza inceliyor', target: 'okuyor: x.py', active: true } }))
+  assert.equal(old.activity.target, 'reading: x.py')
+  assert.equal(sb.activityLabel(old.activity, 'long', 'en'), 'reviewing memory: reading: x.py')
+  assert.equal(sb.activityLabel(old.activity, 'long', 'tr'), 'hafıza inceliyor: okuyor: x.py')
+  // user data after the verb stays verbatim
+  assert.equal(sb.activityLabel({ ...review, target: 'notes.md' }, 'long', 'tr'), 'hafıza inceliyor: notes.md')
+})
+
+test('legacy backend: a response without system_language → outgoing ids are mapped back to Turkish', async () => {
+  const flush = () => new Promise(r => setTimeout(r, 0))
+  const run = async settingsResponse => {
+    const ctx = fakeCtx()
+    const sent = []
+    ctx.rest = async (path, opts) => {
+      if (path === '/settings') return settingsResponse
+      sent.push([path, opts?.body])
+      return {}
+    }
+    plugin.register(ctx)
+    await flush()
+    await sb.sendCardChange('r1', '/stage', { stage: 'in-review' })
+    await sb.sendCardChange('r1', '/substate', { substate: 'awaiting-info' })
+    await sb.sendCardChange('r1', '/substate', { substate: null })
+    await sb.sendCardChange('r1', '/labels', { risk: 'high', delegation: 'autonomous', verification: 'visual', work_type: 'writing' })
+    return sent
+  }
+  const old = await run({ settings: { language: 'auto' } })  // old backend: no system_language
+  assert.deepEqual(old, [
+    ['/cards/r1/stage', { stage: 'incelemede' }],
+    ['/cards/r1/substate', { substate: 'bilgi-bekliyor' }],
+    ['/cards/r1/substate', { substate: null }],
+    ['/cards/r1/labels', { risk: 'yuksek', delegation: 'otonom', verification: 'goz', work_type: 'yazi' }]
+  ])
+  for (const res of [{ settings: {}, system_language: 'en' }, { settings: {}, system_language: null }]) {
+    const current = await run(res)  // new backend (also when it cannot detect the language): English ids
+    assert.deepEqual(current[0], ['/cards/r1/stage', { stage: 'in-review' }])
+    assert.deepEqual(current[1], ['/cards/r1/substate', { substate: 'awaiting-info' }])
+    assert.deepEqual(current[3][1], { risk: 'high', delegation: 'autonomous', verification: 'visual', work_type: 'writing' })
+  }
+})
+
+test('legacy backend is also detected from /board, and the board read flips it back', async () => {
+  const sent = []
+  const ctx = fakeCtx()
+  ctx.rest = async (path, opts) => { if (path === '/settings') return { system_language: 'en' }; sent.push([path, opts?.body]); return {} }
+  plugin.register(ctx)
+  await new Promise(r => setTimeout(r, 0))
+  sb.noteBackend({ cards: {} })
+  assert.equal(sb.isLegacyBackend({ cards: {} }), true)
+  assert.equal(sb.isLegacyBackend({ cards: {}, system_language: null }), false)
+  await sb.sendCardChange('r9', '/stage', { stage: 'fixing' })
+  assert.deepEqual(sent.at(-1), ['/cards/r9/stage', { stage: 'duzeltmede' }])
+  sb.noteBackend({ cards: {}, system_language: 'tr' })
+  await sb.sendCardChange('r9', '/stage', { stage: 'fixing' })
+  assert.deepEqual(sent.at(-1), ['/cards/r9/stage', { stage: 'fixing' }])
+  assert.deepEqual(sb.toBackendBody({ stage: 'done', other: 'x' }, true), { stage: 'bitti', other: 'x' })
+  assert.deepEqual(sb.toBackendBody({ stage: 'done' }, false), { stage: 'done' })
+  assert.deepEqual(sb.toBackendBody({ stage: 'weird' }, true), { stage: 'weird' }, 'unknown ids pass through')
+})
+
+test('system_language null is treated like a missing one (app locale)', () => {
+  const ctx = fakeCtx()
+  plugin.register(ctx)
+  const page = data => { mock.queryClient.setQueryData(BOARD_KEY, data); return renderToString(routes(ctx).render()) }
+  try {
+    mock.setLocale('tr-TR')
+    assert.ok(page({ ...withLanguage(ASCII, 'auto'), system_language: null }).includes('Beni bekleyenler'))
+    mock.setLocale('en-US')
+    assert.ok(page({ ...withLanguage(ASCII, 'auto'), system_language: null }).includes('Waiting on me'))
+    assert.equal(sb.resolveLang('auto', null, 'tr-TR'), 'tr')
+  } finally {
+    mock.setLocale('en-US')
+    mock.queryClient.setQueryData(BOARD_KEY, DATA)
+  }
 })

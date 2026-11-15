@@ -26,8 +26,8 @@ Read-only audit dashboard for a Hermes profile. It is a Hermes Desktop page with
 
 The page header has a compact **Language** selector: **Auto / Türkçe / English**.
 
-- **Auto** (the default) follows the **computer's system language**, detected by the backend (macOS: the first entry of *System Settings → General → Language & Region → Preferred Languages*). Turkish when it starts with `tr`, English for every other language. The page learns it from the snapshot it already loads (`meta.system_lang`) and the sidebar/palette labels from `GET /locale`, so there is no extra loading step.
-- With an older backend that does not report the system language, Auto falls back to the Hermes Desktop app language (`useI18n().locale`, then `navigator.language`, then English).
+- **Auto** (the default) follows the **computer's system language**, detected by the backend (macOS: the first entry of *System Settings → General → Language & Region → Preferred Languages*). Turkish when it starts with `tr` (or Windows-style `Turkish_…`), English for every other language; when nothing usable is found the backend reports `null` and Auto uses the app language (below). The page learns it from the snapshot it already loads (`meta.system_lang`) and the sidebar/palette labels from `GET /locale`, so there is no extra loading step.
+- With an older backend that does not report the system language (or a `null` one), Auto falls back to the Hermes Desktop app language (`useI18n().locale`, then `navigator.language`, then English).
 - **Türkçe** / **English** pin the language regardless of the system language.
 - The choice is stored per plugin in `ctx.storage` under the key `language` (`auto` | `tr` | `en`). Hosts without `ctx.storage` fall back to `localStorage` (`hermes.audit-center.language`); if storage is blocked the choice still applies until the page reloads.
 - The sidebar entry and palette command are labelled in the same language and are re-registered when the language, the reported system language or the app locale changes.
@@ -111,7 +111,7 @@ Mounted at `/api/plugins/audit-center`. Everything is `GET` and read-only. Every
 | `/operations` | `days`, `source`, `model`, `tool_name`, `outcome`, `limit`, `offset`, `lang` | Operations section |
 | `/approvals` | `days`, `source`, `model`, `limit`, `lang` | Policy snapshot, approval events, evidence gaps |
 | `/export` | `format` (`json` / `csv`), `section` (`all` / `costs` / `operations` / `approvals`), filters, `lang` | `{format, section, filename, mime_type, record_count, coverage, content}` |
-| `/locale` | — | `{"system_language": "tr" \| "en"}`: the computer's system language |
+| `/locale` | — | `{"system_language": "tr" \| "en" \| null}`: the computer's system language (`null`: unknown) |
 
 **`lang`** (`tr` | `en`, optional) selects the language of generated text: notices, policy status, evidence-gap descriptions, the export's coverage notes and error details.
 

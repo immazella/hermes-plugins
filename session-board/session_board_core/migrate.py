@@ -1,28 +1,47 @@
-"""One-time data migration v1 → v2: old Turkish identifiers → English identifiers (``ids`` tables).
+"""Data migration v1 → v2 (old Turkish identifiers → English identifiers, ``ids`` tables) and its ongoing cleanup.
 
-``PRAGMA user_version`` < 2 marks an older database. Before anything is changed a non-empty file database is copied
-with the sqlite backup API to ``<db>.bak-v1-<unix time>`` next to it. The migration then runs in one transaction
-(``BEGIN IMMEDIATE``, so two processes opening the store at once cannot both migrate) and sets ``user_version = 2``.
-Unknown values are left untouched. A failure rolls the transaction back, keeps the old data and is logged; the next
-open tries again. Opening the store never raises because of the migration.
+``PRAGMA user_version`` < 2 marks an older database. ``maintain`` runs on every store open (and at most every
+``MAINTENANCE_INTERVAL_S`` afterwards):
+
+* **v1 → v2, once.** ``BEGIN IMMEDIATE`` with a short busy wait (``LOCK_WAIT_MS``); if another connection holds the
+  write lock the attempt is skipped (no waiting, no backup) and retried later — reads are normalized meanwhile, so
+  the UI stays correct. With the lock held and the version re-checked, a non-empty file database is copied through a
+  *separate read-only* connection with the sqlite backup API to ``<db>.bak-v1-<unix time>`` (created with
+  ``O_CREAT | O_EXCL``; if any ``<db>.bak-v1-*`` already exists it is reused and no other copy is written). Then every
+  step runs in the same transaction and ``user_version = 2`` is set. Unknown values are left untouched. A failure
+  rolls back, keeps the old data and is logged; the next attempt tries again.
+* **Cleanup, every time (v2).** A process still on the old version (gateway / CLI not restarted) may keep writing
+  Turkish ids after the migration. A cheap read-only check looks for them; only if some exist are the steps re-run
+  (same short lock wait, no backup). Idempotent.
+
+Opening the store never raises and never waits long because of this module.
 """
 
 from __future__ import annotations
 
+import glob
 import json
 import logging
 import os
 import sqlite3
 import time
-from typing import Any, Callable, Optional
+from typing import Any, Callable, NamedTuple, Optional
+from urllib.parse import quote
 
 from . import ids
 
 VERSION = 2
+LOCK_WAIT_MS = 500  # busy wait for the migration's / cleanup's BEGIN IMMEDIATE
+MAINTENANCE_INTERVAL_S = 300  # an open store re-checks (migration retry + cleanup) at most this often
 log = logging.getLogger("session-board")
 
 _DATA_TABLES = ("cards", "turns", "activity_log", "subagents")
-_LABEL_KEYS = ("delegation", "risk", "verification", "work_type")
+_LABEL_KEYS = ids.LABEL_KEYS
+
+
+class Result(NamedTuple):
+    status: str  # "current" | "migrated" | "cleaned" | "busy" | "failed"
+    backup_path: Optional[str] = None
 
 
 def user_version(conn) -> int:
@@ -46,21 +65,71 @@ def db_path(conn) -> str:
     return ""
 
 
+def busy_timeout(conn) -> int:
+    return int(conn.execute("PRAGMA busy_timeout").fetchone()[0])
+
+
+def set_busy_timeout(conn, ms: int) -> None:
+    conn.execute(f"PRAGMA busy_timeout = {int(ms)}")
+
+
+def begin_immediate(conn, wait_ms: int = LOCK_WAIT_MS) -> bool:
+    """Take the write lock, waiting at most ``wait_ms``; ``False`` when another connection holds it."""
+    if conn.in_transaction:
+        conn.commit()
+    previous = busy_timeout(conn)
+    set_busy_timeout(conn, wait_ms)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        return True
+    except sqlite3.OperationalError:
+        return False
+    finally:
+        set_busy_timeout(conn, previous)
+
+
+def existing_backups(path: str) -> list[str]:
+    return sorted(p for p in glob.glob(glob.escape(path) + ".bak-v1-*")
+                  if not p.endswith(("-journal", "-wal", "-shm")))
+
+
 def backup(conn, *, now: Callable[[], float] = time.time) -> Optional[str]:
-    """Copy the database next to itself (``<db>.bak-v1-<unix>``); ``None`` for an in-memory database."""
+    """Copy the database next to itself (``<db>.bak-v1-<unix>``); ``None`` for an in-memory database.
+
+    Call it holding the write lock (inside ``BEGIN IMMEDIATE``): the copy is read through a separate read-only
+    connection (``conn.backup`` on the connection with the open transaction would hang). An existing
+    ``<db>.bak-v1-*`` is reused; a new file is claimed atomically (``O_EXCL``) and removed again if the copy fails.
+    """
     path = db_path(conn)
     if not path:
         return None
-    target = f"{path}.bak-v1-{int(now())}"
-    n = 1
-    while os.path.exists(target):
-        n += 1
-        target = f"{path}.bak-v1-{int(now())}-{n}"
-    dest = sqlite3.connect(target)
+    found = existing_backups(path)
+    if found:
+        return found[0]
+    stamp, n = int(now()), 1
+    while True:
+        target = f"{path}.bak-v1-{stamp}" + (f"-{n}" if n > 1 else "")
+        try:
+            os.close(os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+            break
+        except FileExistsError:
+            n += 1
     try:
-        conn.backup(dest)
-    finally:
-        dest.close()
+        src = sqlite3.connect(f"file:{quote(path)}?mode=ro", uri=True, timeout=5)
+        try:
+            dest = sqlite3.connect(target)
+            try:
+                src.backup(dest)
+            finally:
+                dest.close()
+        finally:
+            src.close()
+    except BaseException:
+        try:
+            os.remove(target)
+        except OSError:
+            pass
+        raise
     return target
 
 
@@ -74,22 +143,6 @@ def _json(text: Any) -> Any:
         return None
 
 
-def _activity(value: Any) -> Any:
-    """``cards.activity`` JSON object: verb, group and (for review / board rows) the target."""
-    if not isinstance(value, dict):
-        return value
-    out = dict(value)
-    if "verb" in out:
-        out["verb"] = ids.normalize_verb(out["verb"])
-    if "group" in out:
-        out["group"] = ids.normalize_group(out["group"])
-    if out.get("kind") == "review":  # target is a "<verb>: <target>" label of the review's current tool
-        out["target"] = ids.normalize_verb(out.get("target"))
-    elif out.get("kind") == "board":  # target is the substate passed to session_set_substate
-        out["target"] = ids.normalize_substate(out.get("target"))
-    return out
-
-
 def migrate_cards(conn) -> None:
     rows = conn.execute("SELECT session_id, stage, substate, delegation, risk, verification, work_type, note, activity "
                         "FROM cards").fetchall()
@@ -99,7 +152,7 @@ def migrate_cards(conn) -> None:
                **{k: ids.normalize_label(k, v) for k, v in labels.items()}, "note": ids.normalize_note(note)}
         parsed = _json(activity)
         if isinstance(parsed, dict):
-            migrated = _activity(parsed)
+            migrated = ids.normalize_activity(parsed)
             if migrated != parsed:
                 new["activity"] = json.dumps(migrated, ensure_ascii=False)
         old = {"stage": stage, "substate": substate, **labels, "note": note, "activity": activity}
@@ -114,7 +167,7 @@ def migrate_turns(conn) -> None:
         parsed = _json(waiting)
         if not isinstance(parsed, dict):
             continue
-        migrated = {k: ids.normalize_substate(v) for k, v in parsed.items()}
+        migrated = ids.normalize_waiting(parsed)
         if migrated != parsed:
             conn.execute("UPDATE turns SET waiting = ? WHERE session_id = ?",
                          (json.dumps(migrated, ensure_ascii=False), sid))
@@ -123,10 +176,7 @@ def migrate_turns(conn) -> None:
 def migrate_activity_log(conn) -> None:
     for row_id, kind, verb, target, grp in conn.execute(
             "SELECT id, kind, verb, target, grp FROM activity_log").fetchall():
-        new_target = ids.normalize_substate(target) if kind == "board" else target
-        if kind in ("read", "board"):  # only search / board rows ever carried an 'arama: ' / 'pano: ' prefix
-            new_target = ids.normalize_item(new_target)
-        new = (ids.normalize_verb(verb), new_target, ids.normalize_group(grp))
+        new = ids.normalize_log(kind, verb, target, grp)
         if new != (verb, target, grp):
             conn.execute("UPDATE activity_log SET verb = ?, target = ?, grp = ? WHERE id = ?", (*new, row_id))
 
@@ -141,26 +191,122 @@ def migrate_subagents(conn) -> None:
 STEPS: list[Callable[[Any], None]] = [migrate_cards, migrate_turns, migrate_activity_log, migrate_subagents]
 
 
-def to_v2(conn) -> bool:
-    """Run every step in one transaction and set ``user_version = 2``. Returns ``False`` (old data kept) on failure."""
+def _run_steps(conn) -> None:
+    tables = _tables(conn)
+    for step in STEPS:
+        table = step.__name__.removeprefix("migrate_")
+        if table in tables or table not in _DATA_TABLES:
+            step(conn)
+
+
+def to_v2(conn, *, wait_ms: int = LOCK_WAIT_MS) -> Result:
+    """Back up and migrate under the write lock; ``busy`` (nothing written, retry later) if it is held elsewhere."""
     try:
-        if conn.in_transaction:
-            conn.commit()
-        conn.execute("BEGIN IMMEDIATE")
+        if not begin_immediate(conn, wait_ms):
+            log.info("session-board: database busy; the v2 migration is retried later")
+            return Result("busy")
     except sqlite3.Error:
         log.exception("session-board: could not start the v2 migration")
-        return False
+        return Result("failed")
+    backup_path = None
     try:
-        if user_version(conn) < VERSION:  # another process may have migrated meanwhile
-            tables = _tables(conn)
-            for step in STEPS:
-                table = step.__name__.removeprefix("migrate_")
-                if table in tables or table not in _DATA_TABLES:
-                    step(conn)
-            conn.execute(f"PRAGMA user_version = {VERSION}")
+        if user_version(conn) >= VERSION:  # another process migrated meanwhile
+            conn.commit()
+            return Result("current")
+        if has_data(conn):
+            try:  # copy the v1 data before it changes; no backup → no migration
+                backup_path = backup(conn)
+            except Exception:  # noqa: BLE001
+                conn.rollback()
+                log.exception("session-board: backup before the v2 migration failed; not migrating")
+                return Result("failed")
+        _run_steps(conn)
+        conn.execute(f"PRAGMA user_version = {VERSION}")
         conn.commit()
-        return True
+        return Result("migrated", backup_path)
     except Exception:  # noqa: BLE001 — never break opening the store; the old data stays
         conn.rollback()
         log.exception("session-board: v2 migration failed; rolled back, old data kept")
-        return False
+        return Result("failed", backup_path)
+
+
+# ── cleanup of Turkish ids written by an old-version process after the migration ───────────────────
+def _marks(values: list[str]) -> str:
+    return ",".join("?" * len(values))
+
+
+def _verb_sql(col: str) -> tuple[str, list[str]]:
+    """``<col>`` is an old verb, ``<old verb>: …`` or ``araç: …`` (case-sensitive, like ``ids.normalize_verb``)."""
+    verbs = ids.legacy(ids.VERBS)
+    head = f"substr({col}, 1, instr({col}, ': ') - 1)"
+    return (f"({col} IN ({_marks(verbs)}) OR {col} GLOB ? OR (instr({col}, ': ') > 0 AND {head} IN ({_marks(verbs)})))",
+            [*verbs, ids.TOOL_TEMPLATE[0] + "*", *verbs])
+
+
+def needs_cleanup(conn) -> bool:
+    """Read-only: is any old Turkish id stored? (cheap; no write lock)"""
+    tables = _tables(conn)
+    if "cards" in tables:
+        parts, args = [], []
+        for col, table in (("stage", ids.STAGES), ("substate", ids.SUBSTATES), ("note", ids.NOTES),
+                           *((k, ids.LABELS[k]) for k in _LABEL_KEYS)):
+            old = ids.legacy(table)
+            if old:
+                parts.append(f"{col} IN ({_marks(old)})")
+                args += old
+        if conn.execute(f"SELECT 1 FROM cards WHERE {' OR '.join(parts)} LIMIT 1", args).fetchone():
+            return True
+        for (activity,) in conn.execute("SELECT activity FROM cards WHERE activity IS NOT NULL"):
+            parsed = _json(activity)
+            if isinstance(parsed, dict) and ids.normalize_activity(parsed) != parsed:
+                return True
+    if "turns" in tables:
+        for (waiting,) in conn.execute("SELECT waiting FROM turns WHERE waiting NOT IN ('', '{}')"):
+            parsed = _json(waiting)
+            if isinstance(parsed, dict) and ids.normalize_waiting(parsed) != parsed:
+                return True
+    if "activity_log" in tables:
+        verb_sql, verb_args = _verb_sql("verb")
+        groups, subs = ids.legacy(ids.GROUPS), ids.legacy(ids.SUBSTATES)
+        prefixes = [p + "*" for p in ids.ITEM_PREFIXES]
+        sql = (f"SELECT 1 FROM activity_log WHERE {verb_sql} OR grp IN ({_marks(groups)}) "
+               f"OR (kind = 'board' AND target IN ({_marks(subs)})) "
+               f"OR (kind IN ('read', 'board') AND (target GLOB ? OR target GLOB ?)) LIMIT 1")
+        if conn.execute(sql, [*verb_args, *groups, *subs, *prefixes]).fetchone():
+            return True
+    if "subagents" in tables:
+        verb_sql, verb_args = _verb_sql("last_tool")
+        if conn.execute(f"SELECT 1 FROM subagents WHERE {verb_sql} LIMIT 1", verb_args).fetchone():
+            return True
+    return False
+
+
+def cleanup(conn, *, wait_ms: int = LOCK_WAIT_MS) -> Result:
+    """Rewrite old Turkish ids in a v2 database (only when some exist; short lock wait, no backup)."""
+    try:
+        if not needs_cleanup(conn):
+            return Result("current")
+        if not begin_immediate(conn, wait_ms):
+            return Result("busy")
+    except sqlite3.Error:
+        log.debug("session-board: cleanup check failed", exc_info=True)
+        return Result("failed")
+    try:
+        _run_steps(conn)
+        conn.commit()
+        return Result("cleaned")
+    except Exception:  # noqa: BLE001
+        conn.rollback()
+        log.exception("session-board: cleanup of old ids failed; rolled back")
+        return Result("failed")
+
+
+def maintain(conn, *, wait_ms: int = LOCK_WAIT_MS) -> Result:
+    """Migration if the database is older than v2, else the cleanup. Never raises."""
+    try:
+        if user_version(conn) < VERSION:
+            return to_v2(conn, wait_ms=wait_ms)
+        return cleanup(conn, wait_ms=wait_ms)
+    except Exception:  # noqa: BLE001
+        log.exception("session-board: maintenance failed")
+        return Result("failed")
