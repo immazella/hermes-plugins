@@ -4,6 +4,11 @@ Creates a throwaway HERMES_HOME with a synthetic state.db (fake sessions, models
 approvals), runs the REAL audit-center backend (dashboard/plugin_api.py) against it and writes
 its JSON responses next to this file. Nothing from a real profile is read.
 
+The data itself is language-neutral (model names, tool names, English session titles). The backend's
+generated notice text depends on `lang`, so the snapshot and the export are stored once per UI
+language: {"snapshot": {"en": ..., "tr": ...}, "export": {"en": ..., "tr": ...}}. The preview
+(main.js) answers each request with the entry for its `lang` query parameter.
+
 Run with the gateway venv python (has fastapi; hermes-agent is added to sys.path below):
     PY=$(ls -td ~/.hermes/installs/*/environments/*/venv/bin/python | head -1)
     $PY tools/preview/audit-center/make_demo_data.py
@@ -29,6 +34,7 @@ from test_audit_center import _init_full_schema  # noqa: E402  (schema only)
 from hermes_constants import set_hermes_home_override  # noqa: E402
 
 NOW = time.time()
+LANGS = ("en", "tr")
 DAY = 86400
 
 SESSIONS = [
@@ -107,12 +113,12 @@ def main() -> None:
         spec = importlib.util.spec_from_file_location("audit_center_plugin_api", PLUGIN / "dashboard" / "plugin_api.py")
         api = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(api)
-        snapshot = api.build_audit_snapshot(days=30)
-        export = api.build_export_payload(export_format="csv", section="costs", days=30)
+        snapshot = {lang: api.build_audit_snapshot(days=30, lang=lang) for lang in LANGS}
+        export = {lang: api.build_export_payload(export_format="csv", section="costs", days=30, lang=lang) for lang in LANGS}
     text = json.dumps({"snapshot": snapshot, "export": export}, ensure_ascii=False, indent=1, default=str)
     text = text.replace(tmp, "/demo")
     (HERE / "demo-data.json").write_text(text)
-    print("sessions", snapshot.get("costs", {}).get("summary", {}).get("total_sessions"), "->", HERE / "demo-data.json")
+    print("sessions", snapshot["en"].get("costs", {}).get("summary", {}).get("total_sessions"), "langs", LANGS, "->", HERE / "demo-data.json")
 
 
 if __name__ == "__main__":

@@ -118,11 +118,14 @@ export const MESSAGES = {
       'Çift sayım önleme mutabakatı: {dedup} oturum tekilleştirildi, {residual} oturumda fark (residual) eklendi, {direct} oturum doğrudan oturum tablosundan okundu.',
     'costs.actualTitle': 'Gerçek Maliyet (Sağlayıcı)',
     'costs.actualCount': '{n} gerçek maliyet kaydı',
+    'costs.actualCount.one': '{n} gerçek maliyet kaydı',
     'costs.estimatedTitle': 'Tahmini Maliyet (Statik Tablo)',
     'costs.estimatedCount': '{n} tahmini maliyet kaydı',
+    'costs.estimatedCount.one': '{n} tahmini maliyet kaydı',
     'costs.conflicts': ' ({n} abonelik/maliyet çakışması korundu)',
     'costs.unknownTitle': 'Bilinmeyen Maliyet Kayıtları',
     'costs.records': '{n} Kayıt',
+    'costs.records.one': '{n} Kayıt',
     'costs.unknownTokens': '{n} token (Fiyatlandırılamadı, $0 değildir)',
     'costs.includedTitle': 'Abonelik Dahil Kullanım',
     'costs.includedTokens': '{n} token (Ayrı ücret doğrulanmadı)',
@@ -327,11 +330,14 @@ export const MESSAGES = {
       'Double-count reconciliation: {dedup} sessions deduplicated, a residual added for {residual} sessions, {direct} sessions read directly from the sessions table.',
     'costs.actualTitle': 'Actual cost (provider)',
     'costs.actualCount': '{n} actual cost records',
+    'costs.actualCount.one': '{n} actual cost record',
     'costs.estimatedTitle': 'Estimated cost (static table)',
     'costs.estimatedCount': '{n} estimated cost records',
+    'costs.estimatedCount.one': '{n} estimated cost record',
     'costs.conflicts': ' ({n} subscription/cost conflicts kept)',
     'costs.unknownTitle': 'Unknown cost records',
     'costs.records': '{n} records',
+    'costs.records.one': '{n} record',
     'costs.unknownTokens': '{n} tokens (could not be priced, not $0)',
     'costs.includedTitle': 'Subscription-included usage',
     'costs.includedTokens': '{n} tokens (separate charge not verified)',
@@ -476,7 +482,12 @@ export function normalizeLangPref(value) {
 }
 
 /** Translate `key` into `lang` with `{name}` interpolation; missing key → English → the key. */
+// Plural: when vars.count === 1 and the catalog has `<key>.one`, that singular form is used.
 export function t(lang, key, vars) {
+  if (vars && vars.count === 1) {
+    const one = MESSAGES[lang]?.[`${key}.one`] ?? MESSAGES.en[`${key}.one`];
+    if (one != null) key = `${key}.one`;
+  }
   let text = MESSAGES[lang]?.[key];
   if (text == null) text = MESSAGES.en[key];
   if (text == null) return key;
@@ -1029,12 +1040,12 @@ function createAuditCenterComponent(ctx, onLanguagePrefChange) {
               statCard(
                 'costs.actualTitle',
                 formatUsd(costSummary.actual_cost_usd || 0, 'actual', lang),
-                tr('costs.actualCount', { n: fmtInt(costSummary.status_counts?.actual || 0) })
+                tr('costs.actualCount', { n: fmtInt(costSummary.status_counts?.actual || 0), count: costSummary.status_counts?.actual || 0 })
               ),
               statCard(
                 'costs.estimatedTitle',
                 formatUsd(costSummary.estimated_cost_usd || 0, 'estimated', lang),
-                `${tr('costs.estimatedCount', { n: fmtInt(costSummary.status_counts?.estimated || 0) })}${
+                `${tr('costs.estimatedCount', { n: fmtInt(costSummary.status_counts?.estimated || 0), count: costSummary.status_counts?.estimated || 0 })}${
                   costSummary.conflict_slice_count
                     ? tr('costs.conflicts', { n: fmtInt(costSummary.conflict_slice_count) })
                     : ''
@@ -1042,13 +1053,13 @@ function createAuditCenterComponent(ctx, onLanguagePrefChange) {
               ),
               statCard(
                 'costs.unknownTitle',
-                tr('costs.records', { n: fmtInt(costSummary.status_counts?.unknown || 0) }),
+                tr('costs.records', { n: fmtInt(costSummary.status_counts?.unknown || 0), count: costSummary.status_counts?.unknown || 0 }),
                 tr('costs.unknownTokens', { n: fmtInt(costSummary.unknown_tokens || 0) }),
                 { color: 'var(--ui-yellow)' }
               ),
               statCard(
                 'costs.includedTitle',
-                tr('costs.records', { n: fmtInt(costSummary.status_counts?.included || 0) }),
+                tr('costs.records', { n: fmtInt(costSummary.status_counts?.included || 0), count: costSummary.status_counts?.included || 0 }),
                 tr('costs.includedTokens', { n: fmtInt(costSummary.included_tokens || 0) })
               ),
             ],

@@ -1,10 +1,13 @@
 // Mock @hermes/plugin-sdk for the browser preview (demo data). NOT the live app.
+// URL parameter ?locale=en|tr… is the app locale returned by useI18n() (default 'en').
 import { QueryClient, useQuery as rqUseQuery } from '@tanstack/react-query'
 import {
   IconShieldLock, IconActivity, IconLock, IconFileText, IconDownload, IconRefresh,
   IconAlertTriangle, IconCircleCheck, IconFolderOpen, IconAdjustmentsHorizontal
 } from '@tabler/icons-react'
 
+export const LOCALE = new URLSearchParams(globalThis.location?.search || '').get('locale') || 'en'
+export const useI18n = () => ({ locale: LOCALE })
 export const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
 export const useQuery = opts => rqUseQuery(opts, queryClient)
 export const icons = {

@@ -1,25 +1,30 @@
 {
- "now": 1794777390.032811,
+ "now": 1794779050.217005,
  "rows": [
   {
    "id": "p-kanban",
-   "title": "Kanban incele rozetleri"
+   "title": "Kanban review badges",
+   "title_tr": "Kanban incele rozetleri"
   },
   {
    "id": "p-odeme",
-   "title": "Ödeme API düzeltmesi"
+   "title": "Payments API fix",
+   "title_tr": "Ödeme API düzeltmesi"
   },
   {
    "id": "p-arastirma",
-   "title": "Pazar araştırması"
+   "title": "Market research",
+   "title_tr": "Pazar araştırması"
   },
   {
    "id": "p-goc",
-   "title": "Prod veritabanı göçü"
+   "title": "Prod database migration",
+   "title_tr": "Prod veritabanı göçü"
   },
   {
    "id": "p-bos",
-   "title": "Haftalık rapor fikri"
+   "title": "Weekly report idea",
+   "title_tr": "Haftalık rapor fikri"
   }
  ],
  "cards": {
@@ -35,12 +40,12 @@
    "context_refs": [],
    "model_tool": "claude-opus-5-5 · write_file",
    "rounds": 0,
-   "substate_changed_at": 1794777128.93281,
+   "substate_changed_at": 1794778789.1170042,
    "manual_override": false,
    "needs_rewrite": false,
    "note": null,
-   "created_at": 1794777101.33281,
-   "updated_at": 1794777139.9328103,
+   "created_at": 1794778761.517004,
+   "updated_at": 1794778800.1170044,
    "classify_nudges": 1,
    "activity": {
     "kind": "think",
@@ -48,27 +53,27 @@
     "target": "",
     "group": "Düşünme",
     "active": true,
-    "at": 1794777139.9328103
+    "at": 1794778800.1170044
    },
    "plan": [
     {
      "id": "1",
-     "content": "Testleri yaz",
+     "content": "Write the tests",
      "status": "completed"
     },
     {
      "id": "2",
-     "content": "Kodu yaz",
+     "content": "Write the code",
      "status": "in_progress"
     },
     {
      "id": "3",
-     "content": "Önizleme",
+     "content": "Preview",
      "status": "pending"
     },
     {
      "id": "4",
-     "content": "İnceleme",
+     "content": "Review",
      "status": "pending"
     }
    ],
@@ -78,7 +83,7 @@
     "failed": 0,
     "tests": [
      {
-      "at": 1794777129.5328102,
+      "at": 1794778789.7170043,
       "target": "node --import",
       "passed": 21,
       "total": 21,
@@ -95,10 +100,10 @@
       "added": 0,
       "removed": 0,
       "ms": 33000,
-      "at": 1794777133.9328103,
+      "at": 1794778794.1170044,
       "items": [
        {
-        "at": 1794777133.9328103,
+        "at": 1794778794.1170044,
         "text": "yanıt yazdı",
         "ms": 6000,
         "ok": null,
@@ -107,7 +112,7 @@
         "result": null
        },
        {
-        "at": 1794777119.93281,
+        "at": 1794778780.1170042,
         "text": "Streaming reasoning deltas is turned off, so the thinking text isn't available that way.",
         "ms": 9000,
         "ok": null,
@@ -116,7 +121,7 @@
         "result": null
        },
        {
-        "at": 1794777101.33281,
+        "at": 1794778761.517004,
         "text": "I'm checking whether the SDK Tip component supports hovering into it.",
         "ms": 18000,
         "ok": null,
@@ -133,10 +138,10 @@
       "added": 0,
       "removed": 0,
       "ms": 600,
-      "at": 1794777133.7328103,
+      "at": 1794778793.9170043,
       "items": [
        {
-        "at": 1794777133.7328103,
+        "at": 1794778793.9170043,
         "text": "pano: yaziliyor",
         "ms": 200,
         "ok": true,
@@ -145,7 +150,7 @@
         "result": null
        },
        {
-        "at": 1794777133.3328102,
+        "at": 1794778793.5170043,
         "text": "plan güncelliyor",
         "ms": 200,
         "ok": true,
@@ -154,7 +159,7 @@
         "result": null
        },
        {
-        "at": 1794777119.33281,
+        "at": 1794778779.517004,
         "text": "session-board-ops",
         "ms": 200,
         "ok": true,
@@ -171,10 +176,10 @@
       "added": 3,
       "removed": 0,
       "ms": 200,
-      "at": 1794777133.5328102,
+      "at": 1794778793.7170043,
       "items": [
        {
-        "at": 1794777133.5328102,
+        "at": 1794778793.7170043,
         "text": "2026-11-15.md",
         "ms": 200,
         "ok": true,
@@ -191,10 +196,10 @@
       "added": 0,
       "removed": 0,
       "ms": 1100,
-      "at": 1794777132.2328103,
+      "at": 1794778792.4170043,
       "items": [
        {
-        "at": 1794777132.2328103,
+        "at": 1794778792.4170043,
         "text": "görsel inceliyor",
         "ms": 1100,
         "ok": true,
@@ -211,10 +216,10 @@
       "added": 0,
       "removed": 0,
       "ms": 1800,
-      "at": 1794777130.4328103,
+      "at": 1794778790.6170044,
       "items": [
        {
-        "at": 1794777130.4328103,
+        "at": 1794778790.6170044,
         "text": "node shot.mjs",
         "ms": 1800,
         "ok": true,
@@ -231,10 +236,10 @@
       "added": 0,
       "removed": 0,
       "ms": 300,
-      "at": 1794777130.1328104,
+      "at": 1794778790.3170044,
       "items": [
        {
-        "at": 1794777130.1328104,
+        "at": 1794778790.3170044,
         "text": "git commit",
         "ms": 300,
         "ok": true,
@@ -251,10 +256,10 @@
       "added": 0,
       "removed": 0,
       "ms": 200,
-      "at": 1794777129.9328103,
+      "at": 1794778790.1170044,
       "items": [
        {
-        "at": 1794777129.9328103,
+        "at": 1794778790.1170044,
         "text": "git status",
         "ms": 200,
         "ok": true,
@@ -271,10 +276,10 @@
       "added": 0,
       "removed": 0,
       "ms": 400,
-      "at": 1794777129.5328102,
+      "at": 1794778789.7170043,
       "items": [
        {
-        "at": 1794777129.5328102,
+        "at": 1794778789.7170043,
         "text": "node --import",
         "ms": 400,
         "ok": true,
@@ -295,10 +300,10 @@
       "added": 2,
       "removed": 0,
       "ms": 200,
-      "at": 1794777129.3328102,
+      "at": 1794778789.5170043,
       "items": [
        {
-        "at": 1794777129.3328102,
+        "at": 1794778789.5170043,
         "text": "desktop_smoke.test.mjs",
         "ms": 200,
         "ok": true,
@@ -315,10 +320,10 @@
       "added": 213,
       "removed": 1,
       "ms": 400,
-      "at": 1794777129.13281,
+      "at": 1794778789.3170042,
       "items": [
        {
-        "at": 1794777129.13281,
+        "at": 1794778789.3170042,
         "text": "incele.js",
         "ms": 200,
         "ok": true,
@@ -327,7 +332,7 @@
         "result": null
        },
        {
-        "at": 1794777128.93281,
+        "at": 1794778789.1170042,
         "text": "plugin.js",
         "ms": 200,
         "ok": true,
@@ -344,10 +349,10 @@
       "added": 0,
       "removed": 0,
       "ms": 400,
-      "at": 1794777119.73281,
+      "at": 1794778779.917004,
       "items": [
        {
-        "at": 1794777119.73281,
+        "at": 1794778779.917004,
         "text": "arama: tooltipLines",
         "ms": 200,
         "ok": true,
@@ -356,7 +361,7 @@
         "result": null
        },
        {
-        "at": 1794777119.53281,
+        "at": 1794778779.717004,
         "text": "plugin.js",
         "ms": 200,
         "ok": true,
@@ -370,7 +375,7 @@
     "hidden": [],
     "timeline": [
      {
-      "at": 1794777133.9328103,
+      "at": 1794778794.1170044,
       "text": "yanıt yazdı",
       "ms": 6000,
       "ok": null,
@@ -380,7 +385,7 @@
       "group": "Düşünme"
      },
      {
-      "at": 1794777133.7328103,
+      "at": 1794778793.9170043,
       "text": "pano: yaziliyor",
       "ms": 200,
       "ok": true,
@@ -390,7 +395,7 @@
       "group": "Plan"
      },
      {
-      "at": 1794777133.5328102,
+      "at": 1794778793.7170043,
       "text": "2026-11-15.md",
       "ms": 200,
       "ok": true,
@@ -400,7 +405,7 @@
       "group": "Hafıza"
      },
      {
-      "at": 1794777133.3328102,
+      "at": 1794778793.5170043,
       "text": "plan güncelliyor",
       "ms": 200,
       "ok": true,
@@ -410,7 +415,7 @@
       "group": "Plan"
      },
      {
-      "at": 1794777132.2328103,
+      "at": 1794778792.4170043,
       "text": "görsel inceliyor",
       "ms": 1100,
       "ok": true,
@@ -420,7 +425,7 @@
       "group": "Görsel"
      },
      {
-      "at": 1794777130.4328103,
+      "at": 1794778790.6170044,
       "text": "node shot.mjs",
       "ms": 1800,
       "ok": true,
@@ -430,7 +435,7 @@
       "group": "Çalıştırma"
      },
      {
-      "at": 1794777130.1328104,
+      "at": 1794778790.3170044,
       "text": "git commit",
       "ms": 300,
       "ok": true,
@@ -440,7 +445,7 @@
       "group": "Commit"
      },
      {
-      "at": 1794777129.9328103,
+      "at": 1794778790.1170044,
       "text": "git status",
       "ms": 200,
       "ok": true,
@@ -450,7 +455,7 @@
       "group": "Git"
      },
      {
-      "at": 1794777129.5328102,
+      "at": 1794778789.7170043,
       "text": "node --import",
       "ms": 400,
       "ok": true,
@@ -464,7 +469,7 @@
       "group": "Test"
      },
      {
-      "at": 1794777129.3328102,
+      "at": 1794778789.5170043,
       "text": "desktop_smoke.test.mjs",
       "ms": 200,
       "ok": true,
@@ -474,7 +479,7 @@
       "group": "Sınama"
      },
      {
-      "at": 1794777129.13281,
+      "at": 1794778789.3170042,
       "text": "incele.js",
       "ms": 200,
       "ok": true,
@@ -484,7 +489,7 @@
       "group": "Kod"
      },
      {
-      "at": 1794777128.93281,
+      "at": 1794778789.1170042,
       "text": "plugin.js",
       "ms": 200,
       "ok": true,
@@ -494,7 +499,7 @@
       "group": "Kod"
      },
      {
-      "at": 1794777119.93281,
+      "at": 1794778780.1170042,
       "text": "Streaming reasoning deltas is turned off, so the thinking text isn't available that way.",
       "ms": 9000,
       "ok": null,
@@ -504,7 +509,7 @@
       "group": "Düşünme"
      },
      {
-      "at": 1794777119.73281,
+      "at": 1794778779.917004,
       "text": "arama: tooltipLines",
       "ms": 200,
       "ok": true,
@@ -514,7 +519,7 @@
       "group": "Okuma"
      },
      {
-      "at": 1794777119.53281,
+      "at": 1794778779.717004,
       "text": "plugin.js",
       "ms": 200,
       "ok": true,
@@ -524,7 +529,7 @@
       "group": "Okuma"
      },
      {
-      "at": 1794777119.33281,
+      "at": 1794778779.517004,
       "text": "session-board-ops",
       "ms": 200,
       "ok": true,
@@ -534,7 +539,7 @@
       "group": "Plan"
      },
      {
-      "at": 1794777101.33281,
+      "at": 1794778761.517004,
       "text": "I'm checking whether the SDK Tip component supports hovering into it.",
       "ms": 18000,
       "ok": null,
@@ -556,7 +561,7 @@
      "total": 21,
      "ok": true
     },
-    "started_at": 1794777101.33281,
+    "started_at": 1794778761.517004,
     "ended_at": null
    }
   },
@@ -572,12 +577,12 @@
    "context_refs": [],
    "model_tool": "claude-opus-5-5 · terminal",
    "rounds": 0,
-   "substate_changed_at": 1794777144.3328104,
+   "substate_changed_at": 1794778804.5170045,
    "manual_override": false,
    "needs_rewrite": false,
    "note": null,
-   "created_at": 1794777143.9328103,
-   "updated_at": 1794777163.8328104,
+   "created_at": 1794778804.1170044,
+   "updated_at": 1794778824.0170045,
    "classify_nudges": 1,
    "activity": {
     "kind": "test",
@@ -585,7 +590,7 @@
     "target": "pytest tests",
     "group": "Test",
     "active": true,
-    "at": 1794777159.7328105,
+    "at": 1794778819.9170046,
     "result": {
      "passed": 18,
      "total": 21,
@@ -599,7 +604,7 @@
     "failed": 2,
     "tests": [
      {
-      "at": 1794777159.7328105,
+      "at": 1794778819.9170046,
       "target": "pytest tests",
       "passed": 18,
       "total": 21,
@@ -607,7 +612,7 @@
       "ms": 4100
      },
      {
-      "at": 1794777144.3328104,
+      "at": 1794778804.5170045,
       "target": "pytest tests",
       "passed": 21,
       "total": 21,
@@ -624,10 +629,10 @@
       "added": 0,
       "removed": 0,
       "ms": 7900,
-      "at": 1794777159.7328105,
+      "at": 1794778819.9170046,
       "items": [
        {
-        "at": 1794777159.7328105,
+        "at": 1794778819.9170046,
         "text": "pytest tests",
         "ms": 4100,
         "ok": false,
@@ -640,7 +645,7 @@
         }
        },
        {
-        "at": 1794777144.3328104,
+        "at": 1794778804.5170045,
         "text": "pytest tests",
         "ms": 3800,
         "ok": true,
@@ -661,10 +666,10 @@
       "added": 4,
       "removed": 1,
       "ms": 600,
-      "at": 1794777159.5328104,
+      "at": 1794778819.7170045,
       "items": [
        {
-        "at": 1794777159.5328104,
+        "at": 1794778819.7170045,
         "text": "views.py",
         "ms": 200,
         "ok": true,
@@ -673,7 +678,7 @@
         "result": null
        },
        {
-        "at": 1794777159.3328104,
+        "at": 1794778819.5170045,
         "text": "views.py",
         "ms": 200,
         "ok": false,
@@ -682,7 +687,7 @@
         "result": null
        },
        {
-        "at": 1794777159.1328104,
+        "at": 1794778819.3170044,
         "text": "payments.py",
         "ms": 200,
         "ok": true,
@@ -699,10 +704,10 @@
       "added": 0,
       "removed": 0,
       "ms": 11000,
-      "at": 1794777148.1328104,
+      "at": 1794778808.3170044,
       "items": [
        {
-        "at": 1794777148.1328104,
+        "at": 1794778808.3170044,
         "text": "I'm checking whether the SDK Tip component supports hovering into it.",
         "ms": 11000,
         "ok": null,
@@ -719,10 +724,10 @@
       "added": 0,
       "removed": 0,
       "ms": 400,
-      "at": 1794777144.1328104,
+      "at": 1794778804.3170044,
       "items": [
        {
-        "at": 1794777144.1328104,
+        "at": 1794778804.3170044,
         "text": "arama: refund",
         "ms": 200,
         "ok": true,
@@ -731,7 +736,7 @@
         "result": null
        },
        {
-        "at": 1794777143.9328103,
+        "at": 1794778804.1170044,
         "text": "payments.py",
         "ms": 200,
         "ok": true,
@@ -745,7 +750,7 @@
     "hidden": [],
     "timeline": [
      {
-      "at": 1794777159.7328105,
+      "at": 1794778819.9170046,
       "text": "pytest tests",
       "ms": 4100,
       "ok": false,
@@ -759,7 +764,7 @@
       "group": "Test"
      },
      {
-      "at": 1794777159.5328104,
+      "at": 1794778819.7170045,
       "text": "views.py",
       "ms": 200,
       "ok": true,
@@ -769,7 +774,7 @@
       "group": "Kod"
      },
      {
-      "at": 1794777159.3328104,
+      "at": 1794778819.5170045,
       "text": "views.py",
       "ms": 200,
       "ok": false,
@@ -779,7 +784,7 @@
       "group": "Kod"
      },
      {
-      "at": 1794777159.1328104,
+      "at": 1794778819.3170044,
       "text": "payments.py",
       "ms": 200,
       "ok": true,
@@ -789,7 +794,7 @@
       "group": "Kod"
      },
      {
-      "at": 1794777148.1328104,
+      "at": 1794778808.3170044,
       "text": "I'm checking whether the SDK Tip component supports hovering into it.",
       "ms": 11000,
       "ok": null,
@@ -799,7 +804,7 @@
       "group": "Düşünme"
      },
      {
-      "at": 1794777144.3328104,
+      "at": 1794778804.5170045,
       "text": "pytest tests",
       "ms": 3800,
       "ok": true,
@@ -813,7 +818,7 @@
       "group": "Test"
      },
      {
-      "at": 1794777144.1328104,
+      "at": 1794778804.3170044,
       "text": "arama: refund",
       "ms": 200,
       "ok": true,
@@ -823,7 +828,7 @@
       "group": "Okuma"
      },
      {
-      "at": 1794777143.9328103,
+      "at": 1794778804.1170044,
       "text": "payments.py",
       "ms": 200,
       "ok": true,
@@ -845,7 +850,7 @@
      "total": 21,
      "ok": false
     },
-    "started_at": 1794777143.9328103,
+    "started_at": 1794778804.1170044,
     "ended_at": null
    }
   },
@@ -861,12 +866,12 @@
    "context_refs": [],
    "model_tool": "claude-opus-5-5 · web_extract",
    "rounds": 0,
-   "substate_changed_at": 1794777163.8328104,
+   "substate_changed_at": 1794778824.0170045,
    "manual_override": false,
    "needs_rewrite": false,
    "note": null,
-   "created_at": 1794777163.8328104,
-   "updated_at": 1794777174.2328105,
+   "created_at": 1794778824.0170045,
+   "updated_at": 1794778834.4170046,
    "classify_nudges": 1,
    "activity": {
     "kind": "delegate",
@@ -874,7 +879,7 @@
     "target": "",
     "group": "Ajan",
     "active": true,
-    "at": 1794777174.2328105
+    "at": 1794778834.4170046
    },
    "plan": null,
    "groups": {
@@ -891,10 +896,10 @@
       "added": 0,
       "removed": 0,
       "ms": 0,
-      "at": 1794777174.2328105,
+      "at": 1794778834.4170046,
       "items": [
        {
-        "at": 1794777174.2328105,
+        "at": 1794778834.4170046,
         "text": "alt ajan başlatıyor",
         "ms": null,
         "ok": null,
@@ -911,10 +916,10 @@
       "added": 0,
       "removed": 0,
       "ms": 3400,
-      "at": 1794777172.2328105,
+      "at": 1794778832.4170046,
       "items": [
        {
-        "at": 1794777172.2328105,
+        "at": 1794778832.4170046,
         "text": "www.statista.com",
         "ms": 2000,
         "ok": true,
@@ -923,8 +928,8 @@
         "result": null
        },
        {
-        "at": 1794777170.8328104,
-        "text": "e-ticaret pazar payı 2026",
+        "at": 1794778831.0170045,
+        "text": "e-commerce market share 2026",
         "ms": 1400,
         "ok": true,
         "added": null,
@@ -940,10 +945,10 @@
       "added": 0,
       "removed": 0,
       "ms": 7000,
-      "at": 1794777163.8328104,
+      "at": 1794778824.0170045,
       "items": [
        {
-        "at": 1794777163.8328104,
+        "at": 1794778824.0170045,
         "text": "I'm checking whether the SDK Tip component supports hovering into it.",
         "ms": 7000,
         "ok": null,
@@ -957,7 +962,7 @@
     "hidden": [],
     "timeline": [
      {
-      "at": 1794777174.2328105,
+      "at": 1794778834.4170046,
       "text": "alt ajan başlatıyor",
       "ms": null,
       "ok": null,
@@ -967,7 +972,7 @@
       "group": "Ajan"
      },
      {
-      "at": 1794777172.2328105,
+      "at": 1794778832.4170046,
       "text": "www.statista.com",
       "ms": 2000,
       "ok": true,
@@ -977,8 +982,8 @@
       "group": "Web"
      },
      {
-      "at": 1794777170.8328104,
-      "text": "e-ticaret pazar payı 2026",
+      "at": 1794778831.0170045,
+      "text": "e-commerce market share 2026",
       "ms": 1400,
       "ok": true,
       "added": null,
@@ -987,7 +992,7 @@
       "group": "Web"
      },
      {
-      "at": 1794777163.8328104,
+      "at": 1794778824.0170045,
       "text": "I'm checking whether the SDK Tip component supports hovering into it.",
       "ms": 7000,
       "ok": null,
@@ -1005,7 +1010,7 @@
     "file_count": 0,
     "tool_count": 3,
     "last_test": null,
-    "started_at": 1794777163.8328104,
+    "started_at": 1794778824.0170045,
     "ended_at": null
    }
   },
@@ -1021,12 +1026,12 @@
    "context_refs": [],
    "model_tool": "claude-opus-5-5 · terminal",
    "rounds": 0,
-   "substate_changed_at": 1794777390.032811,
+   "substate_changed_at": 1794779050.217005,
    "manual_override": false,
    "needs_rewrite": false,
    "note": null,
-   "created_at": 1794777294.2328105,
-   "updated_at": 1794777390.032811,
+   "created_at": 1794778954.4170046,
+   "updated_at": 1794779050.217005,
    "classify_nudges": 1,
    "activity": {
     "kind": "ask",
@@ -1034,7 +1039,7 @@
     "target": "",
     "group": "Soru",
     "active": true,
-    "at": 1794777390.032811
+    "at": 1794779050.217005
    },
    "plan": null,
    "groups": {
@@ -1043,7 +1048,7 @@
     "failed": 2,
     "tests": [
      {
-      "at": 1794777381.2328107,
+      "at": 1794779041.4170048,
       "target": "pytest -q",
       "passed": 12,
       "total": 12,
@@ -1060,10 +1065,10 @@
       "added": 0,
       "removed": 0,
       "ms": 0,
-      "at": 1794777390.032811,
+      "at": 1794779050.217005,
       "items": [
        {
-        "at": 1794777390.032811,
+        "at": 1794779050.217005,
         "text": "soru soruyor",
         "ms": null,
         "ok": null,
@@ -1080,10 +1085,10 @@
       "added": 0,
       "removed": 0,
       "ms": 5000,
-      "at": 1794777385.032811,
+      "at": 1794779045.217005,
       "items": [
        {
-        "at": 1794777385.032811,
+        "at": 1794779045.217005,
         "text": "I'm checking whether the SDK Tip component supports hovering into it.",
         "ms": 5000,
         "ok": null,
@@ -1100,10 +1105,10 @@
       "added": 0,
       "removed": 0,
       "ms": 200,
-      "at": 1794777384.8328109,
+      "at": 1794779045.017005,
       "items": [
        {
-        "at": 1794777384.8328109,
+        "at": 1794779045.017005,
         "text": "python3 beyin.py",
         "ms": 200,
         "ok": true,
@@ -1120,10 +1125,10 @@
       "added": 0,
       "removed": 0,
       "ms": 1200,
-      "at": 1794777383.6328108,
+      "at": 1794779043.817005,
       "items": [
        {
-        "at": 1794777383.6328108,
+        "at": 1794779043.817005,
         "text": "postgres lock timeout",
         "ms": 1200,
         "ok": true,
@@ -1140,10 +1145,10 @@
       "added": 0,
       "removed": 0,
       "ms": 200,
-      "at": 1794777383.4328108,
+      "at": 1794779043.6170049,
       "items": [
        {
-        "at": 1794777383.4328108,
+        "at": 1794779043.6170049,
         "text": "git commit",
         "ms": 200,
         "ok": true,
@@ -1160,10 +1165,10 @@
       "added": 0,
       "removed": 0,
       "ms": 200,
-      "at": 1794777383.2328107,
+      "at": 1794779043.4170048,
       "items": [
        {
-        "at": 1794777383.2328107,
+        "at": 1794779043.4170048,
         "text": "git diff",
         "ms": 200,
         "ok": true,
@@ -1180,10 +1185,10 @@
       "added": 0,
       "removed": 0,
       "ms": 2000,
-      "at": 1794777381.2328107,
+      "at": 1794779041.4170048,
       "items": [
        {
-        "at": 1794777381.2328107,
+        "at": 1794779041.4170048,
         "text": "pytest -q",
         "ms": 2000,
         "ok": true,
@@ -1204,10 +1209,10 @@
       "added": 0,
       "removed": 0,
       "ms": 800,
-      "at": 1794777380.4328108,
+      "at": 1794779040.6170049,
       "items": [
        {
-        "at": 1794777380.4328108,
+        "at": 1794779040.6170049,
         "text": "psql -c",
         "ms": 800,
         "ok": false,
@@ -1224,10 +1229,10 @@
       "added": 0,
       "removed": 0,
       "ms": 85000,
-      "at": 1794777339.4328108,
+      "at": 1794778999.6170049,
       "items": [
        {
-        "at": 1794777339.4328108,
+        "at": 1794778999.6170049,
         "text": "docker build",
         "ms": 41000,
         "ok": true,
@@ -1236,7 +1241,7 @@
         "result": null
        },
        {
-        "at": 1794777301.4328108,
+        "at": 1794778961.6170049,
         "text": "docker build",
         "ms": 38000,
         "ok": false,
@@ -1245,7 +1250,7 @@
         "result": null
        },
        {
-        "at": 1794777295.4328108,
+        "at": 1794778955.6170049,
         "text": "pip install",
         "ms": 6000,
         "ok": true,
@@ -1262,10 +1267,10 @@
       "added": 12,
       "removed": 0,
       "ms": 200,
-      "at": 1794777295.2328107,
+      "at": 1794778955.4170048,
       "items": [
        {
-        "at": 1794777295.2328107,
+        "at": 1794778955.4170048,
         "text": "README.md",
         "ms": 200,
         "ok": true,
@@ -1282,10 +1287,10 @@
       "added": 30,
       "removed": 18,
       "ms": 200,
-      "at": 1794777295.0328107,
+      "at": 1794778955.2170048,
       "items": [
        {
-        "at": 1794777295.0328107,
+        "at": 1794778955.2170048,
         "text": "migrate.py",
         "ms": 200,
         "ok": true,
@@ -1302,10 +1307,10 @@
       "added": 0,
       "removed": 0,
       "ms": 800,
-      "at": 1794777294.8328106,
+      "at": 1794778955.0170047,
       "items": [
        {
-        "at": 1794777294.8328106,
+        "at": 1794778955.0170047,
         "text": "ls -la",
         "ms": 200,
         "ok": true,
@@ -1314,7 +1319,7 @@
         "result": null
        },
        {
-        "at": 1794777294.6328106,
+        "at": 1794778954.8170047,
         "text": "settings.toml",
         "ms": 200,
         "ok": true,
@@ -1323,7 +1328,7 @@
         "result": null
        },
        {
-        "at": 1794777294.4328105,
+        "at": 1794778954.6170046,
         "text": "0042_migration.py",
         "ms": 200,
         "ok": true,
@@ -1332,7 +1337,7 @@
         "result": null
        },
        {
-        "at": 1794777294.2328105,
+        "at": 1794778954.4170046,
         "text": "models.py",
         "ms": 200,
         "ok": true,
@@ -1346,7 +1351,7 @@
     "hidden": [],
     "timeline": [
      {
-      "at": 1794777390.032811,
+      "at": 1794779050.217005,
       "text": "soru soruyor",
       "ms": null,
       "ok": null,
@@ -1356,7 +1361,7 @@
       "group": "Soru"
      },
      {
-      "at": 1794777385.032811,
+      "at": 1794779045.217005,
       "text": "I'm checking whether the SDK Tip component supports hovering into it.",
       "ms": 5000,
       "ok": null,
@@ -1366,7 +1371,7 @@
       "group": "Düşünme"
      },
      {
-      "at": 1794777384.8328109,
+      "at": 1794779045.017005,
       "text": "python3 beyin.py",
       "ms": 200,
       "ok": true,
@@ -1376,7 +1381,7 @@
       "group": "Hafıza"
      },
      {
-      "at": 1794777383.6328108,
+      "at": 1794779043.817005,
       "text": "postgres lock timeout",
       "ms": 1200,
       "ok": true,
@@ -1386,7 +1391,7 @@
       "group": "Web"
      },
      {
-      "at": 1794777383.4328108,
+      "at": 1794779043.6170049,
       "text": "git commit",
       "ms": 200,
       "ok": true,
@@ -1396,7 +1401,7 @@
       "group": "Commit"
      },
      {
-      "at": 1794777383.2328107,
+      "at": 1794779043.4170048,
       "text": "git diff",
       "ms": 200,
       "ok": true,
@@ -1406,7 +1411,7 @@
       "group": "Git"
      },
      {
-      "at": 1794777381.2328107,
+      "at": 1794779041.4170048,
       "text": "pytest -q",
       "ms": 2000,
       "ok": true,
@@ -1420,7 +1425,7 @@
       "group": "Test"
      },
      {
-      "at": 1794777380.4328108,
+      "at": 1794779040.6170049,
       "text": "psql -c",
       "ms": 800,
       "ok": false,
@@ -1430,7 +1435,7 @@
       "group": "Çalıştırma"
      },
      {
-      "at": 1794777339.4328108,
+      "at": 1794778999.6170049,
       "text": "docker build",
       "ms": 41000,
       "ok": true,
@@ -1440,7 +1445,7 @@
       "group": "Derleme"
      },
      {
-      "at": 1794777301.4328108,
+      "at": 1794778961.6170049,
       "text": "docker build",
       "ms": 38000,
       "ok": false,
@@ -1450,7 +1455,7 @@
       "group": "Derleme"
      },
      {
-      "at": 1794777295.4328108,
+      "at": 1794778955.6170049,
       "text": "pip install",
       "ms": 6000,
       "ok": true,
@@ -1460,7 +1465,7 @@
       "group": "Derleme"
      },
      {
-      "at": 1794777295.2328107,
+      "at": 1794778955.4170048,
       "text": "README.md",
       "ms": 200,
       "ok": true,
@@ -1470,7 +1475,7 @@
       "group": "Belge"
      },
      {
-      "at": 1794777295.0328107,
+      "at": 1794778955.2170048,
       "text": "migrate.py",
       "ms": 200,
       "ok": true,
@@ -1480,7 +1485,7 @@
       "group": "Kod"
      },
      {
-      "at": 1794777294.8328106,
+      "at": 1794778955.0170047,
       "text": "ls -la",
       "ms": 200,
       "ok": true,
@@ -1490,7 +1495,7 @@
       "group": "Okuma"
      },
      {
-      "at": 1794777294.6328106,
+      "at": 1794778954.8170047,
       "text": "settings.toml",
       "ms": 200,
       "ok": true,
@@ -1500,7 +1505,7 @@
       "group": "Okuma"
      },
      {
-      "at": 1794777294.4328105,
+      "at": 1794778954.6170046,
       "text": "0042_migration.py",
       "ms": 200,
       "ok": true,
@@ -1510,7 +1515,7 @@
       "group": "Okuma"
      },
      {
-      "at": 1794777294.2328105,
+      "at": 1794778954.4170046,
       "text": "models.py",
       "ms": 200,
       "ok": true,
@@ -1532,7 +1537,7 @@
      "total": 12,
      "ok": true
     },
-    "started_at": 1794777294.2328105,
+    "started_at": 1794778954.4170046,
     "ended_at": null
    }
   },
@@ -1548,12 +1553,12 @@
    "context_refs": [],
    "model_tool": "claude-opus-5-5",
    "rounds": 0,
-   "substate_changed_at": 1794777390.032811,
+   "substate_changed_at": 1794779050.217005,
    "manual_override": false,
    "needs_rewrite": false,
    "note": null,
-   "created_at": 1794777390.032811,
-   "updated_at": 1794777390.032811,
+   "created_at": 1794779050.217005,
+   "updated_at": 1794779050.217005,
    "classify_nudges": 1,
    "activity": null,
    "plan": null,
@@ -1574,7 +1579,7 @@
     "file_count": 0,
     "tool_count": 0,
     "last_test": null,
-    "started_at": 1794777390.032811,
+    "started_at": 1794779050.217005,
     "ended_at": null
    }
   }
@@ -1588,14 +1593,14 @@
     "subagent_id": null,
     "parent_subagent_id": null,
     "depth": 1,
-    "goal": "Rakip fiyatları topla",
+    "goal": "Collect competitor prices",
     "role": null,
     "status": "completed",
-    "summary": "12 rakip",
+    "summary": "12 competitors",
     "last_tool": null,
     "tool_count": 9,
-    "started_at": 1794777174.2328105,
-    "ended_at": 1794777294.2328105,
+    "started_at": 1794778834.4170046,
+    "ended_at": 1794778954.4170046,
     "duration_ms": 120000
    },
    {
@@ -1605,13 +1610,13 @@
     "subagent_id": null,
     "parent_subagent_id": null,
     "depth": 1,
-    "goal": "Yorumları özetle",
+    "goal": "Summarise reviews",
     "role": null,
     "status": "running",
     "summary": null,
     "last_tool": null,
     "tool_count": 0,
-    "started_at": 1794777174.2328105,
+    "started_at": 1794778834.4170046,
     "ended_at": null,
     "duration_ms": null
    },
@@ -1622,13 +1627,13 @@
     "subagent_id": null,
     "parent_subagent_id": null,
     "depth": 1,
-    "goal": "Pazar payı tablosu",
+    "goal": "Market share table",
     "role": null,
     "status": "running",
     "summary": null,
     "last_tool": null,
     "tool_count": 0,
-    "started_at": 1794777174.2328105,
+    "started_at": 1794778834.4170046,
     "ended_at": null,
     "duration_ms": null
    }

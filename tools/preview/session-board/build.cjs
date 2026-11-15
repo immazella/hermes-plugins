@@ -1,10 +1,11 @@
+// Builds the session-board preview bundles (main / incele / ipucu) with esbuild from a hermes-agent checkout.
+// Usage: node tools/preview/session-board/build.cjs
+// The pages import the plugin as 'sb-plugin': by default the monorepo copy (session-board/desktop/plugin.js);
+// SB_PLUGIN overrides it (relative to this folder or absolute), e.g. the live copy under ~/.hermes/plugins.
 const path = require('path')
-const os = require('os')
 const agent = process.env.HERMES_AGENT_ROOT || path.join(process.env.HOME, '.hermes/hermes-agent')
 const esbuild = require(path.join(agent, 'node_modules/esbuild'))
-// incele.js eklentiyi 'sb-plugin' ile içe aktarır: varsayılan canlı kopya, SB_PLUGIN ile değiştirilebilir
-// (ör. SB_PLUGIN=../../../session-board/desktop/plugin.js depo kopyası için).
-const sbPlugin = path.resolve(__dirname, process.env.SB_PLUGIN || path.join(os.homedir(), '.hermes/plugins/session-board/desktop/plugin.js'))
+const sbPlugin = path.resolve(__dirname, process.env.SB_PLUGIN || '../../../session-board/desktop/plugin.js')
 const common = {
   bundle: true, format: 'iife', jsx: 'automatic', define: { 'process.env.NODE_ENV': '"development"' },
   alias: { '@hermes/plugin-sdk': path.join(__dirname, 'mock-sdk.js'), 'sb-plugin': sbPlugin },

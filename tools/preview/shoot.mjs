@@ -1,5 +1,8 @@
 // Capture README screenshots from the preview harnesses (demo data, mock SDK).
-// Usage: node tools/preview/shoot.mjs [session-board|audit-center|all]
+// Usage: node tools/preview/shoot.mjs [session-board|audit-center|all] [en|tr]   (defaults: all, en)
+// en writes the README file names (board.png, costs.png, …); tr writes the same names with a -tr suffix (board-tr.png, …).
+// The language is set through the app locale (?locale=en|tr) with the plugins' language setting on Auto.
+// Build the bundles first (node tools/preview/session-board/build.cjs, node tools/preview/audit-center/build.cjs).
 // Needs playwright + chromium from a hermes-agent checkout (HERMES_AGENT_ROOT, default ~/.hermes/hermes-agent).
 import { createRequire } from 'node:module'
 import os from 'node:os'
@@ -13,16 +16,44 @@ const require = createRequire(path.join(agent, 'package.json'))
 const { chromium } = require('playwright')
 
 const which = process.argv[2] || 'all'
-const browser = await chromium.launch()
-const page = await browser.newPage({ viewport: { width: 1600, height: 760 }, deviceScaleFactor: 2 })
-page.on('pageerror', e => console.error('pageerror', e.message))
-const wait = ms => page.waitForTimeout(ms)
-const out = (plugin, name) => path.join(repo, plugin, 'docs', 'screenshots', name)
+const lang = process.argv[3] || 'en'
+if (!['all', 'session-board', 'audit-center'].includes(which) || !['en', 'tr'].includes(lang)) {
+  console.error('usage: node tools/preview/shoot.mjs [session-board|audit-center|all] [en|tr]')
+  process.exit(2)
+}
 
-async function open(plugin, query = '') {
-  const url = pathToFileURL(path.join(here, plugin, 'index.html')).href + query
-  await page.goto(url)
-  await wait(600)
+// UI labels clicked or matched per language (from the MESSAGES catalogs in each desktop/plugin.js).
+const LABELS = {
+  en: {
+    subagents: 'Subagents', groupRisk: 'Risk', waitingOnMe: 'Waiting on me',
+    tabs: [['Costs', 'costs'], ['Operations', 'operations'], ['Permissions & approvals', 'approvals'], ['Reports', 'reports']],
+    exportCsv: 'Export as CSV'
+  },
+  tr: {
+    subagents: 'Alt ajanlar', groupRisk: 'Risk', waitingOnMe: 'Beni bekleyenler',
+    tabs: [['Maliyetler', 'costs'], ['İşlem Geçmişi', 'operations'], ['Yetkiler ve Onaylar', 'approvals'], ['Raporlar', 'reports']],
+    exportCsv: 'CSV Olarak Dışa Aktar'
+  }
+}[lang]
+
+const browser = await chromium.launch()
+const page = await browser.newPage({ viewport: { width: 1600, height: 760 }, deviceScaleFactor: 2, locale: lang === 'tr' ? 'tr-TR' : 'en-US' })
+const errors = []
+page.on('pageerror', e => { errors.push(e.message); console.error('pageerror', e.message) })
+const wait = (ms, p = page) => p.waitForTimeout(ms)
+const suffix = lang === 'en' ? '' : `-${lang}`
+const written = []
+const out = (plugin, name) => {
+  const file = path.join(repo, plugin, 'docs', 'screenshots', name.replace(/\.png$/, `${suffix}.png`))
+  written.push(file)
+  return file
+}
+const url = (plugin, file, query = {}) =>
+  pathToFileURL(path.join(here, plugin, file)).href + '?' + new URLSearchParams({ locale: lang, ...query })
+
+async function open(plugin, query = {}, p = page) {
+  await p.goto(url(plugin, 'index.html', query))
+  await wait(600, p)
 }
 
 if (which === 'all' || which === 'session-board') {
@@ -32,51 +63,63 @@ if (which === 'all' || which === 'session-board') {
   console.log('board')
 
   // card with subagents
-  const card = page.locator('[role=button]', { hasText: 'Alt ajanlar' }).first()
+  const card = page.locator('[role=button]', { hasText: LABELS.subagents }).first()
   await card.screenshot({ path: out(P, 'subagents.png') })
   console.log('subagents')
 
   // grouping by risk
   await page.getByRole('combobox').first().click()
   await wait(200)
-  await page.getByRole('option', { name: 'Risk' }).click()
+  await page.getByRole('option', { name: LABELS.groupRisk, exact: true }).click()
   await wait(400)
   await page.screenshot({ path: out(P, 'group-risk.png') })
   console.log('group-risk')
 
   // waiting on me
   await open(P)
-  await page.getByRole('button', { name: 'Beni bekleyenler' }).click()
+  await page.getByRole('button', { name: LABELS.waitingOnMe }).click()
   await wait(400)
   await page.screenshot({ path: out(P, 'waiting-on-me.png') })
   console.log('waiting-on-me')
 
-  // row badge tooltip + menu
-  await open(P)
-  const badge = page.locator('aside span[style*="inline-flex"]').nth(5)
-  await badge.hover()
-  await wait(500)
-  await page.screenshot({ path: out(P, 'badge-tooltip.png'), clip: { x: 0, y: 0, width: 720, height: 520 } })
+  // Row badge hover panel + menu: the ipucu.html harness shows data derived by the real core (gen-ipucu-data.py).
+  // The hover panel opens after HOVER_OPEN_MS (250 ms) of real pointer hover and stays open inside the panel.
+  const tip = await browser.newPage({ viewport: { width: 860, height: 640 }, deviceScaleFactor: 2, locale: lang === 'tr' ? 'tr-TR' : 'en-US' })
+  tip.on('pageerror', e => { errors.push(e.message); console.error('pageerror', e.message) })
+  const tipUrl = url(P, 'ipucu.html', { theme: 'light' })
+  await tip.goto(tipUrl)
+  await wait(600, tip)
+  const box = await tip.locator('[data-row="p-kanban"] button').first().boundingBox()
+  await tip.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await tip.waitForSelector('[data-sb-tip]', { timeout: 3000 })
+  await wait(300, tip)
+  await tip.screenshot({ path: out(P, 'badge-tooltip.png') })
   console.log('badge-tooltip')
-  await badge.click()
-  await wait(500)
-  await page.screenshot({ path: out(P, 'badge-menu.png'), clip: { x: 0, y: 0, width: 820, height: 860 } })
+  await tip.goto(tipUrl)
+  await wait(600, tip)
+  await tip.locator('[data-row="p-kanban"] button').first().click()
+  await wait(500, tip)
+  await tip.screenshot({ path: out(P, 'badge-menu.png') })
   console.log('badge-menu')
+  await tip.close()
 
-  await open(P, '?view=settings')
-  await page.screenshot({ path: out(P, 'settings.png'), clip: { x: 290, y: 0, width: 900, height: 760 } })
+  // settings: a taller viewport so the whole form (language … save button) fits in one shot
+  await page.setViewportSize({ width: 1600, height: 1100 })
+  await open(P, { view: 'settings' })
+  const formHeight = await page.evaluate(() => Math.ceil(document.querySelector('main > div').scrollHeight))
+  await page.screenshot({ path: out(P, 'settings.png'), clip: { x: 290, y: 0, width: 900, height: Math.min(formHeight + 8, 1100) } })
+  await page.setViewportSize({ width: 1600, height: 760 })
   console.log('settings')
 }
 
 if (which === 'all' || which === 'audit-center') {
   const P = 'audit-center'
-  const tabs = [['Maliyetler', 'costs'], ['İşlem Geçmişi', 'operations'], ['Yetkiler ve Onaylar', 'approvals'], ['Raporlar', 'reports']]
   await open(P)
-  for (const [label, file] of tabs) {
+  for (const [label, file] of LABELS.tabs) {
     await page.getByText(label, { exact: true }).first().click()
     await wait(500)
     if (file === 'reports') {
-      await page.getByText('CSV Olarak Dışa Aktar', { exact: true }).click()
+      await page.getByText(LABELS.exportCsv, { exact: true }).click()
       await wait(700)
     }
     await page.screenshot({ path: out(P, `${file}.png`), fullPage: true })
@@ -85,3 +128,8 @@ if (which === 'all' || which === 'audit-center') {
 }
 
 await browser.close()
+console.log('written:\n' + written.map(f => '  ' + path.relative(repo, f)).join('\n'))
+if (errors.length) {
+  console.error(`pageerror count: ${errors.length}`)
+  process.exit(1)
+}

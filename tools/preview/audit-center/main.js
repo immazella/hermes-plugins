@@ -1,20 +1,50 @@
 // Preview shell for audit-center (demo data from make_demo_data.py, mock SDK — not the live app).
+// URL parameters: ?locale=en|tr (app locale, useI18n)  &lang=auto|tr|en (seeds ctx.storage 'language')
 import { createRoot } from 'react-dom/client'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { jsx, jsxs } from 'react/jsx-runtime'
 import plugin from '../../../audit-center/desktop/plugin.js'
-import { queryClient } from './mock-sdk.js'
+import { queryClient, LOCALE } from './mock-sdk.js'
 import demo from './demo-data.json'
+
+const params = new URLSearchParams(location.search)
+const appLang = LOCALE.toLowerCase().startsWith('tr') ? 'tr' : 'en'
+document.documentElement.lang = appLang
+
+// ctx.storage: Map-backed, seeded with the language preference when ?lang= is given.
+const store = new Map()
+if (['auto', 'tr', 'en'].includes(params.get('lang'))) store.set('language', params.get('lang'))
+const storage = {
+  get: (k, d) => (store.has(k) ? store.get(k) : d),
+  set: (k, v) => { store.set(k, v) },
+  remove: k => { store.delete(k) }
+}
+
+// ctx.i18n: the host resolves registered bundles against the app locale (tr → 'tr', anything else → 'en').
+const bundles = {}
+const i18n = {
+  register: b => { Object.assign(bundles, b) },
+  t: key => bundles[appLang]?.[key] ?? bundles.en?.[key] ?? key,
+  onLocaleChange: () => () => {}
+}
+
+// The backend answers in the requested `lang` (tr|en); demo-data.json holds one response per language.
+const pick = (entry, path) => {
+  const lang = new URLSearchParams(path.split('?')[1] || '').get('lang') === 'tr' ? 'tr' : 'en'
+  return entry[lang]
+}
 
 const reg = []
 const files = new Map()
 plugin.register({
   register: c => { reg.push(c); return () => {} },
   registerMany: cs => { reg.push(...cs); return () => {} },
+  storage,
+  i18n,
   rest: async path => {
     await new Promise(r => setTimeout(r, 20))
-    if (path.startsWith('/snapshot')) return demo.snapshot
-    if (path.startsWith('/export')) return demo.export
+    if (path.startsWith('/snapshot')) return pick(demo.snapshot, path)
+    if (path.startsWith('/export')) return pick(demo.export, path)
     throw new Error('404')
   },
   files: {
@@ -25,8 +55,12 @@ plugin.register({
   }
 })
 const route = reg.find(c => c.area === 'routes')
-const nav = reg.find(c => c.area === 'sidebar.nav')
 const Page = route.render
+// The nav label may be re-registered on a language change; the last registration wins.
+const navLabel = () => [...reg].reverse().find(c => c.area === 'sidebar.nav')?.data?.label || 'Audit Center'
+
+// Host chrome follows the app locale, like the real desktop shell.
+const CHROME = { en: { newSession: 'New session' }, tr: { newSession: 'Yeni oturum' } }[appLang]
 
 function NavRow({ label, active }) {
   return jsx('div', {
@@ -42,7 +76,7 @@ createRoot(document.getElementById('root')).render(jsx(QueryClientProvider, {
     children: [
       jsxs('aside', {
         style: { width: 220, flexShrink: 0, background: 'var(--ui-bg-sidebar)', borderRight: '1px solid var(--ui-stroke-secondary)', padding: '10px 8px', display: 'flex', flexDirection: 'column', gap: 2 },
-        children: ['Yeni oturum', 'Capabilities', 'Messaging', 'Artifacts'].map(l => jsx(NavRow, { label: l }, l)).concat([jsx(NavRow, { label: nav?.data?.label || nav?.data?.title || 'Denetim Merkezi', active: true }, 'audit')])
+        children: [CHROME.newSession, 'Capabilities', 'Messaging', 'Artifacts'].map(l => jsx(NavRow, { label: l }, l)).concat([jsx(NavRow, { label: navLabel(), active: true }, 'audit')])
       }),
       jsx('main', { style: { flex: 1, minWidth: 0, background: 'var(--ui-bg-editor)' }, children: jsx(Page, {}) })
     ]

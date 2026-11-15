@@ -954,3 +954,12 @@ test('snapshot and export requests carry the resolved lang; export status is loc
   const trText = collectText(app.render('reports', { keepState: true })).join(' ');
   assert.ok(trText.includes('Dosya başarıyla yazıldı ve geri okunarak doğrulandı'), trText);
 });
+
+test('English plural: a count of 1 uses the singular form', async () => {
+  const mod = loadPlugin().exports;
+  assert.equal(mod.t('en', 'costs.records', { n: '1', count: 1 }), '1 record');
+  assert.equal(mod.t('en', 'costs.records', { n: '2', count: 2 }), '2 records');
+  assert.equal(mod.t('en', 'costs.actualCount', { n: '1', count: 1 }), '1 actual cost record');
+  assert.equal(mod.t('en', 'costs.estimatedCount', { n: '1', count: 1 }), '1 estimated cost record');
+  assert.equal(mod.t('tr', 'costs.records', { n: '1', count: 1 }), '1 Kayıt');
+});
