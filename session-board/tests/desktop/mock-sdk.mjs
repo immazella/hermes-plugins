@@ -14,7 +14,7 @@ export const host = {
   openSession: async id => { calls.openSession.push(id) },
   navigate: p => { calls.navigate.push(p) },
   notify: n => { calls.notify.push(n) },
-  state: {}
+  state: { focusedStoredSessionId: { get: () => null, listen: () => () => {} } }
 }
 
 // App locale as the host's useI18n() reports it; tests switch it with setLocale().
@@ -25,6 +25,8 @@ export const useI18n = () => ({ locale: appLocale })
 export const ROUTES_AREA = 'routes'
 export const SIDEBAR_NAV_AREA = 'sidebar.nav'
 export const PALETTE_AREA = 'palette'
+export const PANES_AREA = 'panes'
+export const useValue = atom => atom.get()
 export const SESSION_ROW_AREAS = { leading: 'sessionRow.leading', trailing: 'sessionRow.trailing' }
 
 const pass = tag => ({ children, asChild, ...props }) => jsx(tag, { 'data-mock': tag, children })

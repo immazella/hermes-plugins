@@ -272,7 +272,14 @@ export const MESSAGES = {
     loading: 'Yükleniyor…',
     navLabel: 'Kanban',
     pageTitle: 'Kanban',
-    paletteLabel: 'Kanban: oturum panosunu aç'
+    paletteLabel: 'Kanban: oturum panosunu aç',
+    filesTab: 'Oturum dosyaları',
+    filesEmpty: 'Bu oturumda henüz dosya üretilmedi',
+    filesNoSession: 'Bir oturum aç',
+    filesGone: 'Dosya artık yok',
+    filesOpen: "VS Code'da aç",
+    filesOpenFailed: "Dosya VS Code'da açılamadı",
+    fileKind: { created: 'yeni', edited: 'düzenlendi', media: 'paylaşıldı' }
   },
   en: {
     stage: {
@@ -411,7 +418,14 @@ export const MESSAGES = {
     loading: 'Loading…',
     navLabel: 'Kanban',
     pageTitle: 'Kanban',
-    paletteLabel: 'Kanban: open the session board'
+    paletteLabel: 'Kanban: open the session board',
+    filesTab: 'Session files',
+    filesEmpty: 'No files produced in this session yet',
+    filesNoSession: 'Open a session',
+    filesGone: 'File no longer exists',
+    filesOpen: 'Open in VS Code',
+    filesOpenFailed: 'Could not open the file in VS Code',
+    fileKind: { created: 'new', edited: 'edited', media: 'shared' }
   }
 }
 
@@ -1656,6 +1670,75 @@ function SettingsPage() {
 }
 
 // ── registration ───────────────────────────────────────────────────────────────────────────────
+// ── session files pane (right panel tab) ───────────────────────────────────────────────────────
+// Files the focused session produced (write_file / patch / MEDIA:), newest first; a click opens the file in
+// VS Code through the backend, which only accepts paths recorded for that session.
+const FILES_REFRESH_MS = 5000
+
+export async function openSessionFile(sessionId, path, lang = DEFAULT_LANG) {
+  try {
+    return await CTX.rest(`/files/${enc(sessionId)}/open`, { method: 'POST', body: { path } })
+  } catch (error) {
+    host.notify?.({ kind: 'error', message: t(lang, 'filesOpenFailed'), detail: extractError(error, lang) })
+    return null
+  }
+}
+
+function useFocusedSessionId() {
+  const atom = host.state?.focusedStoredSessionId
+  const value = atom && typeof sdk.useValue === 'function' ? sdk.useValue(atom) : null
+  return value || null
+}
+
+function useSettingsQuery() {
+  return sdk.useQuery({ queryKey: [...QK, 'settings'], queryFn: () => CTX.rest('/settings').then(res => { noteBackend(res); return res }) })
+}
+
+const fileMuted = { color: 'var(--ui-text-tertiary)' }
+
+function FileRow({ file, sessionId, lang }) {
+  const gone = file.exists === false
+  const open = () => { if (!gone) openSessionFile(sessionId, file.path, lang) }
+  return h('div', {
+    role: gone ? undefined : 'button',
+    tabIndex: gone ? undefined : 0,
+    title: gone ? t(lang, 'filesGone') : `${t(lang, 'filesOpen')}: ${file.path}`,
+    onClick: open,
+    onKeyDown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open() } },
+    style: {
+      display: 'flex', alignItems: 'baseline', gap: 6, padding: '4px 10px', fontSize: 12.5, lineHeight: '18px',
+      cursor: gone ? 'default' : 'pointer', opacity: gone ? 0.5 : 1, minWidth: 0, borderRadius: 4
+    }
+  },
+  h('span', { style: { fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', flexShrink: 1, minWidth: 40 } }, file.name),
+  h('span', { style: { ...fileMuted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', flex: 1, minWidth: 0, fontSize: 11.5 } }, file.dir || ''),
+  h('span', { style: { ...fileMuted, fontSize: 11, whiteSpace: 'nowrap' } }, clock(file.last_at)),
+  h('span', { style: { fontSize: 11, whiteSpace: 'nowrap', color: file.kind === 'created' ? 'var(--ui-green)' : file.kind === 'media' ? 'var(--ui-purple)' : 'var(--ui-text-secondary)' } },
+    t(lang, `fileKind.${file.kind}`)))
+}
+
+export function SessionFilesPane({ sessionId } = {}) {
+  const focused = useFocusedSessionId()
+  const sid = sessionId === undefined ? focused : sessionId
+  const settings = useSettingsQuery()
+  const lang = useLang(settings.data?.settings, settings.data?.system_language)
+  const q = sdk.useQuery({
+    queryKey: [...QK, 'files', sid],
+    queryFn: () => CTX.rest(`/files/${enc(sid)}`),
+    enabled: !!sid,
+    refetchInterval: FILES_REFRESH_MS,
+    staleTime: 2000
+  })
+  const note = text => h('div', { style: { padding: '10px 12px', fontSize: 12.5, ...fileMuted } }, text)
+  let body
+  if (!sid) body = note(t(lang, 'filesNoSession'))
+  else if (q.isError) body = note(extractError(q.error, lang))
+  else if (!q.data) body = note(t(lang, 'loading'))
+  else if (!(q.data.files || []).length) body = note(t(lang, 'filesEmpty'))
+  else body = h(Fragment, null, ...q.data.files.map(file => h(FileRow, { key: file.path, file, sessionId: sid, lang })))
+  return withLang(lang, h('div', { style: { height: '100%', overflowY: 'auto', paddingTop: 4 } }, body))
+}
+
 export default {
   id: PLUGIN_ID,
   name: 'Session Board',
@@ -1697,6 +1780,15 @@ export default {
       ctx.register({ id: 'row-badge', area: sdk.SESSION_ROW_AREAS.trailing, data: { render: ({ sessionId }) => jsx(RowBadge, { sessionId }) } })
     }
     ctx.registerSettingsPage?.({ id: 'settings', title: 'Session Board', icon: 'project', render: () => jsx(SettingsPage, {}) })
+    // Right panel tab beside the built-in Files pane (stacked into its zone).
+    ctx.register({
+      id: 'files', area: sdk.PANES_AREA || 'panes', title: t(resolveLang(pref, system, appLocaleNow()), 'filesTab'),
+      data: {
+        placement: 'right', collapsible: true, dock: { pane: 'files', pos: 'center' },
+        tabTitleText: () => t(resolveLang(pref, system, appLocaleNow()), 'filesTab')
+      },
+      render: () => jsx(SessionFilesPane, {})
+    })
 
     let pending = null
     const bump = () => {

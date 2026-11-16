@@ -1234,3 +1234,80 @@ test('system_language null is treated like a missing one (app locale)', () => {
     mock.queryClient.setQueryData(BOARD_KEY, DATA)
   }
 })
+
+// ── session files pane ─────────────────────────────────────────────────────────────────────────
+const FILES = {
+  session_id: 'r1',
+  files: [
+    { path: '/p/web/src/new.py', name: 'new.py', dir: 'web/src', kind: 'created', first_at: 1, last_at: 1700000200, count: 1, exists: true },
+    { path: '/p/README.md', name: 'README.md', dir: '', kind: 'edited', first_at: 1, last_at: 1700000100, count: 2, exists: true },
+    { path: '/h/gone.png', name: 'gone.png', dir: '~/out', kind: 'media', first_at: 1, last_at: 1700000000, count: 1, exists: false }
+  ]
+}
+const SETTINGS_TR = { settings: { language: 'tr' }, system_language: 'tr' }
+const filesPane = props => renderToString(jsx(sb.SessionFilesPane, props))
+
+test('register adds the session files pane on the right, next to Files', () => {
+  const ctx = fakeCtx()
+  plugin.register(ctx)
+  const pane = ctx.reg.find(c => c.area === 'panes')
+  assert.ok(pane, 'pane registered')
+  assert.equal(pane.id, 'files')
+  assert.equal(pane.data.placement, 'right')
+  assert.deepEqual(pane.data.dock, { pane: 'files', pos: 'center' })
+  assert.ok([sb.MESSAGES.tr.filesTab, sb.MESSAGES.en.filesTab].includes(pane.title))
+  assert.equal(typeof pane.data.tabTitleText(), 'string')
+  assert.equal(typeof pane.render, 'function')
+})
+
+test('pane lists files newest first with kind labels (tr)', () => {
+  plugin.register(fakeCtx())
+  mock.queryClient.setQueryData(SETTINGS_KEY, SETTINGS_TR)
+  mock.queryClient.setQueryData(['session-board', 'files', 'r1'], FILES)
+  const html = filesPane({ sessionId: 'r1' })
+  assert.ok(html.indexOf('new.py') < html.indexOf('README.md'))
+  assert.ok(html.includes('web/src'))
+  for (const label of ['yeni', 'düzenlendi', 'paylaşıldı']) assert.ok(html.includes(label), label)
+})
+
+test('pane in English uses English kind labels', () => {
+  plugin.register(fakeCtx())
+  mock.queryClient.setQueryData(SETTINGS_KEY, { settings: { language: 'en' }, system_language: 'en' })
+  mock.queryClient.setQueryData(['session-board', 'files', 'r1'], FILES)
+  const html = filesPane({ sessionId: 'r1' })
+  for (const label of ['new', 'edited', 'shared']) assert.ok(html.includes(`>${label}<`), label)
+})
+
+test('missing file row is dimmed and not clickable', () => {
+  plugin.register(fakeCtx())
+  mock.queryClient.setQueryData(SETTINGS_KEY, SETTINGS_TR)
+  mock.queryClient.setQueryData(['session-board', 'files', 'r1'], FILES)
+  const html = filesPane({ sessionId: 'r1' })
+  const gone = html.slice(html.lastIndexOf('<div', html.indexOf('gone.png')))
+  assert.ok(html.includes('Dosya artık yok'))
+  assert.ok(/opacity:0\.5/.test(html))
+  assert.equal((html.match(/role="button"/g) || []).length, 2)  // only the two existing files
+  assert.ok(gone.length > 0)
+})
+
+test('empty and no-session states', () => {
+  plugin.register(fakeCtx())
+  mock.queryClient.setQueryData(SETTINGS_KEY, SETTINGS_TR)
+  mock.queryClient.setQueryData(['session-board', 'files', 'r9'], { session_id: 'r9', files: [] })
+  assert.ok(filesPane({ sessionId: 'r9' }).includes('Bu oturumda henüz dosya üretilmedi'))
+  assert.ok(filesPane({ sessionId: null }).includes('Bir oturum aç'))
+})
+
+test('openSessionFile posts the path; a failure notifies', async () => {
+  const ctx = fakeCtx()
+  const seen = []
+  ctx.rest = async (path, opts) => { seen.push([path, opts]); return { ok: true } }
+  plugin.register(ctx)
+  await sb.openSessionFile('r1', '/p/README.md', 'tr')
+  assert.deepEqual(seen.find(([path]) => path.startsWith('/files/')), ['/files/r1/open', { method: 'POST', body: { path: '/p/README.md' } }])
+  ctx.rest = async () => { throw new Error('503') }
+  const before = mock.calls.notify.length
+  await sb.openSessionFile('r1', '/p/README.md', 'tr')
+  assert.equal(mock.calls.notify.length, before + 1)
+  assert.equal(mock.calls.notify.at(-1).kind, 'error')
+})
