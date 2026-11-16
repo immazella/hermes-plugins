@@ -76,7 +76,8 @@ def make_hooks(get_deriver: Callable[[], Deriver],
             d.on_review_tool_start(sid(kw), kw.get("tool_name") or "", kw.get("args") or {},
                                    tool_call_id=kw.get("tool_call_id"))
             return
-        d.on_tool_start(sid(kw), kw.get("tool_name") or "", kw.get("args") or {}, tool_call_id=kw.get("tool_call_id"))
+        d.on_tool_start(sid(kw), kw.get("tool_name") or "", kw.get("args") or {}, tool_call_id=kw.get("tool_call_id"),
+                        task_id=kw.get("task_id"))
 
     @safe
     def post_tool_call(d, kw):

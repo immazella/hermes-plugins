@@ -176,10 +176,11 @@ class Deriver:
             self._fifo.setdefault((sid, tool_name), []).append((row_id, now))
 
     # ── session files (write_file / patch / MEDIA:) ──────────────────────────────────────────────
-    def _files_start(self, session_id: str, tool_name: str, args: Optional[dict], call_id: Optional[str]) -> None:
+    def _files_start(self, session_id: str, tool_name: str, args: Optional[dict], call_id: Optional[str],
+                     task_id: Optional[str] = None) -> None:
         if tool_name not in sfiles.WRITE_TOOLS or not session_id:
             return
-        pre = sfiles.pre_existing(tool_name, args or {})
+        pre = sfiles.pre_existing(tool_name, args or {}, task_id)
         self._pre_files.setdefault(call_id or (session_id, tool_name), []).append(pre)
 
     def _files_end(self, session_id: str, tool_name: str, args: Optional[dict], parsed: dict,
@@ -400,9 +401,9 @@ class Deriver:
             log.debug("session-board activity display failed", exc_info=True)
 
     def on_tool_start(self, session_id: str, tool_name: str, args: Optional[dict],
-                      tool_call_id: Optional[str] = None) -> None:
+                      tool_call_id: Optional[str] = None, task_id: Optional[str] = None) -> None:
         with self._lock:
-            self._display(self._files_start, session_id, tool_name, args, tool_call_id)
+            self._display(self._files_start, session_id, tool_name, args, tool_call_id, task_id)
             if self.store.is_subagent(session_id):  # subagent: only its row's last action on the parent card changes
                 self.store.subagent_tool(session_id, act.label(self._describe(tool_name, args), "long"))
                 return

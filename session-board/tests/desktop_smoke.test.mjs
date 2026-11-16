@@ -1311,3 +1311,14 @@ test('openSessionFile posts the path; a failure notifies', async () => {
   assert.equal(mock.calls.notify.length, before + 1)
   assert.equal(mock.calls.notify.at(-1).kind, 'error')
 })
+
+test('session files tab title follows the plugin language setting', () => {
+  const ctx = fakeCtx()
+  plugin.register(ctx)
+  const pane = ctx.reg.find(c => c.area === 'panes')
+  assert.equal(typeof pane.data.tabTitle, 'function')
+  mock.queryClient.setQueryData(SETTINGS_KEY, SETTINGS_TR)
+  assert.ok(renderToString(pane.data.tabTitle()).includes('Oturum dosyaları'))
+  mock.queryClient.setQueryData(SETTINGS_KEY, { settings: { language: 'en' }, system_language: 'tr' })
+  assert.ok(renderToString(pane.data.tabTitle()).includes('Session files'))
+})

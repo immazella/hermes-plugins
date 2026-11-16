@@ -6,9 +6,11 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from session_board_core import files as sfiles  # noqa: E402
 from session_board_core import hooks  # noqa: E402
 from session_board_core.deriver import Deriver  # noqa: E402
 from session_board_core.store import _SCHEMA, Store  # noqa: E402
@@ -203,6 +205,61 @@ class DeriverFiles(unittest.TestCase):
     def test_media_missing_relative_ignored(self):
         self.d.on_response("s1", "MEDIA:relative/x.png and MEDIA:")
         self.assertEqual(self.kinds(), {})
+
+    def test_relative_new_file_is_created(self):
+        # Hermes resolves a relative path against the task's cwd; the pre-call check must do the same
+        p = os.path.join(self.dir, "rel.py")
+        with mock.patch.object(sfiles, "resolve_arg", lambda path, task_id=None: os.path.join(self.dir, path)):
+            self.write(p, {"bytes_written": 1, "resolved_path": p, "files_modified": [p]},
+                       args={"path": "rel.py", "content": "x"})
+        self.assertEqual(self.kinds(), {p: "created"})
+
+    def test_symlinked_new_file_is_created(self):
+        real = os.path.join(self.dir, "real")
+        os.makedirs(real)
+        link = os.path.join(self.dir, "link")
+        os.symlink(real, link)
+        p = os.path.join(real, "x.md")  # what Hermes reports (fully resolved)
+        self.write(p, {"bytes_written": 1, "resolved_path": p, "files_modified": [p]},
+                   args={"path": os.path.join(link, "x.md"), "content": "x"})
+        self.assertEqual(self.kinds(), {p: "created"})
+
+    def test_written_then_shared_through_symlink_is_one_row(self):
+        real = os.path.join(self.dir, "real")
+        os.makedirs(real)
+        os.symlink(real, os.path.join(self.dir, "link"))
+        p = os.path.join(real, "r.md")
+        self.write(p, {"bytes_written": 1, "resolved_path": p, "files_modified": [p]})
+        self.d.on_response("s1", f"MEDIA:{os.path.join(self.dir, 'link', 'r.md')}")
+        self.assertEqual(self.kinds(), {p: "created"})
+
+
+class MediaParsing(unittest.TestCase):
+    def setUp(self):
+        self.dir = tmpdir(self)
+
+    def f(self, *parts):
+        p = os.path.join(self.dir, *parts)
+        touch(p)
+        return p
+
+    def test_spaces_inside_path_followed_by_prose(self):
+        p = self.f("My Dir", "a b.png")
+        self.assertEqual(sfiles.media_paths(f"MEDIA:{p} is ready"), [p])
+
+    def test_space_after_colon_quotes_backticks_emphasis(self):
+        a, b, c, d = self.f("a.png"), self.f("b c.png"), self.f("d.png"), self.f("e.png")
+        text = f"MEDIA: {a}\nMEDIA:\"{b}\"\nMEDIA:`{c}`\n**MEDIA:{d}**"
+        self.assertEqual(sfiles.media_paths(text), [a, b, c, d])
+
+    def test_two_tags_on_one_line(self):
+        a, b = self.f("a.png"), self.f("b.png")
+        self.assertEqual(sfiles.media_paths(f"MEDIA:{a} MEDIA:{b}"), [a, b])
+
+    def test_missing_files_and_folders_are_not_recorded(self):
+        folder = os.path.join(self.dir, "repo")
+        os.makedirs(folder)
+        self.assertEqual(sfiles.media_paths(f"MEDIA:{self.dir}/nope.png MEDIA:{folder}"), [])
 
 
 class HookFiles(unittest.TestCase):

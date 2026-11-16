@@ -1717,6 +1717,12 @@ function FileRow({ file, sessionId, lang }) {
     t(lang, `fileKind.${file.kind}`)))
 }
 
+// The visible tab title (the host renders `tabTitle`; `tabTitleText` is only for menus / drag ghosts).
+function FilesTabTitle() {
+  const settings = useSettingsQuery()
+  return t(useLang(settings.data?.settings, settings.data?.system_language), 'filesTab')
+}
+
 export function SessionFilesPane({ sessionId } = {}) {
   const focused = useFocusedSessionId()
   const sid = sessionId === undefined ? focused : sessionId
@@ -1785,6 +1791,7 @@ export default {
       id: 'files', area: sdk.PANES_AREA || 'panes', title: t(resolveLang(pref, system, appLocaleNow()), 'filesTab'),
       data: {
         placement: 'right', collapsible: true, dock: { pane: 'files', pos: 'center' },
+        tabTitle: () => jsx(FilesTabTitle, {}),
         tabTitleText: () => t(resolveLang(pref, system, appLocaleNow()), 'filesTab')
       },
       render: () => jsx(SessionFilesPane, {})
