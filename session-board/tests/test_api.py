@@ -347,5 +347,92 @@ class ApiSubagents(ApiBase):
         self.assertEqual((row["child_session_id"], row["goal"]), ("c3", "Kartı olmayan ebeveynin görevi"))
 
 
+class FilesApi(ApiBase):
+    def setUp(self):
+        super().setUp()
+        self.editor = self.api.editor
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = os.path.realpath(tmp.name)
+        self.store.ensure("s1")
+
+    def real_file(self, name="a.py"):
+        path = os.path.join(self.tmp, name)
+        with open(path, "w") as fh:
+            fh.write("x")
+        self.store.record_file("s1", path, "created")
+        return path
+
+    def test_list_files_with_display_dir(self):
+        self.store.record_file("s1", "/Users/x/VaxOnVaxOff/web/src/a.py", "created")
+        self.store.record_file("s1", "/Users/x/VaxOnVaxOff/top.md", "edited")
+        home = str(Path.home())
+        self.store.record_file("s1", home + "/notes/b.md", "media")
+        r = self.client.get("/api/plugins/session-board/files/s1")
+        self.assertEqual(r.status_code, 200)
+        rows = {f["path"]: f for f in r.json()["files"]}
+        a = rows["/Users/x/VaxOnVaxOff/web/src/a.py"]
+        self.assertEqual((a["name"], a["dir"], a["kind"], a["exists"]), ("a.py", "web/src", "created", False))
+        self.assertEqual(rows["/Users/x/VaxOnVaxOff/top.md"]["dir"], "")
+        self.assertEqual(rows[home + "/notes/b.md"]["dir"], "~/notes")
+        self.assertEqual(r.json()["session_id"], "s1")
+
+    def test_list_unknown_session_is_empty(self):
+        r = self.client.get("/api/plugins/session-board/files/nobody")
+        self.assertEqual((r.status_code, r.json()["files"]), (200, []))
+
+    def test_open_known_file_launches_code(self):
+        path = self.real_file()
+        with mock.patch.object(self.editor, "open_in_vscode", mock.Mock(return_value="code")) as opener:
+            r = self.post("/files/s1/open", {"path": path})
+        self.assertEqual((r.status_code, r.json()), (200, {"ok": True, "via": "code"}))
+        opener.assert_called_once_with(path)
+
+    def test_open_rejects_unknown_and_traversal_paths(self):
+        path = self.real_file()
+        tricky = os.path.join(os.path.dirname(path), "..", os.path.basename(self.tmp), os.path.basename(path))
+        with mock.patch.object(self.editor, "open_in_vscode", mock.Mock(return_value="code")) as opener:
+            self.assertEqual(self.post("/files/s1/open", {"path": "/etc/passwd"}).status_code, 404)
+            self.assertEqual(self.post("/files/s1/open", {"path": tricky}).status_code, 404)
+            self.assertEqual(self.post("/files/other/open", {"path": path}).status_code, 404)
+            self.assertEqual(self.post("/files/s1/open", {}).status_code, 400)
+        opener.assert_not_called()
+
+    def test_open_missing_file_is_410(self):
+        self.store.record_file("s1", os.path.join(self.tmp, "gone.py"), "created")
+        with mock.patch.object(self.editor, "open_in_vscode", mock.Mock(return_value="code")) as opener:
+            r = self.post("/files/s1/open", {"path": os.path.join(self.tmp, "gone.py")})
+        self.assertEqual(r.status_code, 410)
+        opener.assert_not_called()
+
+    def test_open_launch_error_is_503(self):
+        path = self.real_file()
+        with mock.patch.object(self.editor, "open_in_vscode", mock.Mock(side_effect=OSError("nope"))):
+            r = self.post("/files/s1/open", {"path": path})
+        self.assertEqual((r.status_code, r.json()["detail"]), (503, "editor launch failed"))
+
+
+class Editor(unittest.TestCase):
+    def setUp(self):
+        self.editor = load_api().editor
+
+    def test_open_falls_back_when_code_missing_from_path(self):
+        found = self.editor.find_code(which=lambda _: None, exists=lambda p: p == "/opt/homebrew/bin/code")
+        self.assertEqual(found, "/opt/homebrew/bin/code")
+        self.assertIsNone(self.editor.find_code(which=lambda _: None, exists=lambda p: False))
+        self.assertEqual(self.editor.find_code(which=lambda _: "/x/code", exists=lambda p: False), "/x/code")
+        calls = []
+
+        def fake(argv, **kw):
+            calls.append((argv, kw))
+
+        self.assertEqual(self.editor.open_in_vscode("/x", popen=fake, find=lambda: None), "open")
+        self.assertEqual(calls[-1][0], ["/usr/bin/open", "-a", "Visual Studio Code", "/x"])
+        self.assertEqual(self.editor.open_in_vscode("/x", popen=fake, find=lambda: "/c/code"), "code")
+        self.assertEqual(calls[-1][0], ["/c/code", "/x"])
+        self.assertTrue(calls[-1][1]["start_new_session"])
+        self.assertNotIn("shell", calls[-1][1])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import importlib
 import importlib.util
+import os
 import sqlite3
 import sys
 import time
@@ -51,6 +52,7 @@ runtime = core("runtime")
 backfill = core("backfill")
 activity = core("activity")
 locale_detect = core("locale_detect")
+editor = core("editor")
 router = APIRouter()
 
 
@@ -228,3 +230,63 @@ async def put_settings(body: dict = Body(...)) -> dict:
     if err:
         raise HTTPException(status_code=422, detail=err)
     return {"settings": settings, "system_language": await _system_language()}
+
+
+# ── session files ─────────────────────────────────────────────────────────────────────────────
+def _session_folders(ids: list[str]) -> list[str]:
+    """Project roots for display: git repo root, then cwd, of the first of ``ids`` known to state.db."""
+    state = _open_state_ro()
+    if state is None:
+        return []
+    try:
+        for sid in ids:
+            row = state.execute("SELECT git_repo_root, cwd FROM sessions WHERE id = ?", (sid,)).fetchone()
+            if row:
+                return [f for f in row if f]
+    except sqlite3.Error:
+        return []
+    finally:
+        state.close()
+    return []
+
+
+def _display_dir(path: str, folders: list[str]) -> str:
+    parent = Path(path).parent
+    for folder in folders:
+        try:
+            rel = parent.relative_to(folder)
+        except ValueError:
+            continue
+        return "" if str(rel) == "." else str(rel)
+    try:
+        rel = parent.relative_to(Path.home())
+        return "~" if str(rel) == "." else f"~/{rel}"
+    except ValueError:
+        return str(parent)
+
+
+@router.get("/files/{session_id}")
+async def list_files(session_id: str) -> dict:
+    store = runtime.get_store()
+    rows = store.files_for(session_id)
+    root = store.file_root(session_id) or store.resolve(session_id)
+    folders = _session_folders(list(dict.fromkeys([session_id, root]))) if rows else []
+    files = [{**r, "name": Path(r["path"]).name, "dir": _display_dir(r["path"], folders),
+              "exists": os.path.exists(r["path"])} for r in rows]
+    return {"session_id": session_id, "files": files}
+
+
+@router.post("/files/{session_id}/open")
+async def open_file(session_id: str, body: dict = Body(default={})) -> dict:
+    path = body.get("path")
+    if not isinstance(path, str) or not path:
+        raise HTTPException(status_code=400, detail="path required")
+    if not runtime.get_store().has_file(session_id, path):  # exact match: only paths this session produced
+        raise HTTPException(status_code=404, detail="not a file of this session")
+    if not os.path.exists(path):
+        raise HTTPException(status_code=410, detail="file no longer exists")
+    try:
+        via = await run_in_threadpool(editor.open_in_vscode, path)
+    except OSError:
+        raise HTTPException(status_code=503, detail="editor launch failed") from None
+    return {"ok": True, "via": via}
