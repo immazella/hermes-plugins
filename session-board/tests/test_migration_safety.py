@@ -251,6 +251,20 @@ class LockContention(Base):
         self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 2)
         self.assertEqual(len(self.backups()), 1)
 
+    def test_session_files_table_heals_after_a_locked_open(self):
+        # an existing database from before session_files, opened while another process holds the write lock:
+        # the open stays fast, recording is skipped without raising, and the table appears on the next write
+        build_v1(self.path)
+        holder = self.hold_lock()
+        started = time.monotonic()
+        store, conn = self.open()
+        self.assertLess(time.monotonic() - started, 1.5)
+        self.assertFalse(store.record_file("s1", "/a.py", "created"))
+        self.assertEqual(store.files_for("s1"), [])
+        holder.rollback()
+        self.assertTrue(store.record_file("s1", "/a.py", "created"))
+        self.assertEqual([r["path"] for r in store.files_for("s1")], ["/a.py"])
+
 
 if __name__ == "__main__":
     unittest.main()

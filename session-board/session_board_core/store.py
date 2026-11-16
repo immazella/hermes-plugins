@@ -11,6 +11,7 @@ desktop UI. Old Turkish ids are accepted as input aliases (``ids``) and an older
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import threading
 import time
@@ -109,7 +110,17 @@ CREATE TABLE IF NOT EXISTS activity_log (
     grp TEXT, ms INTEGER, ok INTEGER, added INTEGER, removed INTEGER
 );
 CREATE INDEX IF NOT EXISTS activity_log_session ON activity_log (session_id, id);
+-- Files the agent produced in a session (write_file / patch / MEDIA:); root_id = card lineage root.
+CREATE TABLE IF NOT EXISTS session_files (
+    root_id TEXT NOT NULL, path TEXT NOT NULL, kind TEXT NOT NULL,
+    first_at REAL, last_at REAL, count INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY (root_id, path)
+);
+CREATE INDEX IF NOT EXISTS session_files_recent ON session_files (root_id, last_at);
 """
+FILE_KINDS = ("created", "edited", "media")
+_FILE_RANK = {"media": 1, "edited": 2, "created": 3}  # a kind never downgrades
+FILES_LIMIT = 500
 _MIGRATIONS = {  # table → {column: definition}; missing columns are added to older databases
     "cards": {"classify_nudges": "INTEGER NOT NULL DEFAULT 0", "activity": "TEXT", "plan": "TEXT"},
     "turns": {"files": "TEXT NOT NULL DEFAULT '[]'", "tool_count": "INTEGER NOT NULL DEFAULT 0",
@@ -146,7 +157,9 @@ class Store:
             self._maintain()  # v1 → v2 migration (backed up under the write lock) or cleanup; never waits long
 
     def _schema_missing(self) -> tuple[bool, bool]:
-        """(a table / column is missing, an index is missing) — read-only, needs no write lock."""
+        """(a required table / column is missing, an index or an optional table is missing) — read-only, needs no
+        write lock. Optional tables (``session_files``) are created like indexes: one try without waiting; their
+        readers/writers tolerate the table being absent and retry creating it on the next write."""
         names = {r[0] for r in self.conn.execute("SELECT name FROM sqlite_master WHERE type IN ('table', 'index')")}
         tables = ("cards", "turns", "aliases", "settings", "subagents", "activity_log")
         structural = any(t not in names for t in tables)
@@ -156,7 +169,8 @@ class Store:
                 if any(column not in columns for column in wanted):
                     structural = True
                     break
-        return structural, any(i not in names for i in ("subagents_root", "activity_log_session"))
+        optional = ("subagents_root", "activity_log_session", "session_files", "session_files_recent")
+        return structural, any(i not in names for i in optional)
 
     def _ensure_schema(self) -> None:
         structural, index = self._schema_missing()
@@ -178,7 +192,7 @@ class Store:
                 self.conn.rollback()
             if structural:
                 raise
-            migrate.log.info("session-board: database busy; missing indexes are created on a later open")
+            migrate.log.info("session-board: database busy; missing indexes/optional tables are created later")
         finally:
             migrate.set_busy_timeout(self.conn, previous)
 
@@ -545,6 +559,73 @@ class Store:
             self.conn.execute("DELETE FROM turns WHERE session_id = ?", (sid,))
             self.conn.commit()
         self.set_turn(sid, started_at=self.now())
+
+    # ── session files ─────────────────────────────────────────────────────────────────────────
+    def file_root(self, session_id: str) -> Optional[str]:
+        """Where a session's files are listed: a subagent's top-level root, else the existing card, else None."""
+        if not session_id:
+            return None
+        with self.lock:
+            sub = self._subagent_row(self.resolve(session_id)) or self._subagent_row(session_id)
+            if sub:
+                return sub["root_id"]
+            card = self.get(session_id)
+            return card["session_id"] if card else None
+
+    def _has_files_table(self) -> bool:
+        return self.conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_files'"
+                                 ).fetchone() is not None
+
+    def record_file(self, session_id: str, path: str, kind: str) -> bool:
+        if kind not in FILE_KINDS or not isinstance(path, str) or not os.path.isabs(path):
+            return False
+        with self.lock:
+            root = self.file_root(session_id)
+            if root is None:
+                return False
+            if not self._has_files_table():
+                self._ensure_schema()  # created late (the open found the database busy); one try, no waiting
+                if not self._has_files_table():
+                    return False
+            now = self.now()
+            try:
+                row = self.conn.execute("SELECT kind FROM session_files WHERE root_id = ? AND path = ?",
+                                        (root, path)).fetchone()
+                if row is None:
+                    self.conn.execute("INSERT INTO session_files (root_id, path, kind, first_at, last_at, count) "
+                                      "VALUES (?, ?, ?, ?, ?, 1)", (root, path, kind, now, now))
+                else:
+                    best = max(row[0], kind, key=lambda k: _FILE_RANK.get(k, 0))
+                    self.conn.execute("UPDATE session_files SET kind = ?, last_at = ?, count = count + 1 "
+                                      "WHERE root_id = ? AND path = ?", (best, now, root, path))
+                self.conn.commit()
+            except sqlite3.OperationalError:
+                if self.conn.in_transaction:
+                    self.conn.rollback()
+                return False
+        return True
+
+    def files_for(self, session_id: str, limit: int = FILES_LIMIT) -> list[dict]:
+        if not session_id:
+            return []
+        with self.lock:
+            if not self._has_files_table():
+                return []
+            root = self.file_root(session_id) or self.resolve(session_id)
+            rows = self.conn.execute(
+                "SELECT path, kind, first_at, last_at, count FROM session_files WHERE root_id = ? "
+                "ORDER BY last_at DESC, rowid DESC LIMIT ?", (root, int(limit))).fetchall()
+        return [dict(zip(("path", "kind", "first_at", "last_at", "count"), r)) for r in rows]
+
+    def has_file(self, session_id: str, path: str) -> bool:
+        if not session_id or not path:
+            return False
+        with self.lock:
+            if not self._has_files_table():
+                return False
+            root = self.file_root(session_id) or self.resolve(session_id)
+            return self.conn.execute("SELECT 1 FROM session_files WHERE root_id = ? AND path = ?",
+                                      (root, path)).fetchone() is not None
 
     # ── activity log ──────────────────────────────────────────────────────────────────────────
     def log_activity(self, session_id: str, entry: dict) -> int:
