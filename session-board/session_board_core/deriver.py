@@ -15,6 +15,7 @@ import threading
 from typing import Any, Optional
 
 from . import activity as act
+from . import files as sfiles
 from . import rules
 from .store import Store
 
@@ -60,6 +61,7 @@ class Deriver:
         self._fifo: dict[tuple[str, str], list[tuple[int, float]]] = {}  # calls without id: (session, tool) queue
         self._model: dict[str, dict] = {}                          # session → {kind, start} (thinking / reply)
         self._review: dict[str, float] = {}                        # session → background review start
+        self._pre_files: dict[Any, list] = {}                      # call id | (session, tool) → [(path, existed)]
         self._lock = threading.RLock()
 
     # ── helpers ───────────────────────────────────────────────────────────────────────────────
@@ -172,6 +174,32 @@ class Deriver:
             self._calls[call_id] = (row_id, now, sid)
         else:
             self._fifo.setdefault((sid, tool_name), []).append((row_id, now))
+
+    # ── session files (write_file / patch / MEDIA:) ──────────────────────────────────────────────
+    def _files_start(self, session_id: str, tool_name: str, args: Optional[dict], call_id: Optional[str]) -> None:
+        if tool_name not in sfiles.WRITE_TOOLS or not session_id:
+            return
+        pre = sfiles.pre_existing(tool_name, args or {})
+        self._pre_files.setdefault(call_id or (session_id, tool_name), []).append(pre)
+
+    def _files_end(self, session_id: str, tool_name: str, args: Optional[dict], parsed: dict,
+                   call_id: Optional[str]) -> None:
+        if tool_name not in sfiles.WRITE_TOOLS or not session_id:
+            return
+        key = call_id if call_id in self._pre_files else (session_id, tool_name)
+        queue = self._pre_files.get(key) or []
+        pre = queue.pop(0) if queue else None
+        if not queue:
+            self._pre_files.pop(key, None)
+        for path, created in sfiles.written_paths(tool_name, args or {}, parsed):
+            new = created or (pre is not None and pre[0] == path and not pre[1])
+            self.store.record_file(session_id, path, "created" if new else "edited")
+
+    def on_response(self, session_id: str, text: str) -> None:
+        """The assistant's final reply: every ``MEDIA:`` path is listed as a shared file."""
+        with self._lock:
+            for path in sfiles.media_paths(text):
+                self._display(self.store.record_file, session_id, path, "media")
 
     def _pop_call(self, sid: str, tool_name: str, call_id: Optional[str]) -> Optional[tuple[int, float]]:
         if call_id and call_id in self._calls:
@@ -374,6 +402,7 @@ class Deriver:
     def on_tool_start(self, session_id: str, tool_name: str, args: Optional[dict],
                       tool_call_id: Optional[str] = None) -> None:
         with self._lock:
+            self._display(self._files_start, session_id, tool_name, args, tool_call_id)
             if self.store.is_subagent(session_id):  # subagent: only its row's last action on the parent card changes
                 self.store.subagent_tool(session_id, act.label(self._describe(tool_name, args), "long"))
                 return
@@ -405,6 +434,9 @@ class Deriver:
                     tool_call_id: Optional[str] = None, duration_ms: Any = None) -> None:
         with self._lock:
             parsed = _parse_result(result)
+            failed_status = status not in (None, "", "ok", "success")
+            self._display(self._files_end, session_id, tool_name, args,
+                          {**parsed, "error": parsed.get("error") or status} if failed_status else parsed, tool_call_id)
             self._display(self._record_end, session_id, tool_name, args, parsed, tool_call_id, duration_ms, status)
             card = self._card(session_id)
             if card is None:

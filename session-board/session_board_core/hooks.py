@@ -140,6 +140,7 @@ def make_hooks(get_deriver: Callable[[], Deriver],
     def post_llm_call(d, kw):
         if foreign(kw):
             return
+        d.on_response(sid(kw), str(kw.get("assistant_response") or ""))
         d.on_turn_end(sid(kw))
 
     @safe

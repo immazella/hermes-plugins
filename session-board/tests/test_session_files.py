@@ -1,12 +1,16 @@
 """Session files: the per-session list of files the agent produced (write_file / patch / MEDIA:)."""
 
+import json
 import os
 import sqlite3
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from session_board_core import hooks  # noqa: E402
+from session_board_core.deriver import Deriver  # noqa: E402
 from session_board_core.store import _SCHEMA, Store  # noqa: E402
 
 
@@ -113,6 +117,106 @@ class StoreFiles(unittest.TestCase):
         store.ensure("s1")
         self.assertTrue(store.record_file("s1", "/a.py", "created"))
         self.assertIn("session_files", _SCHEMA)
+
+
+def tmpdir(case):
+    t = tempfile.TemporaryDirectory()
+    case.addCleanup(t.cleanup)
+    return os.path.realpath(t.name)
+
+
+def touch(path, text="x"):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as fh:
+        fh.write(text)
+
+
+class DeriverFiles(unittest.TestCase):
+    def setUp(self):
+        self.store, self.clock = make_store(self)
+        self.d = Deriver(self.store)
+        self.d.on_user_message("s1", model="claude")
+        self.dir = tmpdir(self)
+
+    def kinds(self, sid="s1"):
+        return {r["path"]: r["kind"] for r in self.store.files_for(sid)}
+
+    def write(self, path, result, args=None, call="c1", sid="s1", tool="write_file", create=True):
+        args = args if args is not None else {"path": path, "content": "x"}
+        self.d.on_tool_start(sid, tool, args, tool_call_id=call)
+        if create:
+            touch(path)
+        self.d.on_tool_end(sid, tool, args, json.dumps(result), tool_call_id=call)
+
+    def test_new_file_is_created(self):
+        p = os.path.join(self.dir, "new.py")
+        self.write(p, {"bytes_written": 1, "files_modified": [p], "resolved_path": p})
+        self.assertEqual(self.kinds(), {p: "created"})
+
+    def test_existing_file_is_edited(self):
+        p = os.path.join(self.dir, "old.py")
+        touch(p)
+        self.write(p, {"bytes_written": 1, "files_modified": [p], "resolved_path": p})
+        self.assertEqual(self.kinds(), {p: "edited"})
+
+    def test_patch_files_created_list(self):
+        a, b = os.path.join(self.dir, "a.py"), os.path.join(self.dir, "b.py")
+        touch(b)
+        self.write(a, {"success": True, "files_created": [a], "files_modified": [b]}, tool="patch",
+                   args={"mode": "patch", "patch": "*** Begin Patch"})
+        self.assertEqual(self.kinds(), {a: "created", b: "edited"})
+
+    def test_relative_write_uses_resolved_path_from_result(self):
+        p = os.path.join(self.dir, "out", "x.md")
+        self.write(p, {"bytes_written": 1, "resolved_path": p, "files_modified": [p]},
+                   args={"path": "out/x.md", "content": "x"})
+        self.assertEqual(list(self.kinds()), [p])
+
+    def test_failed_or_noop_write_not_recorded(self):
+        p = os.path.join(self.dir, "f.py")
+        for i, result in enumerate([{"error": "boom", "files_modified": [p]}, {"success": False, "files_modified": [p]},
+                                    {"success": True, "no_change": True, "files_modified": [p]}]):
+            self.write(p, result, call=f"c{i}", tool="patch", args={"path": p, "old_string": "a", "new_string": "b"},
+                       create=False)
+        self.assertEqual(self.kinds(), {})
+
+    def test_subagent_write_recorded_on_parent(self):
+        self.d.on_user_message("p1", model="claude")
+        self.store.subagent_started("c1", parent_id="p1")
+        p = os.path.join(self.dir, "sub.py")
+        self.write(p, {"bytes_written": 1, "files_modified": [p], "resolved_path": p}, sid="c1")
+        self.assertEqual(self.kinds("p1"), {p: "created"})
+
+    def test_media_lines(self):
+        a, b = os.path.join(self.dir, "a.png"), os.path.join(self.dir, "b.pdf")
+        touch(a)
+        touch(b)
+        self.d.on_response("s1", f"Here:\nMEDIA:{a}\nand MEDIA:{b}.")
+        self.assertEqual(self.kinds(), {a: "media", b: "media"})
+
+    def test_media_path_with_spaces(self):
+        p = os.path.join(self.dir, "Application Support", "r.html")
+        touch(p)
+        self.d.on_response("s1", f"Rapor hazır:\nMEDIA:{p}\n")
+        self.assertEqual(list(self.kinds()), [p])
+
+    def test_media_missing_relative_ignored(self):
+        self.d.on_response("s1", "MEDIA:relative/x.png and MEDIA:")
+        self.assertEqual(self.kinds(), {})
+
+
+class HookFiles(unittest.TestCase):
+    def test_post_llm_call_records_media(self):
+        store, _ = make_store(self)
+        d = Deriver(store)
+        h = hooks.make_hooks(lambda: d)
+        p = os.path.join(tmpdir(self), "r.png")
+        touch(p)
+        h["pre_llm_call"](session_id="s1", turn_id="u1", user_message="yap", model="m")
+        h["post_llm_call"](session_id="s1", turn_id="other", assistant_response=f"MEDIA:{p}", model="m")
+        self.assertEqual(store.files_for("s1"), [])  # background review fork: foreign turn
+        h["post_llm_call"](session_id="s1", turn_id="u1", assistant_response=f"MEDIA:{p}", model="m")
+        self.assertEqual([r["path"] for r in store.files_for("s1")], [p])
 
 
 if __name__ == "__main__":
