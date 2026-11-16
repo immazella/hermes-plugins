@@ -179,3 +179,7 @@ export const SegmentedControl = ({ options, value, onChange }) => jsx('div', {
   style: { display: 'inline-flex', border: '1px solid var(--ui-stroke-secondary)', borderRadius: 6, overflow: 'hidden' },
   children: options.map(o => jsx('button', { onClick: () => onChange(o.id), style: { fontSize: 12, padding: '3px 10px', border: 0, background: o.id === value ? 'var(--ui-bg-secondary)' : 'transparent', color: 'var(--ui-text-primary)' }, children: o.label }, o.id))
 })
+
+// Session files pane: right-panel pane area + nanostores-style atom reader (host.state atoms).
+export const PANES_AREA = 'panes'
+export const useValue = atom => atom?.get?.() ?? null

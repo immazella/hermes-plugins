@@ -21,6 +21,7 @@ Install: `hermes plugins install immazella/hermes-plugins/session-board --enable
 | **Hovering the badge.** Status lines and recent actions: in time order, coloured group name, target, line delta, duration, ✓/✗; test results as pills. Stays open when the pointer moves onto the panel, and scrolls. ![badge panel](docs/screenshots/badge-tooltip.png) | **Clicking the badge.** Stage and substate change from a single menu. A choice that breaks a rule is rejected. ![badge menu](docs/screenshots/badge-menu.png) |
 | **Risk swimlanes.** "Group by" gives work type / delegation / risk / project lanes. ![risk grouping](docs/screenshots/group-risk.png) | **Waiting on me.** Only cards awaiting approval, awaiting information, or not yet reviewed. ![waiting on me](docs/screenshots/waiting-on-me.png) |
 | **Subagents.** A `Subagents 2/4 · ⟳1 · ✗1` summary, status, goal and duration per row. Nested subagents are indented. ![subagents](docs/screenshots/subagents.png) | **Settings** (Settings → Plugins → Session Board). WIP limit, staleness threshold, tool lists, test patterns, default grouping, badge text, language. ![settings](docs/screenshots/settings.png) |
+| **Session files** (right panel, next to Files). Files the open session wrote, edited or shared (`MEDIA:`), newest first; a click opens the file in VS Code. ![session files](docs/screenshots/session-files.png) | |
 
 ## What it does
 
@@ -263,6 +264,20 @@ Subagent sessions (`parent_session_id` set and no alias) do not open cards.
 Rule rejection messages are stable English source texts returned as `detail` / `error` (e.g. `delegation 'autonomous'
 is not allowed while risk is 'high'`); the desktop shows them in the active language.
 
+### Session files
+
+A **Session files** tab sits in the desktop's right panel, stacked next to the built-in Files tab. It lists the files
+the focused session produced, newest first: name, folder (relative to the session's project, else `~/…`), time and
+**new** / **edited** / **shared**. Clicking a row opens the file in VS Code; a file that no longer exists is dimmed and
+cannot be clicked.
+
+- Sources: successful `write_file` / `patch` calls (absolute paths from the tool result; **new** when the file did not
+  exist before the call or the result lists it under `files_created`) and `MEDIA:` paths in the assistant's final
+  reply. Subagent writes go to the parent card; compacted sessions share one list. Terminal-created files are not
+  tracked, and sessions from before this feature have no list (no backfill).
+- Opening: the backend runs `code <path>` (looked up on PATH, then `/opt/homebrew/bin`, `/usr/local/bin` and the VS Code
+  app bundle; otherwise `open -a "Visual Studio Code"`), only for a path recorded for that session.
+
 ## REST
 
 | Method | Path | Body |
@@ -271,6 +286,8 @@ is not allowed while risk is 'high'`); the desktop shows them in the active lang
 | POST | `/cards/{id}/stage` | `{stage}`; 409 `{detail}` on a rule violation |
 | POST | `/cards/{id}/substate` | `{substate}` |
 | POST | `/cards/{id}/labels` | `{delegation?, risk?, verification?, work_type?}` (`null` clears) |
+| GET | `/files/{id}` | → `{session_id, files: [{path, name, dir, kind (created/edited/media), first_at, last_at, count, exists}]}`, newest first (≤500) |
+| POST | `/files/{id}/open` | `{path}` → `{ok, via: code/open}`; 400 no path, 404 not a file of this session, 410 file gone, 503 launch failed |
 | GET/PUT | `/settings` | `{settings, system_language}`; PUT takes a partial settings object; 422 on an invalid value |
 
 Settings keys: `wip_limit_review`, `stale_minutes`, `read_tools`, `write_tools`, `test_patterns`,

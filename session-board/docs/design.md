@@ -55,5 +55,12 @@ Source: the user's specification (session = unit; badge + Kanban page) + the dec
 - Archived sessions: `session.list` already excludes them; with "Show archived" on, archived sessions that have a
   card come from `state.db` (read-only, metadata only).
 
+## Session files tab (2026-11-16)
+Spec: `docs/superpowers/specs/2026-11-16-session-files-design.md`. `session_files` table (root_id, path, kind,
+first/last_at, count; kind never downgrades created > edited > media), filled by the write/patch hooks and `MEDIA:` in
+`post_llm_call`; created as an optional table (like indexes) so an old DB opened under a held write lock still opens.
+REST `GET /files/{id}`, `POST /files/{id}/open` (exact-match whitelist → VS Code). Desktop: `panes` contribution
+`files`, right placement, center-docked into the Files zone, following `host.state.focusedStoredSessionId`.
+
 ## Out of scope
 - Copying session content; changing core files; integration with the built-in Kanban.
