@@ -771,17 +771,22 @@ class Store:
         return cur.rowcount > 0
 
     def processes_all(self, now: float, keep_s: float = 86400, limit: int = 200) -> list[dict]:
-        """Every session's running processes plus those that ended within ``keep_s`` seconds of ``now``, newest start
-        first; each row also carries ``root_id``, ``description`` and ``project`` (None on an older table)."""
+        """Every session's running processes plus those that ended within ``keep_s`` seconds of ``now``; running rows
+        first (before ``limit``, so newer finished rows cannot push one out), then newest start. A running row without
+        ``pid_start`` (never verifiable, may never be marked ended) is listed only within ``keep_s`` of its start.
+        Each row also carries ``root_id``, ``description`` and ``project`` (None on an older table)."""
         with self.lock:
             if not self._has_processes_table():
                 return []
             extra = self._proc_extra_columns()
             select = ["root_id", *_PROC_COLUMNS, *(c if c in extra else f"NULL AS {c}" for c in _PROC_EXTRA)]
+            since = float(now) - float(keep_s)
             rows = self.conn.execute(
                 f"SELECT {', '.join(select)} FROM session_processes "
-                "WHERE state = 'running' OR (ended_at IS NOT NULL AND ended_at >= ?) "
-                "ORDER BY started_at DESC, rowid DESC LIMIT ?", (float(now) - float(keep_s), int(limit))).fetchall()
+                "WHERE (state = 'running' AND (pid_start IS NOT NULL OR started_at >= ?)) "
+                "OR (ended_at IS NOT NULL AND ended_at >= ?) "
+                "ORDER BY (state = 'running') DESC, started_at DESC, rowid DESC LIMIT ?",
+                (since, since, int(limit))).fetchall()
         keys = ("root_id", *_PROC_COLUMNS, *_PROC_EXTRA)
         return [dict(zip(keys, r)) for r in rows]
 

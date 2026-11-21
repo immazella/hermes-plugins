@@ -1404,6 +1404,19 @@ test('current-session tag only on the focused session rows; untitled session sho
   assert.ok(html.includes('abcdef'), 'short id fallback')
 })
 
+test('a failed refetch (e.g. gateway restart) keeps the cached rows with a muted error note', async () => {
+  plugin.register(fakeCtx())
+  mock.queryClient.setQueryData(SETTINGS_KEY, SETTINGS_TR)
+  mock.queryClient.setQueryData(PROCS_KEY, PROCS)
+  await mock.queryClient.fetchQuery({ queryKey: PROCS_KEY, queryFn: () => { throw new Error('gateway down') }, staleTime: 0 }).catch(() => {})
+  assert.equal(mock.queryClient.getQueryState(PROCS_KEY).status, 'error', 'query is in error')
+  assert.ok(mock.queryClient.getQueryData(PROCS_KEY), 'cached data kept')
+  const html = procsPane({ sessionId: 'r1' })
+  assert.ok(html.includes('İş Başvuru Asistanı web arayüzü') && html.includes('instaLLM API sunucusu'), 'rows still rendered')
+  assert.ok(html.includes('Tüm sohbetler'), 'header still rendered')
+  assert.ok(html.includes('gateway down'), 'muted error note shown')
+})
+
 test('filter "Bu sohbet" hides other sessions; an empty group is omitted', () => {
   plugin.register(fakeCtx())
   mock.queryClient.setQueryData(SETTINGS_KEY, SETTINGS_TR)

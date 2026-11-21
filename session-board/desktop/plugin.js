@@ -1943,8 +1943,10 @@ export function ProcessesPane({ sessionId, initialFilter = 'all' } = {}) {
   }, [])
   const mine = filter === 'mine' && !!sid
   const note = (text, extra = {}) => h('div', { style: { padding: '10px 12px', fontSize: 12.5, ...procMuted, ...extra } }, text)
-  if (q.isError) return withLang(lang, note(extractError(q.error, lang)))
+  // A failed refetch (e.g. gateway restart) keeps the cached list; the error replaces it only when nothing is cached.
+  if (q.isError && !q.data) return withLang(lang, note(extractError(q.error, lang)))
   if (!q.data) return withLang(lang, note(t(lang, 'loading')))
+  const staleNote = q.isError ? note(extractError(q.error, lang), { fontSize: 11, padding: '0 12px 4px' }) : null
   const all = q.data.processes || []
   const runningAll = Number.isFinite(q.data.running) ? q.data.running : all.filter(p => p.state === 'running').length
   const rows = mine ? all.filter(isMine) : all
@@ -1976,7 +1978,7 @@ export function ProcessesPane({ sessionId, initialFilter = 'all' } = {}) {
       done.length ? group(t(lang, 'procsGroupDone')) : null, ...done.map(row),
       note(t(lang, 'procsFooter'), { fontSize: 11, padding: '8px 12px' }))
   }
-  return withLang(lang, h('div', { style: { height: '100%', overflowY: 'auto' } }, header, body))
+  return withLang(lang, h('div', { style: { height: '100%', overflowY: 'auto' } }, header, staleNote, body))
 }
 
 export default {

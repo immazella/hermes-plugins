@@ -594,7 +594,7 @@ class StoreAll(unittest.TestCase):
         raw.execute("DROP TABLE session_processes")
         raw.executescript(_OLD_PROCESSES)
         raw.execute("INSERT INTO session_processes (root_id, proc_id, pid, command, started_at, state) "
-                    "VALUES ('s1', 'proc_old', 5, 'uvicorn a', 10.0, 'running')")
+                    "VALUES ('s1', 'proc_old', 5, 'uvicorn a', 90000.0, 'running')")
         raw.commit()
         raw.close()
 
@@ -671,11 +671,40 @@ class StoreAll(unittest.TestCase):
         clock.t = now - 1800
         store.record_process("s2", proc("proc_new"), "t")
         rows = store.processes_all(now)
-        self.assertEqual([r["proc_id"] for r in rows], ["proc_new", "proc_ended_recent", "proc_running_old"])
+        self.assertEqual([r["proc_id"] for r in rows], ["proc_new", "proc_running_old", "proc_ended_recent"])
         self.assertEqual([r["root_id"] for r in rows], ["s2", "s1", "s1"])
         self.assertEqual(len(store.processes_all(now, limit=1)), 1)
         self.assertEqual([r["proc_id"] for r in store.processes_all(now, keep_s=60)],
                          ["proc_new", "proc_running_old"])
+
+    def test_old_running_row_survives_limit(self):
+        """Running rows are ordered first before LIMIT, so newer finished rows cannot push one out."""
+        store, clock = make_store(self)
+        store.ensure("s1")
+        clock.t = 1000.0
+        store.record_process("s1", proc("proc_running_old"), "t")
+        for i in range(201):
+            clock.t = 2000.0 + i
+            store.record_process("s1", proc(f"proc_done_{i}"), "t")
+            store.update_process(f"proc_done_{i}", "exited", 0)
+        now = clock.t + 10
+        ids = [r["proc_id"] for r in store.processes_all(now, limit=3)]
+        self.assertEqual(ids[0], "proc_running_old")
+        self.assertEqual(len(ids), 3)
+        self.assertIn("proc_running_old", [r["proc_id"] for r in store.processes_all(now)])
+
+    def test_running_without_pid_start_expires_after_keep(self):
+        """A running row nobody can verify (no pid_start) is listed only within keep_s of its start."""
+        store, clock = make_store(self)
+        store.ensure("s1")
+        clock.t = 1000.0
+        store.record_process("s1", proc("proc_unverified"), None)
+        store.record_process("s1", proc("proc_verified"), "t")
+        now = 1000.0 + 25 * 3600
+        ids = [r["proc_id"] for r in store.processes_all(now)]
+        self.assertNotIn("proc_unverified", ids)
+        self.assertIn("proc_verified", ids)
+        self.assertIn("proc_unverified", [r["proc_id"] for r in store.processes_all(1000.0 + 3600)])
 
 
 class NoteTool(unittest.TestCase):
