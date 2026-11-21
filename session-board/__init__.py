@@ -16,8 +16,11 @@ _GUIDANCE = (
     "acceptance criteria with session_define(acceptance_criteria, context_refs). If unsure, pick risk 'high'; "
     "delegation can never be 'autonomous' while risk is 'high'. When waiting for info call "
     "session_set_substate('awaiting-info'). For work with 3+ steps use todo_list and keep step statuses current "
-    "(the plan bar reads it). Details: skill_view('session-board:session-board')."
+    "(the plan bar reads it). Details: skill_view('session-board:session-board'). After starting a background "
+    "process (terminal background=true), call session_process_note(proc_id, description) with a ≤80-char "
+    "description of what it is for."
 )
+_GUIDANCE_MAX_CHARS = 800
 
 
 def _tool_handler(fn):
@@ -38,4 +41,5 @@ def register(ctx):
     if skill.is_file():
         ctx.register_skill("session-board", skill, description="Classify the session, write criteria, update the substate.")
     if hasattr(ctx, "register_system_prompt_section"):
-        ctx.register_system_prompt_section("session-board.guidance", _GUIDANCE, position="after_memory", max_chars=600)
+        ctx.register_system_prompt_section("session-board.guidance", _GUIDANCE, position="after_memory",
+                                         max_chars=_GUIDANCE_MAX_CHARS)

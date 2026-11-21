@@ -12,7 +12,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from session_board_core import hooks, procs  # noqa: E402
+from session_board_core import hooks, procs, tools  # noqa: E402
 from session_board_core.deriver import Deriver  # noqa: E402
 from session_board_core.store import _SCHEMA, Store  # noqa: E402
 
@@ -53,6 +53,19 @@ class Helpers(unittest.TestCase):
                                        {"status": "already_exited", "exit_code": 3}), ("proc_a", "exited", 3))
         self.assertEqual(procs.managed("process", {"action": "kill", "session_id": "proc_a"},
                                        {"status": "already_exited"}), ("proc_a", "exited", None))
+
+    def test_leading_cd_absolute_quoted_and_home(self):
+        self.assertEqual(procs.leading_cd("cd /w/demo && uvicorn app"), "/w/demo")
+        self.assertEqual(procs.leading_cd("  cd '/w/my app'; npm run dev"), "/w/my app")
+        self.assertEqual(procs.leading_cd('cd "/w/x y" && python -m http.server'), "/w/x y")
+        self.assertEqual(procs.leading_cd("cd ~/proj && make"), os.path.expanduser("~/proj"))
+        self.assertEqual(procs.leading_cd("cd ~ && make"), os.path.expanduser("~"))
+        self.assertEqual(procs.leading_cd("cd /w/demo\nuvicorn app"), "/w/demo")
+
+    def test_leading_cd_ignores_relative_missing_or_later_cd(self):
+        for command in ("cd rel && x", "cd ./a && x", "cd $HOME/a && x", "cd && x", "cd - && x", "uvicorn app",
+                        "ls && cd /w && x", "cd /a /b && x", "cd '/unterminated && x", "", None, 42):
+            self.assertIsNone(procs.leading_cd(command), command)
 
     def test_managed_ignores_errors_and_other_tools(self):
         self.assertIsNone(procs.managed("process", {"action": "kill", "session_id": "proc_a"}, {"error": "no such"}))
@@ -390,6 +403,21 @@ class DeriverProcesses(unittest.TestCase):
         self.assertEqual((row["command"], row["state"], row["pid_start"]), ("npm run dev", "running",
                                                                              procs.pid_start(p.pid)))
 
+    def test_cwd_and_project_from_leading_cd_when_no_workdir(self):
+        with mock.patch.object(procs, "project_of", return_value="demo") as project_of:
+            self.d.on_tool_end("s1", "terminal", {"command": "cd /w/demo && uvicorn app", "background": True},
+                               json.dumps({"session_id": "proc_cd", "pid": 1}))
+        project_of.assert_called_once_with("/w/demo")
+        row = self.store.processes_all(self.clock.t)[0]
+        self.assertEqual((row["cwd"], row["project"]), ("/w/demo", "demo"))
+
+    def test_workdir_wins_over_leading_cd(self):
+        with mock.patch.object(procs, "project_of", return_value="w") as project_of:
+            self.d.on_tool_end("s1", "terminal", {"command": "cd /other && x", "background": True, "workdir": "/w"},
+                               json.dumps({"session_id": "proc_wd", "pid": 1}))
+        project_of.assert_called_once_with("/w")
+        self.assertEqual(self.store.processes_all(self.clock.t)[0]["cwd"], "/w")
+
     def test_project_recorded_from_cwd(self):
         with mock.patch.object(procs, "project_of", return_value="demo") as project_of:
             self.d.on_tool_end("s1", "terminal", {"command": "sleep 1", "background": True, "workdir": "/w/demo"},
@@ -640,6 +668,55 @@ class StoreAll(unittest.TestCase):
         self.assertEqual(len(store.processes_all(now, limit=1)), 1)
         self.assertEqual([r["proc_id"] for r in store.processes_all(now, keep_s=60)],
                          ["proc_new", "proc_running_old"])
+
+
+class NoteTool(unittest.TestCase):
+    def setUp(self):
+        self.store, self.clock = make_store(self)
+        self.store.ensure("s1")
+        self.store.ensure("s2")
+        self.store.record_process("s1", proc("proc_a"), "t")
+        self.call = lambda args, sid="s1": json.loads(tools.session_process_note(self.store, args, session_id=sid))
+
+    def description(self, proc_id="proc_a"):
+        return {r["proc_id"]: r["description"] for r in self.store.processes_all(0)}[proc_id]
+
+    def test_writes_for_own_session(self):
+        out = self.call({"proc_id": "proc_a", "description": "  İş Başvuru Asistanı\nweb arayüzü  "})
+        self.assertEqual(out, {"ok": True, "proc_id": "proc_a", "description": "İş Başvuru Asistanı web arayüzü"})
+        self.assertEqual(self.description(), "İş Başvuru Asistanı web arayüzü")
+
+    def test_long_description_trimmed_to_limit(self):
+        out = self.call({"proc_id": "proc_a", "description": "x" * 200})
+        self.assertTrue(out["ok"])
+        self.assertEqual(len(out["description"]), 80)
+        self.assertEqual(out["description"], self.description())
+
+    def test_foreign_or_missing_proc_refused(self):
+        out = self.call({"proc_id": "proc_a", "description": "hijack"}, sid="s2")
+        self.assertFalse(out["ok"])
+        self.assertIn("proc_a", out["error"])
+        self.assertIsNone(self.description())
+        self.assertFalse(self.call({"proc_id": "proc_missing", "description": "x"})["ok"])
+
+    def test_empty_or_missing_args_refused(self):
+        for args in ({"proc_id": "proc_a", "description": "   "}, {"proc_id": "proc_a"}, {"description": "x"},
+                     {"proc_id": "  ", "description": "x"}, {}):
+            out = self.call(args)
+            self.assertFalse(out["ok"], args)
+            self.assertTrue(out["error"])
+        self.assertIsNone(self.description())
+        self.assertFalse(self.call({"proc_id": "proc_a", "description": "x"}, sid=None)["ok"])
+
+    def test_schema(self):
+        schema = tools.SCHEMAS["session_process_note"]
+        self.assertIs(tools.HANDLERS["session_process_note"], tools.session_process_note)
+        self.assertEqual(schema["name"], "session_process_note")
+        self.assertEqual(schema["parameters"]["required"], ["proc_id", "description"])
+        props = schema["parameters"]["properties"]
+        self.assertEqual((props["proc_id"]["type"], props["description"]["type"]), ("string", "string"))
+        self.assertEqual(props["description"]["description"],
+                         "≤80 chars: what the process is for, e.g. 'İş Başvuru Asistanı web arayüzü'")
 
 
 if __name__ == "__main__":

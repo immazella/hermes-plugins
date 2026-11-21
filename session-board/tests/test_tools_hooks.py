@@ -86,7 +86,7 @@ class Tools(unittest.TestCase):
 
     def test_schemas_name_the_tools(self):
         self.assertEqual({s["name"] for s in tools.SCHEMAS.values()},
-                         {"session_set_substate", "session_classify", "session_define"})
+                         {"session_set_substate", "session_classify", "session_define", "session_process_note"})
 
 
 class HookAdapters(unittest.TestCase):

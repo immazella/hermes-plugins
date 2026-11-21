@@ -229,6 +229,23 @@ def project_of(cwd: Optional[str]) -> str:
     return os.path.basename(path.rstrip("/\\"))
 
 
+def leading_cd(command) -> Optional[str]:
+    """The directory of a leading ``cd <dir>`` (``cd /w/app && uvicorn …``) when it is absolute or ``~``-based,
+    else None — agents often launch as ``cd <dir> && …`` without ``workdir``. Relative paths, ``$VAR`` paths and
+    ``cd`` later in the command are ignored; never raises."""
+    if not isinstance(command, str):
+        return None
+    first = re.split(r"&&|\|\||;|\n|\|", command, maxsplit=1)[0]
+    try:
+        words = shlex.split(first)
+    except ValueError:
+        return None
+    if len(words) != 2 or words[0] != "cd":
+        return None
+    path = os.path.expanduser(words[1]) if words[1].startswith("~") else words[1]
+    return path if os.path.isabs(path) else None
+
+
 def _words(command: str) -> list:
     """The words of the command that does the work: setup segments (``cd … &&``, ``unset …;``) and prefixes
     (``exec``, ``env VAR=…``, ``VAR=…``) are skipped; a word's directory (``.venv/bin/``) is dropped."""

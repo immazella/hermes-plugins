@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 from typing import Optional
 
-from . import rules
+from . import procs, rules
 from .store import Store
 
 
@@ -59,6 +59,21 @@ def session_define(store: Store, args: dict, session_id: Optional[str] = None) -
         refs = [refs]
     refs = [str(r) for r in refs if str(r).strip()]
     return _ok(store.define(session_id, criteria, refs))
+
+
+def session_process_note(store: Store, args: dict, session_id: Optional[str] = None) -> str:
+    if not session_id:
+        return _err("no session id")
+    args = args or {}
+    proc_id = str(args.get("proc_id") or "").strip()
+    if not proc_id:
+        return _err("missing proc_id")
+    description = procs.one_line(args.get("description"))
+    if not description:
+        return _err("description must not be empty")
+    if not store.set_description(session_id, proc_id, description):
+        return _err(f"no background process {proc_id} in this session")
+    return json.dumps({"ok": True, "proc_id": proc_id, "description": description}, ensure_ascii=False)
 
 
 _SUBSTATE_HELP = (
@@ -113,10 +128,25 @@ SCHEMAS = {
             "required": ["acceptance_criteria", "context_refs"],
         },
     },
+    "session_process_note": {
+        "name": "session_process_note",
+        "description": ("Give a background process this session started (terminal background=true) a one-line "
+                        "description; it is shown in session-board's Background tab."),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "proc_id": {"type": "string", "description": "The process id the terminal result returned (proc_…)."},
+                "description": {"type": "string",
+                                "description": "≤80 chars: what the process is for, e.g. 'İş Başvuru Asistanı web arayüzü'"},
+            },
+            "required": ["proc_id", "description"],
+        },
+    },
 }
 
 HANDLERS = {
     "session_set_substate": session_set_substate,
     "session_classify": session_classify,
     "session_define": session_define,
+    "session_process_note": session_process_note,
 }

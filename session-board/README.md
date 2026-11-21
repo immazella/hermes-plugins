@@ -177,6 +177,7 @@ development checkout and it reloads on every save.
 | `session_classify` | `delegation`, `risk`, `verification`, `work_type?` (values in [Labels](#labels)) | When starting new work, before the first reply. `high` + `autonomous` is rejected. |
 | `session_define` | `acceptance_criteria`, `context_refs[]` | Right after classifying; verifiable acceptance criteria. The card goes `idea → defined`. |
 | `session_set_substate` | `substate`, `note?` | States the hooks cannot see: waiting for information/access, ready for review, etc. `approved` cannot be set. |
+| `session_process_note` | `proc_id`, `description` | After starting a background process: a ≤80-char line saying what it is for (Background tab). Only this session's processes. |
 
 `skills/session-board/SKILL.md` teaches the agent this flow. A one-paragraph rule is added to the system prompt
 (cache friendly, constant for the whole session).

@@ -202,6 +202,8 @@ class Deriver:
             return
         proc = procs.started(tool_name, args or {}, parsed)
         if proc:
+            if not proc["cwd"]:  # no workdir: a leading `cd <dir> &&` names the working directory
+                proc["cwd"] = procs.leading_cd(proc["command"])
             proc["project"] = procs.project_of(proc["cwd"])  # one git call (≤ 2 s); folder name on any failure
             self.store.record_process(session_id, proc, procs.record_start(proc["pid"]))
             return

@@ -36,6 +36,7 @@ class FakeCtx:
 
     def register_system_prompt_section(self, section_id, content, position="after_memory", max_chars=4000):
         self.sections[section_id] = content
+        self.max_chars = max_chars
 
 
 class Register(unittest.TestCase):
@@ -49,7 +50,8 @@ class Register(unittest.TestCase):
         self.pkg.register(self.ctx)
 
     def test_tools_registered_with_schemas(self):
-        self.assertEqual(set(self.ctx.tools), {"session_set_substate", "session_classify", "session_define"})
+        self.assertEqual(set(self.ctx.tools), {"session_set_substate", "session_classify", "session_define",
+                                                "session_process_note"})
         toolset, schema, _ = self.ctx.tools["session_classify"]
         self.assertEqual(toolset, "session_board")
         self.assertEqual(schema["name"], "session_classify")
@@ -73,7 +75,9 @@ class Register(unittest.TestCase):
         self.assertIn("session_classify", text)
         self.assertIn("session_define", text)
         self.assertIn("first reply", text.lower())
-        self.assertLessEqual(len(text), 600)
+        self.assertLessEqual(len(text), self.ctx.max_chars)
+        self.assertIn("After starting a background process (terminal background=true), call "
+                      "session_process_note(proc_id, description) with a ≤80-char description of what it is for.", text)
         self.assertIn("todo_list", text)
         for new in ("'high'", "'autonomous'", "'awaiting-info'"):
             self.assertIn(new, text)
