@@ -117,10 +117,20 @@ CREATE TABLE IF NOT EXISTS session_files (
     PRIMARY KEY (root_id, path)
 );
 CREATE INDEX IF NOT EXISTS session_files_recent ON session_files (root_id, last_at);
+-- Background processes the agent started (terminal background=true); root_id = card lineage root.
+CREATE TABLE IF NOT EXISTS session_processes (
+    root_id TEXT, proc_id TEXT, pid INTEGER, pid_start TEXT, command TEXT, cwd TEXT,
+    started_at REAL, ended_at REAL, exit_code INTEGER, state TEXT NOT NULL DEFAULT 'running',
+    PRIMARY KEY (root_id, proc_id)
+);
+CREATE INDEX IF NOT EXISTS session_processes_recent ON session_processes (root_id, started_at);
 """
 FILE_KINDS = ("created", "edited", "media")
 _FILE_RANK = {"media": 1, "edited": 2, "created": 3}  # a kind never downgrades
 FILES_LIMIT = 500
+PROC_STATES = ("running", "exited", "stopped")
+PROCESSES_LIMIT = 100
+_PROC_COLUMNS = ("proc_id", "pid", "pid_start", "command", "cwd", "started_at", "ended_at", "exit_code", "state")
 _MIGRATIONS = {  # table → {column: definition}; missing columns are added to older databases
     "cards": {"classify_nudges": "INTEGER NOT NULL DEFAULT 0", "activity": "TEXT", "plan": "TEXT"},
     "turns": {"files": "TEXT NOT NULL DEFAULT '[]'", "tool_count": "INTEGER NOT NULL DEFAULT 0",
@@ -158,7 +168,7 @@ class Store:
 
     def _schema_missing(self) -> tuple[bool, bool]:
         """(a required table / column is missing, an index or an optional table is missing) — read-only, needs no
-        write lock. Optional tables (``session_files``) are created like indexes: one try without waiting; their
+        write lock. Optional tables (``session_files``, ``session_processes``) are created like indexes: one try without waiting; their
         readers/writers tolerate the table being absent and retry creating it on the next write."""
         names = {r[0] for r in self.conn.execute("SELECT name FROM sqlite_master WHERE type IN ('table', 'index')")}
         tables = ("cards", "turns", "aliases", "settings", "subagents", "activity_log")
@@ -169,7 +179,8 @@ class Store:
                 if any(column not in columns for column in wanted):
                     structural = True
                     break
-        optional = ("subagents_root", "activity_log_session", "session_files", "session_files_recent")
+        optional = ("subagents_root", "activity_log_session", "session_files", "session_files_recent",
+                    "session_processes", "session_processes_recent")
         return structural, any(i not in names for i in optional)
 
     def _ensure_schema(self) -> None:
@@ -626,6 +637,82 @@ class Store:
             root = self.file_root(session_id) or self.resolve(session_id)
             return self.conn.execute("SELECT 1 FROM session_files WHERE root_id = ? AND path = ?",
                                       (root, path)).fetchone() is not None
+
+    # ── session processes ─────────────────────────────────────────────────────────────────────
+    def _has_processes_table(self) -> bool:
+        return self.conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_processes'"
+                                 ).fetchone() is not None
+
+    def record_process(self, session_id: str, proc: dict, pid_start: Optional[str]) -> bool:
+        """Upsert a background process under the session's root (``file_root``); no card → False."""
+        if not isinstance(proc, dict) or not proc.get("proc_id"):
+            return False
+        with self.lock:
+            root = self.file_root(session_id)
+            if root is None:
+                return False
+            if not self._has_processes_table():
+                self._ensure_schema()  # created late (the open found the database busy); one try, no waiting
+                if not self._has_processes_table():
+                    return False
+            try:
+                self.conn.execute(
+                    "INSERT OR REPLACE INTO session_processes (root_id, proc_id, pid, pid_start, command, cwd, "
+                    "started_at, ended_at, exit_code, state) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, 'running')",
+                    (root, proc["proc_id"], proc.get("pid"), pid_start, proc.get("command"), proc.get("cwd"),
+                     self.now()))
+                self.conn.commit()
+            except sqlite3.OperationalError:
+                if self.conn.in_transaction:
+                    self.conn.rollback()
+                return False
+        return True
+
+    def update_process(self, proc_id: str, state: str, exit_code: Optional[int] = None) -> bool:
+        """Set a process's state (any root). A non-running state stamps ``ended_at``; ``stopped`` is never
+        downgraded to ``exited`` (the exit that follows a stop keeps the stop)."""
+        if not proc_id or state not in PROC_STATES:
+            return False
+        with self.lock:
+            if not self._has_processes_table():
+                self._ensure_schema()
+                if not self._has_processes_table():
+                    return False
+            ended = None if state == "running" else self.now()
+            try:
+                cur = self.conn.execute(
+                    "UPDATE session_processes SET state = ?, exit_code = ?, ended_at = ? "
+                    "WHERE proc_id = ? AND NOT (state = 'stopped' AND ? = 'exited')",
+                    (state, exit_code, ended, proc_id, state))
+                self.conn.commit()
+            except sqlite3.OperationalError:
+                if self.conn.in_transaction:
+                    self.conn.rollback()
+                return False
+        return cur.rowcount > 0
+
+    def processes_for(self, session_id: str, limit: int = PROCESSES_LIMIT) -> list[dict]:
+        if not session_id:
+            return []
+        with self.lock:
+            if not self._has_processes_table():
+                return []
+            root = self.file_root(session_id) or self.resolve(session_id)
+            rows = self.conn.execute(
+                f"SELECT {', '.join(_PROC_COLUMNS)} FROM session_processes WHERE root_id = ? "
+                "ORDER BY started_at DESC, rowid DESC LIMIT ?", (root, int(limit))).fetchall()
+        return [dict(zip(_PROC_COLUMNS, r)) for r in rows]
+
+    def process(self, session_id: str, proc_id: str) -> Optional[dict]:
+        if not session_id or not proc_id:
+            return None
+        with self.lock:
+            if not self._has_processes_table():
+                return None
+            root = self.file_root(session_id) or self.resolve(session_id)
+            row = self.conn.execute(f"SELECT {', '.join(_PROC_COLUMNS)} FROM session_processes "
+                                    "WHERE root_id = ? AND proc_id = ?", (root, proc_id)).fetchone()
+        return dict(zip(_PROC_COLUMNS, row)) if row else None
 
     # ── activity log ──────────────────────────────────────────────────────────────────────────
     def log_activity(self, session_id: str, entry: dict) -> int:

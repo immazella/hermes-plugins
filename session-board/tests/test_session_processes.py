@@ -2,6 +2,7 @@
 
 import os
 import re
+import sqlite3
 import subprocess
 import sys
 import time
@@ -11,6 +12,7 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from session_board_core import procs  # noqa: E402
+from session_board_core.store import _SCHEMA, Store  # noqa: E402
 
 
 class Helpers(unittest.TestCase):
@@ -155,6 +157,119 @@ class Helpers(unittest.TestCase):
     def test_listening_ports_on_timeout(self):
         with mock.patch("subprocess.run", side_effect=subprocess.TimeoutExpired("lsof", 2)):
             self.assertEqual(procs.listening_ports(os.getpid()), [])
+
+
+class Clock:
+    def __init__(self, t=1000.0):
+        self.t = t
+
+    def __call__(self):
+        return self.t
+
+
+def make_store(case):
+    clock = Clock()
+    conn = sqlite3.connect(":memory:", check_same_thread=False)
+    case.addCleanup(conn.close)
+    return Store(conn, now=clock), clock
+
+
+def proc(proc_id, pid=100, command="uvicorn app", cwd="/p"):
+    return {"proc_id": proc_id, "pid": pid, "command": command, "cwd": cwd}
+
+
+class StoreProcesses(unittest.TestCase):
+    def test_no_card_is_ignored(self):
+        store, _ = make_store(self)
+        self.assertFalse(store.record_process("ghost", proc("proc_a"), "t0"))
+        self.assertEqual(store.processes_for("ghost"), [])
+
+    def test_record_list_newest_first(self):
+        store, clock = make_store(self)
+        store.ensure("s1")
+        clock.t = 1.0
+        self.assertTrue(store.record_process("s1", proc("proc_a", pid=11), "start-a"))
+        clock.t = 2.0
+        self.assertTrue(store.record_process("s1", proc("proc_b", pid=22, command="npm run dev", cwd=None), None))
+        rows = store.processes_for("s1")
+        self.assertEqual([r["proc_id"] for r in rows], ["proc_b", "proc_a"])
+        self.assertEqual(rows[1], {"proc_id": "proc_a", "pid": 11, "pid_start": "start-a", "command": "uvicorn app",
+                                   "cwd": "/p", "started_at": 1.0, "ended_at": None, "exit_code": None,
+                                   "state": "running"})
+        self.assertIsNone(rows[0]["pid_start"])
+        self.assertIsNone(rows[0]["cwd"])
+        self.assertEqual(len(store.processes_for("s1", limit=1)), 1)
+
+    def test_record_is_upsert(self):
+        store, clock = make_store(self)
+        store.ensure("s1")
+        store.record_process("s1", proc("proc_a", pid=11), "x")
+        clock.t = 5.0
+        store.record_process("s1", proc("proc_a", pid=12), "y")
+        rows = store.processes_for("s1")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual((rows[0]["pid"], rows[0]["pid_start"], rows[0]["state"]), (12, "y", "running"))
+
+    def test_update_sets_state_exit_and_end(self):
+        store, clock = make_store(self)
+        store.ensure("s1")
+        clock.t = 1.0
+        store.record_process("s1", proc("proc_a"), "t")
+        clock.t = 9.0
+        self.assertTrue(store.update_process("proc_a", "exited", 3))
+        row = store.process("s1", "proc_a")
+        self.assertEqual((row["state"], row["exit_code"], row["ended_at"]), ("exited", 3, 9.0))
+        self.assertFalse(store.update_process("proc_missing", "exited", 0))
+
+    def test_stopped_not_overwritten_by_exited(self):
+        store, clock = make_store(self)
+        store.ensure("s1")
+        store.record_process("s1", proc("proc_a"), "t")
+        clock.t = 4.0
+        self.assertTrue(store.update_process("proc_a", "stopped"))
+        clock.t = 6.0
+        store.update_process("proc_a", "exited", -15)
+        row = store.process("s1", "proc_a")
+        self.assertEqual((row["state"], row["ended_at"]), ("stopped", 4.0))
+
+    def test_subagent_process_goes_to_parent_root(self):
+        store, _ = make_store(self)
+        store.ensure("p1")
+        store.subagent_started("c1", parent_id="p1")
+        self.assertTrue(store.record_process("c1", proc("proc_c"), None))
+        self.assertEqual([r["proc_id"] for r in store.processes_for("p1")], ["proc_c"])
+        self.assertIsNotNone(store.process("c1", "proc_c"))
+
+    def test_process_lookup_is_per_session(self):
+        store, _ = make_store(self)
+        store.ensure("s1")
+        store.ensure("other")
+        store.record_process("s1", proc("proc_a"), None)
+        self.assertEqual(store.process("s1", "proc_a")["proc_id"], "proc_a")
+        self.assertIsNone(store.process("other", "proc_a"))
+        self.assertIsNone(store.process("s1", "proc_zz"))
+
+    def test_readers_tolerate_missing_table(self):
+        store, _ = make_store(self)
+        store.ensure("s1")
+        store.conn.execute("DROP TABLE session_processes")
+        store.conn.commit()
+        self.assertEqual(store.processes_for("s1"), [])
+        self.assertIsNone(store.process("s1", "proc_a"))
+
+    def test_schema_added_to_existing_db(self):
+        conn = sqlite3.connect(":memory:", check_same_thread=False)
+        self.addCleanup(conn.close)
+        Store(conn)
+        conn.execute("DROP TABLE session_processes")
+        conn.commit()
+        store = Store(conn)
+        names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master")}
+        self.assertIn("session_processes", names)
+        self.assertIn("session_processes_recent", names)
+        store.ensure("s1")
+        self.assertTrue(store.record_process("s1", proc("proc_a"), None))
+        self.assertIn("session_processes", _SCHEMA)
 
 
 if __name__ == "__main__":
