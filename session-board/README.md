@@ -308,7 +308,8 @@ session row badge shows a small green number — that session's running backgrou
 | POST | `/cards/{id}/labels` | `{delegation?, risk?, verification?, work_type?}` (`null` clears) |
 | GET | `/files/{id}` | → `{session_id, files: [{path, name, dir, kind (created/edited/media), first_at, last_at, count, exists}]}`, newest first (≤500) |
 | POST | `/files/{id}/open` | `{path}` → `{ok, via: code/open}`; 400 no path, 404 not a file of this session, 410 file gone, 503 launch failed |
-| GET | `/processes` | → `{processes: [{proc_id, session_id, session_title, project, description, command, cwd, dir, started_at, ended_at, exit_code, state, ports, pid}], running}` — all sessions: running first, then finished in the last 24 h (newest end first) |
+| GET | `/processes` | → `{processes: [{proc_id, session_id, session_title, project, description, command, cwd, dir, started_at, ended_at, exit_code, state, ports, pid}], running}` — all sessions: running first, then finished in the last 24 h (newest end first) ; `?focus=<id>` adds `focus_root` (the `session_id` that session's rows carry) |
+| GET | `/processes/root/{id}` | → `{session_id, root}` — a compaction alias resolved to the id `/processes` rows carry |
 | GET | `/processes/{id}` | → `{session_id, processes: [{proc_id, command, cwd, dir, started_at, ended_at, exit_code, state (running/exited/stopped/unknown), ports, pid}]}`, newest first |
 | POST | `/processes/{id}/stop` | `{proc_id}` → `{ok: true}`; 400 / 403 / 404 / 409 with `detail` |
 | GET/PUT | `/settings` | `{settings, system_language}`; PUT takes a partial settings object; 422 on an invalid value |

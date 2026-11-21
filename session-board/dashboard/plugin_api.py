@@ -329,9 +329,15 @@ def _all_order(row: dict) -> tuple:
     return (1, 0, -ended) if ended is not None else (1, 1, -(row["started_at"] or 0))
 
 
+def _focus_root(store, session_id: str) -> str:
+    """The id ``GET /processes`` rows carry for ``session_id`` (a compaction alias → its lineage root)."""
+    return store.file_root(session_id) or store.resolve(session_id) or session_id
+
+
 @router.get("/processes")
-async def list_all_processes() -> dict:
-    """Every session's running processes plus those finished within the last 24 h, with session title/project."""
+async def list_all_processes(focus: str | None = None) -> dict:
+    """Every session's running processes plus those finished within the last 24 h, with session title/project.
+    ``?focus=<id>`` adds ``focus_root``: the ``session_id`` the rows of that session carry."""
     store = runtime.get_store()
     rows = await run_in_threadpool(store.processes_all, store.now())
     roots = list(dict.fromkeys(r["root_id"] for r in rows))
@@ -345,7 +351,18 @@ async def list_all_processes() -> dict:
         out.append({**live, "session_id": root, "session_title": info.get("title", ""), "project": project,
                     "description": r.get("description") or procs.describe(r["command"], project)})
     out.sort(key=_all_order)
-    return {"processes": out, "running": sum(1 for p in out if p["state"] == "running")}
+    body = {"processes": out, "running": sum(1 for p in out if p["state"] == "running")}
+    if focus:
+        body["focus_root"] = await run_in_threadpool(_focus_root, store, focus)
+    return body
+
+
+@router.get("/processes/root/{session_id}")
+async def process_root(session_id: str) -> dict:
+    """``{session_id, root}``: lets the desktop match a focused (possibly compacted) session to ``GET /processes``
+    rows without a second list poller."""
+    store = runtime.get_store()
+    return {"session_id": session_id, "root": await run_in_threadpool(_focus_root, store, session_id)}
 
 
 @router.get("/processes/{session_id}")

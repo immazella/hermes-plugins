@@ -1554,3 +1554,86 @@ test('clicks (jsdom): "Bu sohbet" filters to the focused session; Stop posts to 
     globalThis.document = saved.document
   }
 })
+
+// ── compaction aliases, live durations, badge grammar ──────────────────────────────────────────
+test('focused compaction alias: the pane resolves the root once, tags its rows and the filter keeps them', () => {
+  plugin.register(fakeCtx())
+  mock.queryClient.setQueryData(SETTINGS_KEY, SETTINGS_TR)
+  mock.queryClient.setQueryData(PROCS_KEY, PROCS)
+  mock.queryClient.setQueryData(['session-board', 'procs-root', 'r1-tip'], { session_id: 'r1-tip', root: 'r1' })
+  const html = procsPane({ sessionId: 'r1-tip' })
+  assert.equal((html.match(/>bu sohbet</g) || []).length, 2, 'root rows tagged for the alias')
+  const mine = procsPane({ sessionId: 'r1-tip', initialFilter: 'mine' })
+  assert.ok(mine.includes('İş Başvuru Asistanı web arayüzü') && mine.includes('İş Başvuru Asistanı testleri'), 'filter keeps the root rows')
+  assert.ok(!mine.includes('instaLLM API sunucusu'))
+})
+
+test('the root lookup is its own long-lived query; the list stays one shared procs-all query', async () => {
+  const ctx = fakeCtx()
+  const seen = []
+  ctx.rest = async path => { seen.push(path); return path.startsWith('/processes/root/') ? { root: 'r1' } : path === '/settings' ? SETTINGS_TR : PROCS }
+  plugin.register(ctx)
+  mock.queryClient.removeQueries({ queryKey: ['session-board', 'procs-root'] })
+  await sb.fetchProcessRoot('r1-tip')
+  assert.ok(seen.includes('/processes/root/r1-tip'), seen.join(','))
+  assert.ok(!seen.some(p => p.startsWith('/processes?')), 'no per-focus list fetch')
+})
+
+test('row badge counts running processes recorded under any id of the session (root or alias)', () => {
+  const ctx = fakeCtx()
+  plugin.register(ctx)
+  // session row 'tip1' belongs to lineage root r1 (idsByRoot r1 → tip1, r1); processes are stored under the root r1
+  mock.queryClient.setQueryData(BOARD_KEY, { ...DATA, idsByRoot: { ...DATA.idsByRoot, tip1: ['tip1', 'r1'] } })
+  mock.queryClient.setQueryData(PROCS_KEY, PROCS)
+  assert.ok(/data-sb-procs="1"/.test(rowBadge(ctx, 'tip1')), 'alias row counts the root process')
+  mock.queryClient.setQueryData(PROCS_KEY, { running: 1, processes: [{ ...PROCS.processes[0], session_id: 'tip1' }] })
+  assert.ok(/data-sb-procs="1"/.test(rowBadge(ctx, 'r1')), 'root row counts a process stored under an alias')
+  mock.queryClient.setQueryData(BOARD_KEY, DATA)
+  mock.queryClient.setQueryData(PROCS_KEY, PROCS)
+})
+
+test('badge tooltip: English singular for one process', () => {
+  assert.equal(sb.procsBadgeText(1, 'en'), '1 background process running')
+  assert.equal(sb.procsBadgeText(2, 'en'), '2 background processes running')
+  assert.equal(sb.procsBadgeText(1, 'tr'), '1 arka plan işi çalışıyor')
+})
+
+test('running durations tick every 30 s without a refetch; the timer is cleared on unmount', { timeout: 10000 }, async () => {
+  const { JSDOM } = await import('jsdom')
+  const dom = new JSDOM('<!doctype html><div id="root"></div>')
+  const saved = { window: globalThis.window, document: globalThis.document, setInterval: globalThis.setInterval, clearInterval: globalThis.clearInterval, now: Date.now }
+  globalThis.window = dom.window
+  globalThis.document = dom.window.document
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  const timers = new Map()
+  let next = 1
+  globalThis.setInterval = (fn, ms) => { const id = next++; timers.set(id, { fn, ms }); return id }
+  globalThis.clearInterval = id => { timers.delete(id) }
+  const { act } = await import('react')
+  const { createRoot } = await import('react-dom/client')
+  const ctx = fakeCtx()
+  ctx.rest = async path => path === '/settings' ? SETTINGS_TR : PROCS
+  plugin.register(ctx)
+  mock.queryClient.setQueryData(SETTINGS_KEY, SETTINGS_TR)
+  mock.queryClient.setQueryData(PROCS_KEY, PROCS)
+  const el = dom.window.document.getElementById('root')
+  const root = createRoot(el)
+  try {
+    await act(async () => { root.render(jsx(sb.ProcessesPane, { sessionId: 'r1' })) })
+    assert.ok(el.textContent.includes('5 dk · başlangıç'), el.textContent)
+    const tick = [...timers.values()].find(t => t.ms === 30000)
+    assert.ok(tick, '30 s tick registered')
+    const base = saved.now()
+    Date.now = () => base + 10 * 60 * 1000
+    await act(async () => { tick.fn() })
+    assert.ok(el.textContent.includes('15 dk · başlangıç'), 'duration advanced without a refetch')
+    await act(async () => root.unmount())
+    assert.ok(![...timers.values()].some(t => t.ms === 30000), 'tick cleared on unmount')
+  } finally {
+    Date.now = saved.now
+    globalThis.setInterval = saved.setInterval
+    globalThis.clearInterval = saved.clearInterval
+    globalThis.window = saved.window
+    globalThis.document = saved.document
+  }
+})

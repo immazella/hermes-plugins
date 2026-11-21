@@ -572,6 +572,27 @@ class AllProcessesApi(ProcessesBase):
             self.assertEqual(set(row), {"proc_id", "session_id", "session_title", "project", "description", "command",
                                         "cwd", "dir", "started_at", "ended_at", "exit_code", "state", "ports", "pid"})
 
+    def test_focus_param_returns_the_lineage_root_of_a_compaction_alias(self):
+        self.store.add_alias("s1-tip", "s1")
+        p = self.child()
+        self.record("s1", "proc_a", p.pid, self.procs.pid_start(p.pid))
+        self.assertNotIn("focus_root", self.all())
+        r = self.client.get("/api/plugins/session-board/processes", params={"focus": "s1-tip"})
+        self.assertEqual(r.status_code, 200)
+        body = r.json()
+        self.assertEqual(body["focus_root"], "s1")
+        self.assertEqual(body["processes"][0]["session_id"], body["focus_root"])
+        unknown = self.client.get("/api/plugins/session-board/processes", params={"focus": "nobody"}).json()
+        self.assertEqual(unknown["focus_root"], "nobody")
+
+    def test_root_route_resolves_an_alias(self):
+        self.store.add_alias("s1-tip", "s1")
+        r = self.client.get("/api/plugins/session-board/processes/root/s1-tip")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json(), {"session_id": "s1-tip", "root": "s1"})
+        self.assertEqual(self.client.get("/api/plugins/session-board/processes/root/s2").json()["root"], "s2")
+        self.assertEqual(self.client.get("/api/plugins/session-board/processes/root/nobody").json()["root"], "nobody")
+
     def test_stored_description_and_project_win(self):
         p = self.child()
         ok = self.store.record_process("s1", {"proc_id": "proc_a", "pid": p.pid, "command": "npm run dev",

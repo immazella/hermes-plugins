@@ -34,6 +34,7 @@ let PROCS = empty ? [] : [
 const actions = []
 const rest = async (path, opts) => {
   if (path === '/settings') return { settings: { language: lang }, system_language: lang }
+  if (path.startsWith('/processes/root/')) return { session_id: FOCUSED, root: FOCUSED }
   if (path === '/processes') return { processes: PROCS, running: PROCS.filter(p => p.state === 'running').length }
   if (path.endsWith('/stop')) {
     PROCS = PROCS.map(p => p.proc_id === opts.body.proc_id ? { ...p, state: 'stopped', ended_at: Date.now() / 1000, ports: [] } : p)

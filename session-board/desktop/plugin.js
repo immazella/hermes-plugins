@@ -294,6 +294,7 @@ export const MESSAGES = {
     procsSince: '{dur} · başlangıç {time}',
     procsFooter: 'Biten işler 24 saat listede kalır.',
     procsBadge: '{n} arka plan işi çalışıyor',
+    procsBadgeOne: '1 arka plan işi çalışıyor',
     procsStop: 'Durdur',
     procsStopFailed: 'İş durdurulamadı'
   },
@@ -456,6 +457,7 @@ export const MESSAGES = {
     procsSince: '{dur} · since {time}',
     procsFooter: 'Finished processes stay listed for 24 hours.',
     procsBadge: '{n} background processes running',
+    procsBadgeOne: '1 background process running',
     procsStop: 'Stop',
     procsStopFailed: 'Could not stop the process'
   }
@@ -1351,10 +1353,10 @@ function RowBadge({ sessionId }) {
   const subagents = subagentsOf(q.data, ids)
   const badge = h(Badge, { sessionId, card, mode: q.data.settings?.badge_text || 'short', compact: true, settings: q.data.settings, subagents })
   const running = subagentCounts(subagents).running
-  const procCount = runningProcCount(procs.data, sessionId)
+  const procCount = runningProcCount(procs.data, ids)
   if (!running && !procCount) return withLang(lang, badge)
   const label = t(lang, 'subagentsRunning', { n: running })
-  const procLabel = t(lang, 'procsBadge', { n: procCount })
+  const procLabel = procsBadgeText(procCount, lang)
   return withLang(lang, h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 3 } }, badge,
     running ? h('span', {
       title: label, 'aria-label': label,
@@ -1799,10 +1801,32 @@ function useAllProcesses() {
   return sdk.useQuery({ queryKey: PROCS_KEY, queryFn: () => CTX.rest('/processes'), refetchInterval: PROCS_REFRESH_MS, staleTime: 1000 })
 }
 
-function runningProcCount(data, sessionId) {
-  if (!data || !sessionId) return 0
-  return (data.processes || []).filter(p => p.session_id === sessionId && p.state === 'running').length
+// Rows carry the session's lineage root; a session row knows its ids (tip + root + aliases) → match any of them.
+function runningProcCount(data, ids) {
+  const set = new Set((ids || []).filter(Boolean))
+  if (!data || !set.size) return 0
+  return (data.processes || []).filter(p => set.has(p.session_id) && p.state === 'running').length
 }
+
+export function procsBadgeText(n, lang = DEFAULT_LANG) {
+  return n === 1 ? t(lang, 'procsBadgeOne') : t(lang, 'procsBadge', { n })
+}
+
+// The focused id can be a compaction alias while GET /processes rows carry the lineage root: resolve it once per
+// session (its own long-lived query, so the list keeps a single shared 3 s poller).
+const PROC_ROOT_STALE_MS = 10 * 60 * 1000
+const procRootKey = sid => [...QK, 'procs-root', sid]
+export function fetchProcessRoot(sid) {
+  return sdk.queryClient.fetchQuery({ queryKey: procRootKey(sid), queryFn: () => CTX.rest(`/processes/root/${enc(sid)}`), staleTime: PROC_ROOT_STALE_MS })
+}
+function useProcessRoot(sid) {
+  const q = sdk.useQuery({
+    queryKey: procRootKey(sid), queryFn: () => CTX.rest(`/processes/root/${enc(sid)}`),
+    enabled: !!sid, staleTime: PROC_ROOT_STALE_MS, refetchInterval: false
+  })
+  return q.data?.root || null
+}
+const PROC_TICK_MS = 30000
 
 // Stops in flight (proc_id): a stop can take up to 5 s; a second click meanwhile is ignored (it would get a 409).
 const STOPPING = new Set()
@@ -1908,14 +1932,22 @@ export function ProcessesPane({ sessionId, initialFilter = 'all' } = {}) {
   const settings = useSettingsQuery()
   const lang = useLang(settings.data?.settings, settings.data?.system_language)
   const q = useAllProcesses()
+  const root = useProcessRoot(sid)
+  const isMine = p => !!sid && (p.session_id === sid || (!!root && p.session_id === root))
   const [filter, setFilter] = useState(initialFilter)
+  // Re-render every 30 s so running durations advance even when a refetch returns identical data.
+  const [, setTick] = useState(0)
+  useEffect(() => {
+    const id = setInterval(() => setTick(n => n + 1), PROC_TICK_MS)
+    return () => clearInterval(id)
+  }, [])
   const mine = filter === 'mine' && !!sid
   const note = (text, extra = {}) => h('div', { style: { padding: '10px 12px', fontSize: 12.5, ...procMuted, ...extra } }, text)
   if (q.isError) return withLang(lang, note(extractError(q.error, lang)))
   if (!q.data) return withLang(lang, note(t(lang, 'loading')))
   const all = q.data.processes || []
   const runningAll = Number.isFinite(q.data.running) ? q.data.running : all.filter(p => p.state === 'running').length
-  const rows = mine ? all.filter(p => p.session_id === sid) : all
+  const rows = mine ? all.filter(isMine) : all
   const chip = (id, label, disabled = false) => {
     const on = (id === 'mine') === mine
     return h('button', {
@@ -1934,7 +1966,7 @@ export function ProcessesPane({ sessionId, initialFilter = 'all' } = {}) {
     h('div', { style: { marginLeft: 'auto', display: 'flex', gap: 4 } },
       chip('all', t(lang, 'procsFilterAll')), chip('mine', t(lang, 'procsFilterMine'), !sid)))
   const group = label => h('div', { style: { padding: '8px 12px 2px', fontSize: 10.5, textTransform: 'uppercase', letterSpacing: '.05em', ...procMuted } }, label)
-  const row = proc => h(ProcessRow, { key: proc.proc_id, proc, current: !!sid && proc.session_id === sid, lang })
+  const row = proc => h(ProcessRow, { key: proc.proc_id, proc, current: isMine(proc), lang })
   const running = rows.filter(p => p.state === 'running'), done = rows.filter(p => p.state !== 'running')
   let body
   if (!rows.length) body = note(t(lang, 'procsEmpty'))
