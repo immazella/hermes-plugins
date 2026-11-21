@@ -669,8 +669,9 @@ class Store:
         return True
 
     def update_process(self, proc_id: str, state: str, exit_code: Optional[int] = None) -> bool:
-        """Set a process's state (any root). A non-running state stamps ``ended_at``; ``stopped`` is never
-        downgraded to ``exited`` (the exit that follows a stop keeps the stop)."""
+        """Set a process's state (any root). A non-running state stamps ``ended_at`` once (the first end time
+        stays) and never erases a known exit code; ``stopped`` is never downgraded to ``exited`` (the exit that
+        follows a stop keeps the stop)."""
         if not proc_id or state not in PROC_STATES:
             return False
         with self.lock:
@@ -678,12 +679,14 @@ class Store:
                 self._ensure_schema()
                 if not self._has_processes_table():
                     return False
-            ended = None if state == "running" else self.now()
+            # Repeat terminal updates (poll/wait/notice) keep the first end time and a known exit code.
             try:
                 cur = self.conn.execute(
-                    "UPDATE session_processes SET state = ?, exit_code = ?, ended_at = ? "
+                    "UPDATE session_processes SET state = ?, "
+                    "exit_code = CASE WHEN ? = 'running' THEN ? ELSE COALESCE(?, exit_code) END, "
+                    "ended_at = CASE WHEN ? = 'running' THEN NULL ELSE COALESCE(ended_at, ?) END "
                     "WHERE proc_id = ? AND NOT (state = 'stopped' AND ? = 'exited')",
-                    (state, exit_code, ended, proc_id, state))
+                    (state, state, exit_code, exit_code, state, self.now(), proc_id, state))
                 self.conn.commit()
             except sqlite3.OperationalError:
                 if self.conn.in_transaction:

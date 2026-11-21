@@ -221,6 +221,17 @@ class StoreProcesses(unittest.TestCase):
         self.assertEqual((row["state"], row["exit_code"], row["ended_at"]), ("exited", 3, 9.0))
         self.assertFalse(store.update_process("proc_missing", "exited", 0))
 
+    def test_repeat_terminal_update_keeps_first_end_and_known_exit(self):
+        store, clock = make_store(self)
+        store.ensure("s1")
+        store.record_process("s1", proc("proc_a"), "t")
+        clock.t = 5.0
+        self.assertTrue(store.update_process("proc_a", "exited", 0))
+        clock.t = 8.0
+        store.update_process("proc_a", "exited", None)
+        row = store.process("s1", "proc_a")
+        self.assertEqual((row["state"], row["exit_code"], row["ended_at"]), ("exited", 0, 5.0))
+
     def test_stopped_not_overwritten_by_exited(self):
         store, clock = make_store(self)
         store.ensure("s1")
