@@ -1391,6 +1391,48 @@ test('processes pane empty state and per-session query key', () => {
   assert.ok(r2.includes('make build') && !r2.includes('uvicorn'))
 })
 
+test('processes pane: an ended row without ended_at shows no growing duration', () => {
+  plugin.register(fakeCtx())
+  mock.queryClient.setQueryData(SETTINGS_KEY, SETTINGS_TR)
+  const data = { session_id: 'r5', processes: [{ ...PROCS.processes[0], proc_id: 'proc_z', state: 'exited', ports: [], ended_at: null, exit_code: null }] }
+  mock.queryClient.setQueryData(['session-board', 'procs', 'r5'], data)
+  const html = procsPane({ sessionId: 'r5' })
+  assert.ok(html.includes('bitti'))
+  assert.ok(!html.includes('5 dk'), 'no now-based duration for a dead row')
+  data.processes[0] = { ...data.processes[0], ended_at: NOW_S - 120 }
+  mock.queryClient.setQueryData(['session-board', 'procs', 'r5'], { ...data })
+  assert.ok(procsPane({ sessionId: 'r5' }).includes('3 dk'), 'fixed duration once ended_at is set')
+})
+
+test('stop is ignored and the Stop button disabled while a stop is pending; a failed stop refreshes too', { timeout: 5000 }, async () => {
+  const ctx = fakeCtx()
+  const seen = []
+  let release
+  ctx.rest = (path, opts) => {
+    seen.push([path, opts])
+    if (path !== '/processes/r1/stop') return Promise.resolve(PROCS)
+    return new Promise((resolve, reject) => { release = { resolve, reject } })
+  }
+  plugin.register(ctx)
+  mock.queryClient.setQueryData(SETTINGS_KEY, SETTINGS_TR)
+  mock.queryClient.setQueryData(['session-board', 'procs', 'r1'], PROCS)
+  assert.ok(!/<button[^>]*disabled[^>]*>Durdur</.test(procsPane({ sessionId: 'r1' })))
+  const first = sb.stopSessionProcess('r1', 'proc_a', 'tr')
+  assert.equal(await sb.stopSessionProcess('r1', 'proc_a', 'tr'), null, 'second click ignored')
+  assert.equal(seen.filter(([path]) => path === '/processes/r1/stop').length, 1)
+  assert.ok(/<button[^>]*disabled[^>]*>Durdur</.test(procsPane({ sessionId: 'r1' })), 'Stop disabled while pending')
+  const invalidated = []
+  const orig = mock.queryClient.invalidateQueries
+  mock.queryClient.invalidateQueries = q => { invalidated.push(q); return orig.call(mock.queryClient, q) }
+  const notified = mock.calls.notify.length
+  release.reject(new Error('409'))
+  assert.equal(await first, null)
+  mock.queryClient.invalidateQueries = orig
+  assert.equal(mock.calls.notify.length, notified + 1)
+  assert.deepEqual(invalidated.map(q => q.queryKey), [['session-board', 'procs', 'r1']], 'failed stop refreshes the list')
+  assert.ok(!/<button[^>]*disabled[^>]*>Durdur</.test(procsPane({ sessionId: 'r1' })), 'enabled again')
+})
+
 test('stopSessionProcess posts proc_id; a failure notifies with procsStopFailed', async () => {
   const ctx = fakeCtx()
   const seen = []

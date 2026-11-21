@@ -1763,14 +1763,20 @@ export function SessionFilesPane({ sessionId } = {}) {
 const PROCS_REFRESH_MS = 3000
 const PROC_DOT = { running: 'var(--ui-green)', exited: 'var(--ui-text-quaternary)', stopped: 'var(--ui-yellow)', unknown: 'var(--ui-text-quaternary)' }
 
+// Stops in flight (proc_id): a stop can take up to 5 s; a second click meanwhile is ignored (it would get a 409).
+const STOPPING = new Set()
+
 export async function stopSessionProcess(sessionId, procId, lang = DEFAULT_LANG) {
+  if (STOPPING.has(procId)) return null
+  STOPPING.add(procId)
   try {
-    const res = await CTX.rest(`/processes/${enc(sessionId)}/stop`, { method: 'POST', body: { proc_id: procId } })
-    sdk.queryClient?.invalidateQueries?.({ queryKey: [...QK, 'procs', sessionId] })
-    return res
+    return await CTX.rest(`/processes/${enc(sessionId)}/stop`, { method: 'POST', body: { proc_id: procId } })
   } catch (error) {
     host.notify?.({ kind: 'error', message: t(lang, 'procsStopFailed'), detail: extractError(error, lang) })
     return null
+  } finally {
+    STOPPING.delete(procId)
+    sdk.queryClient?.invalidateQueries?.({ queryKey: [...QK, 'procs', sessionId] })
   }
 }
 
@@ -1795,18 +1801,25 @@ function ProcessRow({ proc, sessionId, lang }) {
   const running = state === 'running'
   const ports = running ? (proc.ports || []) : []
   const started = Number(proc.started_at) || 0
-  const end = proc.ended_at || Date.now() / 1000
-  const btn = (label, onClick) => h('button', { type: 'button', onClick, style: procBtn }, label)
+  // A dead row without a stored end shows no duration (a now-based one would keep growing).
+  const end = proc.ended_at || (running ? Date.now() / 1000 : 0)
+  const [, setPending] = useState(false)
+  const stopping = STOPPING.has(proc.proc_id)
+  const onStop = () => {
+    setPending(true)
+    stopSessionProcess(sessionId, proc.proc_id, lang).finally(() => setPending(false))
+  }
+  const btn = (label, onClick, disabled = false) => h('button', { type: 'button', onClick, disabled, style: disabled ? { ...procBtn, opacity: 0.5, cursor: 'default' } : procBtn }, label)
   return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 2, padding: '5px 10px', fontSize: 12.5, lineHeight: '18px', minWidth: 0, borderRadius: 4 } },
     h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 } },
       h('span', { 'aria-hidden': true, style: { width: 7, height: 7, borderRadius: '50%', background: PROC_DOT[state], flexShrink: 0 } }),
       h('span', { title: proc.command, style: { fontFamily: 'var(--font-mono, monospace)', fontSize: 12, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', flex: 1, minWidth: 0 } }, proc.command),
       ports.length ? btn(t(lang, 'procsOpen'), () => openProcessPort(ports[0])) : null,
-      running ? btn(t(lang, 'procsStop'), () => stopSessionProcess(sessionId, proc.proc_id, lang)) : null),
+      running ? btn(t(lang, 'procsStop'), onStop, stopping) : null),
     h('div', { style: { display: 'flex', alignItems: 'baseline', gap: 8, paddingLeft: 13, fontSize: 11, minWidth: 0, ...fileMuted } },
       h('span', { style: { whiteSpace: 'nowrap', color: running ? 'var(--ui-green)' : undefined } }, procStateText(proc, lang)),
       ports.length ? h('span', { style: { whiteSpace: 'nowrap' } }, ports.map(p => `:${p}`).join(' ')) : null,
-      started ? h('span', { style: { whiteSpace: 'nowrap' } }, spanText(end - started, lang)) : null,
+      started && end ? h('span', { style: { whiteSpace: 'nowrap' } }, spanText(end - started, lang)) : null,
       h('span', { title: proc.cwd || '', style: { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', flex: 1, minWidth: 0 } }, proc.dir || '')))
 }
 
