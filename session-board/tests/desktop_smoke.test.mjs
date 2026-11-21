@@ -1323,17 +1323,29 @@ test('session files tab title follows the plugin language setting', () => {
   assert.ok(renderToString(pane.data.tabTitle()).includes('Session files'))
 })
 
-// ── background processes pane ──────────────────────────────────────────────────────────────────
+// ── background processes pane (all sessions) ───────────────────────────────────────────────────
 const NOW_S = Date.now() / 1000
+const hhmm = at => { const d = new Date(at * 1000); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` }
+const PROCS_KEY = ['session-board', 'procs-all']
+const proc = over => ({ cwd: '/p', dir: '', ended_at: null, exit_code: null, state: 'running', ports: [], pid: 4000, ...over })
 const PROCS = {
-  session_id: 'r1',
+  running: 2,
   processes: [
-    { proc_id: 'proc_a', command: 'uvicorn app:app --port 8765', cwd: '/p/web', dir: 'web', started_at: NOW_S - 300, ended_at: null, exit_code: null, state: 'running', ports: [8765], pid: 4242 },
-    { proc_id: 'proc_b', command: 'pytest -q', cwd: '/p', dir: '', started_at: NOW_S - 900, ended_at: NOW_S - 840, exit_code: 0, state: 'exited', ports: [], pid: 4100 },
-    { proc_id: 'proc_c', command: 'npm run dev', cwd: '/p/ui', dir: 'ui', started_at: NOW_S - 1200, ended_at: NOW_S - 1000, exit_code: null, state: 'stopped', ports: [], pid: 4000 }
+    proc({ proc_id: 'proc_a', session_id: 'r1', session_title: 'başvuru yapar', project: 'is-basvuru-asistani',
+      description: 'İş Başvuru Asistanı web arayüzü', command: 'uvicorn app:app --port 8765', cwd: '/p/web', dir: 'web',
+      started_at: NOW_S - 300, ports: [8765], pid: 4242 }),
+    proc({ proc_id: 'proc_d', session_id: 'r2', session_title: 'instaLLM dashboard', project: 'instaLLM',
+      description: 'instaLLM API sunucusu', command: 'uvicorn --factory apps.api.main:app_factory --port 8000',
+      started_at: NOW_S - 8040, ports: [8000] }),
+    proc({ proc_id: 'proc_b', session_id: 'r1', session_title: 'başvuru yapar', project: 'is-basvuru-asistani',
+      description: 'İş Başvuru Asistanı testleri', command: 'pytest -q', started_at: NOW_S - 900, ended_at: NOW_S - 840,
+      exit_code: 0, state: 'exited' }),
+    proc({ proc_id: 'proc_c', session_id: 'r2', session_title: '', project: 'instaLLM', description: 'Eski sunucu',
+      command: 'npm run dev', started_at: NOW_S - 1200, ended_at: NOW_S - 1020, state: 'stopped' })
   ]
 }
 const procsPane = props => renderToString(jsx(sb.ProcessesPane, props))
+const SETTINGS_EN = { settings: { language: 'en' }, system_language: 'en' }
 
 test('register adds the background processes pane next to the session files pane', () => {
   const ctx = fakeCtx()
@@ -1354,57 +1366,101 @@ test('register adds the background processes pane next to the session files pane
   assert.ok(renderToString(pane.data.tabTitle()).includes('Background'))
 })
 
-test('processes pane (tr): status, exit code, port, open only with port, stop only when running', () => {
+test('all-sessions pane (tr): header count, groups, bold description, command, since text, Open :port, footer', () => {
   plugin.register(fakeCtx())
   mock.queryClient.setQueryData(SETTINGS_KEY, SETTINGS_TR)
-  mock.queryClient.setQueryData(['session-board', 'procs', 'r1'], PROCS)
+  mock.queryClient.setQueryData(PROCS_KEY, PROCS)
   const html = procsPane({ sessionId: 'r1' })
-  assert.ok(html.indexOf('uvicorn') < html.indexOf('pytest'))
-  for (const label of ['çalışıyor', 'bitti · 0', 'durduruldu', ':8765']) assert.ok(html.includes(label), label)
+  assert.ok(html.includes('Tüm sohbetler'), 'header')
+  assert.ok(html.includes('2 çalışıyor'), 'running count')
+  for (const chip of ['>Hepsi<', '>Bu sohbet<']) assert.ok(html.includes(chip), chip)
+  const run = html.indexOf('>Çalışıyor<'), done = html.indexOf('>Son bitenler<')
+  assert.ok(run > 0 && done > run, 'groups in order')
+  assert.ok(run < html.indexOf('İş Başvuru Asistanı web arayüzü') && html.indexOf('instaLLM API sunucusu') < done, 'running rows under Çalışıyor')
+  assert.ok(done < html.indexOf('İş Başvuru Asistanı testleri') && done < html.indexOf('Eski sunucu'), 'finished rows under Son bitenler')
+  assert.ok(/font-weight:600[^>]*>İş Başvuru Asistanı web arayüzü</.test(html), 'description bold')
   assert.ok(html.includes('title="uvicorn app:app --port 8765"'), 'full command in title')
-  assert.equal((html.match(/>Aç</g) || []).length, 1)
-  assert.equal((html.match(/>Durdur</g) || []).length, 1)
-  assert.ok(html.includes('5 dk'), 'running duration')
+  assert.ok(/monospace[^>]*>uvicorn app:app --port 8765</.test(html), 'command line monospace')
+  assert.ok(html.includes(`5 dk · başlangıç ${hhmm(NOW_S - 300)}`), 'running since text')
+  assert.ok(html.includes(`2 sa 14 dk · başlangıç ${hhmm(NOW_S - 8040)}`), 'hours')
+  assert.ok(html.includes('bitti · 0 · 1 dk'), 'exited text')
+  assert.ok(html.includes('durduruldu · 3 dk'), 'stopped text')
+  assert.ok(html.includes('>Aç :8765<') && html.includes('>Aç :8000<'), 'open buttons')
+  assert.equal((html.match(/>Durdur</g) || []).length, 2, 'stop only on running rows')
+  for (const text of ['is-basvuru-asistani', 'başvuru yapar', 'instaLLM dashboard']) assert.ok(html.includes(text), text)
+  assert.ok(html.includes('Biten işler 24 saat listede kalır.'), 'footer')
 })
 
-test('processes pane (en) labels; unknown exit code shows just the label', () => {
+test('current-session tag only on the focused session rows; untitled session shows a short id', () => {
   plugin.register(fakeCtx())
-  mock.queryClient.setQueryData(SETTINGS_KEY, { settings: { language: 'en' }, system_language: 'en' })
-  const data = { session_id: 'r1', processes: [{ ...PROCS.processes[1], exit_code: null }, PROCS.processes[0]] }
-  mock.queryClient.setQueryData(['session-board', 'procs', 'r1'], data)
+  mock.queryClient.setQueryData(SETTINGS_KEY, SETTINGS_TR)
+  const data = { ...PROCS, processes: [...PROCS.processes, proc({ proc_id: 'proc_e', session_id: '20261121_101500_abcdef', session_title: null, description: 'Kıyas', command: 'python bench.py', started_at: NOW_S - 60 })] }
+  mock.queryClient.setQueryData(PROCS_KEY, data)
   const html = procsPane({ sessionId: 'r1' })
-  for (const label of ['>running<', '>done<', '>Open<', '>Stop<']) assert.ok(html.includes(label), label)
-  assert.ok(!html.includes('done ·'))
+  assert.equal((html.match(/>bu sohbet</g) || []).length, 2, 'r1 has two rows')
+  const tagged = html.slice(html.indexOf('instaLLM API sunucusu'), html.indexOf('İş Başvuru Asistanı testleri'))
+  assert.ok(!tagged.includes('>bu sohbet<'), 'no tag on another session')
+  assert.equal((procsPane({ sessionId: null }).match(/>bu sohbet</g) || []).length, 0, 'no focus, no tag')
+  assert.ok(html.includes('abcdef'), 'short id fallback')
 })
 
-test('processes pane empty state and per-session query key', () => {
+test('filter "Bu sohbet" hides other sessions; an empty group is omitted', () => {
   plugin.register(fakeCtx())
   mock.queryClient.setQueryData(SETTINGS_KEY, SETTINGS_TR)
-  mock.queryClient.setQueryData(['session-board', 'procs', 'r9'], { session_id: 'r9', processes: [] })
-  assert.ok(procsPane({ sessionId: 'r9' }).includes('Bu sohbette arka planda çalışan iş yok'))
-  mock.queryClient.setQueryData(SETTINGS_KEY, { settings: { language: 'en' }, system_language: 'en' })
-  assert.ok(procsPane({ sessionId: 'r9' }).includes('No background processes in this session'))
-  mock.queryClient.setQueryData(['session-board', 'procs', 'r1'], PROCS)
-  mock.queryClient.setQueryData(['session-board', 'procs', 'r2'], { session_id: 'r2', processes: [{ ...PROCS.processes[1], command: 'make build' }] })
-  const r1 = procsPane({ sessionId: 'r1' }), r2 = procsPane({ sessionId: 'r2' })
-  assert.ok(r1.includes('uvicorn') && !r1.includes('make build'))
-  assert.ok(r2.includes('make build') && !r2.includes('uvicorn'))
+  mock.queryClient.setQueryData(PROCS_KEY, PROCS)
+  const mine = procsPane({ sessionId: 'r1', initialFilter: 'mine' })
+  assert.ok(mine.includes('İş Başvuru Asistanı web arayüzü') && mine.includes('İş Başvuru Asistanı testleri'))
+  assert.ok(!mine.includes('instaLLM API sunucusu') && !mine.includes('Eski sunucu'), 'other session hidden')
+  assert.ok(mine.includes('2 çalışıyor'), 'header counts all sessions')
+  mock.queryClient.setQueryData(PROCS_KEY, { running: 2, processes: PROCS.processes.slice(0, 2) })
+  const onlyRunning = procsPane({ sessionId: 'r1' })
+  assert.ok(onlyRunning.includes('>Çalışıyor<') && !onlyRunning.includes('Son bitenler'), 'no finished group')
+  mock.queryClient.setQueryData(PROCS_KEY, { running: 0, processes: PROCS.processes.slice(2) })
+  const onlyDone = procsPane({ sessionId: 'r1' })
+  assert.ok(!onlyDone.includes('>Çalışıyor<') && onlyDone.includes('>Son bitenler<'), 'no running group')
+  assert.ok(onlyDone.includes('0 çalışıyor'))
+  mock.queryClient.setQueryData(PROCS_KEY, PROCS)
+  const noFocus = procsPane({ sessionId: null, initialFilter: 'mine' })
+  assert.ok(/<button[^>]*disabled[^>]*>Bu sohbet</.test(noFocus), '"Bu sohbet" disabled without a focused session')
+  assert.ok(noFocus.includes('instaLLM API sunucusu'), 'falls back to all')
 })
 
-test('processes pane: an ended row without ended_at shows no growing duration', () => {
+test('all-sessions pane (en) labels', () => {
+  plugin.register(fakeCtx())
+  mock.queryClient.setQueryData(SETTINGS_KEY, SETTINGS_EN)
+  mock.queryClient.setQueryData(PROCS_KEY, PROCS)
+  const html = procsPane({ sessionId: 'r1' })
+  for (const label of ['All sessions', '2 running', '>All<', '>This session<', '>Running<', '>Recently finished<',
+    '>this session<', '>Open :8765<', '>Stop<', `5 min · since ${hhmm(NOW_S - 300)}`, 'done · 0 · 1 min', 'stopped · 3 min',
+    'Finished processes stay listed for 24 hours.']) assert.ok(html.includes(label), label)
+})
+
+test('empty state (all sessions) in both languages', () => {
   plugin.register(fakeCtx())
   mock.queryClient.setQueryData(SETTINGS_KEY, SETTINGS_TR)
-  const data = { session_id: 'r5', processes: [{ ...PROCS.processes[0], proc_id: 'proc_z', state: 'exited', ports: [], ended_at: null, exit_code: null }] }
-  mock.queryClient.setQueryData(['session-board', 'procs', 'r5'], data)
+  mock.queryClient.setQueryData(PROCS_KEY, { running: 0, processes: [] })
+  assert.ok(procsPane({ sessionId: 'r1' }).includes('Arka planda çalışan iş yok'))
+  assert.ok(procsPane({ sessionId: null }).includes('Arka planda çalışan iş yok'), 'no focused session still lists all')
+  mock.queryClient.setQueryData(SETTINGS_KEY, SETTINGS_EN)
+  assert.ok(procsPane({ sessionId: 'r1' }).includes('No background processes'))
+  mock.queryClient.setQueryData(PROCS_KEY, PROCS)
+})
+
+test('a finished row without ended_at shows no growing duration; unknown state shows bilinmiyor', () => {
+  plugin.register(fakeCtx())
+  mock.queryClient.setQueryData(SETTINGS_KEY, SETTINGS_TR)
+  const dead = proc({ proc_id: 'proc_z', session_id: 'r5', description: 'Ölü iş', command: 'x', started_at: NOW_S - 300, state: 'exited' })
+  mock.queryClient.setQueryData(PROCS_KEY, { running: 0, processes: [dead, { ...dead, proc_id: 'proc_y', state: 'unknown', description: 'Belirsiz' }] })
   const html = procsPane({ sessionId: 'r5' })
-  assert.ok(html.includes('bitti'))
+  assert.ok(html.includes('>bitti<'), 'just the label')
+  assert.ok(html.includes('>bilinmiyor<'))
   assert.ok(!html.includes('5 dk'), 'no now-based duration for a dead row')
-  data.processes[0] = { ...data.processes[0], ended_at: NOW_S - 120 }
-  mock.queryClient.setQueryData(['session-board', 'procs', 'r5'], { ...data })
-  assert.ok(procsPane({ sessionId: 'r5' }).includes('3 dk'), 'fixed duration once ended_at is set')
+  mock.queryClient.setQueryData(PROCS_KEY, { running: 0, processes: [{ ...dead, ended_at: NOW_S - 120 }] })
+  assert.ok(procsPane({ sessionId: 'r5' }).includes('bitti · 3 dk'), 'fixed duration once ended_at is set')
+  mock.queryClient.setQueryData(PROCS_KEY, PROCS)
 })
 
-test('stop is ignored and the Stop button disabled while a stop is pending; a failed stop refreshes too', { timeout: 5000 }, async () => {
+test('stop is ignored and the Stop button disabled while a stop is pending; a failed stop refreshes the all-sessions list', { timeout: 5000 }, async () => {
   const ctx = fakeCtx()
   const seen = []
   let release
@@ -1415,12 +1471,12 @@ test('stop is ignored and the Stop button disabled while a stop is pending; a fa
   }
   plugin.register(ctx)
   mock.queryClient.setQueryData(SETTINGS_KEY, SETTINGS_TR)
-  mock.queryClient.setQueryData(['session-board', 'procs', 'r1'], PROCS)
+  mock.queryClient.setQueryData(PROCS_KEY, PROCS)
   assert.ok(!/<button[^>]*disabled[^>]*>Durdur</.test(procsPane({ sessionId: 'r1' })))
   const first = sb.stopSessionProcess('r1', 'proc_a', 'tr')
   assert.equal(await sb.stopSessionProcess('r1', 'proc_a', 'tr'), null, 'second click ignored')
   assert.equal(seen.filter(([path]) => path === '/processes/r1/stop').length, 1)
-  assert.ok(/<button[^>]*disabled[^>]*>Durdur</.test(procsPane({ sessionId: 'r1' })), 'Stop disabled while pending')
+  assert.equal((procsPane({ sessionId: 'r1' }).match(/<button[^>]*disabled[^>]*>Durdur</g) || []).length, 1, 'only that Stop disabled')
   const invalidated = []
   const orig = mock.queryClient.invalidateQueries
   mock.queryClient.invalidateQueries = q => { invalidated.push(q); return orig.call(mock.queryClient, q) }
@@ -1429,7 +1485,7 @@ test('stop is ignored and the Stop button disabled while a stop is pending; a fa
   assert.equal(await first, null)
   mock.queryClient.invalidateQueries = orig
   assert.equal(mock.calls.notify.length, notified + 1)
-  assert.deepEqual(invalidated.map(q => q.queryKey), [['session-board', 'procs', 'r1']], 'failed stop refreshes the list')
+  assert.deepEqual(invalidated.map(q => q.queryKey), [PROCS_KEY], 'failed stop refreshes the list')
   assert.ok(!/<button[^>]*disabled[^>]*>Durdur</.test(procsPane({ sessionId: 'r1' })), 'enabled again')
 })
 
@@ -1446,4 +1502,55 @@ test('stopSessionProcess posts proc_id; a failure notifies with procsStopFailed'
   assert.equal(mock.calls.notify.length, before + 1)
   assert.equal(mock.calls.notify.at(-1).kind, 'error')
   assert.equal(mock.calls.notify.at(-1).message, sb.MESSAGES.tr.procsStopFailed)
+})
+
+test('row badge shows the green running-process count of that session, nothing for none or without data', () => {
+  const ctx = fakeCtx()
+  plugin.register(ctx)
+  mock.queryClient.setQueryData(BOARD_KEY, DATA)
+  mock.queryClient.removeQueries({ queryKey: PROCS_KEY })
+  assert.ok(!rowBadge(ctx, 'r1').includes('data-sb-procs'), 'no data, no pill')
+  mock.queryClient.setQueryData(PROCS_KEY, PROCS)
+  const r1 = rowBadge(ctx, 'r1')
+  assert.ok(/data-sb-procs="1"[^>]*>1</.test(r1), r1)
+  assert.ok(/data-sb-procs[^>]*var\(--ui-green\)/.test(r1), 'green pill')
+  assert.ok(!rowBadge(ctx, 'r3').includes('data-sb-procs'), 'none running')
+  mock.queryClient.setQueryData(PROCS_KEY, { running: 0, processes: PROCS.processes.slice(2) })
+  assert.ok(!rowBadge(ctx, 'r2').includes('data-sb-procs'), 'finished only')
+  mock.queryClient.setQueryData(PROCS_KEY, PROCS)
+})
+
+test('clicks (jsdom): "Bu sohbet" filters to the focused session; Stop posts to the row\'s own session', { timeout: 10000 }, async () => {
+  const { JSDOM } = await import('jsdom')
+  const dom = new JSDOM('<!doctype html><div id="root"></div>')
+  const saved = { window: globalThis.window, document: globalThis.document }
+  globalThis.window = dom.window
+  globalThis.document = dom.window.document
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  const { act } = await import('react')
+  const { createRoot } = await import('react-dom/client')
+  const ctx = fakeCtx()
+  const seen = []
+  ctx.rest = async (path, opts) => { seen.push([path, opts]); return path.endsWith('/stop') ? { ok: true } : path === '/settings' ? SETTINGS_TR : PROCS }
+  plugin.register(ctx)
+  mock.queryClient.setQueryData(SETTINGS_KEY, SETTINGS_TR)
+  mock.queryClient.setQueryData(PROCS_KEY, PROCS)
+  const el = dom.window.document.getElementById('root')
+  const root = createRoot(el)
+  try {
+    await act(async () => { root.render(jsx(sb.ProcessesPane, { sessionId: 'r1' })) })
+    assert.ok(el.textContent.includes('instaLLM API sunucusu'))
+    const button = text => [...el.querySelectorAll('button')].find(b => b.textContent === text)
+    await act(async () => { button('Bu sohbet').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })) })
+    assert.ok(!el.textContent.includes('instaLLM API sunucusu'), 'other session hidden after click')
+    await act(async () => { button('Hepsi').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })) })
+    const rowOf = text => [...el.querySelectorAll('[data-proc]')].find(r => r.textContent.includes(text))
+    const stop = [...rowOf('instaLLM API sunucusu').querySelectorAll('button')].find(b => b.textContent === 'Durdur')
+    await act(async () => { stop.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })) })
+    assert.deepEqual(seen.find(([path]) => path.endsWith('/stop')), ['/processes/r2/stop', { method: 'POST', body: { proc_id: 'proc_d' } }])
+  } finally {
+    await act(async () => root.unmount())
+    globalThis.window = saved.window
+    globalThis.document = saved.document
+  }
 })

@@ -281,9 +281,19 @@ export const MESSAGES = {
     filesOpenFailed: "Dosya VS Code'da açılamadı",
     fileKind: { created: 'yeni', edited: 'düzenlendi', media: 'paylaşıldı' },
     procsTab: 'Arka plan',
-    procsEmpty: 'Bu sohbette arka planda çalışan iş yok',
+    procsEmpty: 'Arka planda çalışan iş yok',
     procState: { running: 'çalışıyor', exited: 'bitti', stopped: 'durduruldu', unknown: 'bilinmiyor' },
-    procsOpen: 'Aç',
+    procsOpen: 'Aç :{port}',
+    procsHeader: 'Tüm sohbetler',
+    procsRunningCount: '{n} çalışıyor',
+    procsFilterAll: 'Hepsi',
+    procsFilterMine: 'Bu sohbet',
+    procsGroupRunning: 'Çalışıyor',
+    procsGroupDone: 'Son bitenler',
+    procsCurrent: 'bu sohbet',
+    procsSince: '{dur} · başlangıç {time}',
+    procsFooter: 'Biten işler 24 saat listede kalır.',
+    procsBadge: '{n} arka plan işi çalışıyor',
     procsStop: 'Durdur',
     procsStopFailed: 'İş durdurulamadı'
   },
@@ -433,9 +443,19 @@ export const MESSAGES = {
     filesOpenFailed: 'Could not open the file in VS Code',
     fileKind: { created: 'new', edited: 'edited', media: 'shared' },
     procsTab: 'Background',
-    procsEmpty: 'No background processes in this session',
+    procsEmpty: 'No background processes',
     procState: { running: 'running', exited: 'done', stopped: 'stopped', unknown: 'unknown' },
-    procsOpen: 'Open',
+    procsOpen: 'Open :{port}',
+    procsHeader: 'All sessions',
+    procsRunningCount: '{n} running',
+    procsFilterAll: 'All',
+    procsFilterMine: 'This session',
+    procsGroupRunning: 'Running',
+    procsGroupDone: 'Recently finished',
+    procsCurrent: 'this session',
+    procsSince: '{dur} · since {time}',
+    procsFooter: 'Finished processes stay listed for 24 hours.',
+    procsBadge: '{n} background processes running',
     procsStop: 'Stop',
     procsStopFailed: 'Could not stop the process'
   }
@@ -1320,6 +1340,7 @@ function Badge({ sessionId, card, mode, compact, settings, subagents = [] }) {
 
 function RowBadge({ sessionId }) {
   const q = useBoard(false)
+  const procs = useAllProcesses()
   const lang = useLang(q.data?.settings, q.data?.system_language)
   usePaletteSync(q.data?.settings, q.data?.system_language)
   if (!q.data) return null
@@ -1330,13 +1351,22 @@ function RowBadge({ sessionId }) {
   const subagents = subagentsOf(q.data, ids)
   const badge = h(Badge, { sessionId, card, mode: q.data.settings?.badge_text || 'short', compact: true, settings: q.data.settings, subagents })
   const running = subagentCounts(subagents).running
-  if (!running) return withLang(lang, badge)
+  const procCount = runningProcCount(procs.data, sessionId)
+  if (!running && !procCount) return withLang(lang, badge)
   const label = t(lang, 'subagentsRunning', { n: running })
+  const procLabel = t(lang, 'procsBadge', { n: procCount })
   return withLang(lang, h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 3 } }, badge,
-    h('span', {
+    running ? h('span', {
       title: label, 'aria-label': label,
       style: { fontSize: 10.5, color: 'var(--ui-accent)', fontWeight: 600 }
-    }, `⟳${running}`)))
+    }, `⟳${running}`) : null,
+    procCount ? h('span', {
+      'data-sb-procs': String(procCount), title: procLabel, 'aria-label': procLabel,
+      style: {
+        fontSize: 10.5, lineHeight: '14px', padding: '0 5px', borderRadius: 7, fontWeight: 600, color: 'var(--ui-green)',
+        background: 'color-mix(in srgb, var(--ui-green) 16%, transparent)'
+      }
+    }, String(procCount)) : null))
 }
 
 // ── Kanban page ────────────────────────────────────────────────────────────────────────────────
@@ -1758,10 +1788,21 @@ export function SessionFilesPane({ sessionId } = {}) {
 }
 
 // ── background processes pane (right panel tab) ────────────────────────────────────────────────
-// Background processes the focused session started (terminal background=true), newest first, with live
-// status, listening ports, Open (first port in the browser) and Stop (backend only stops recorded processes).
+// Background processes of ALL sessions (terminal background=true): running first, then the ones that finished in the
+// last 24 h. Each row: what it is (description), project · session, command; Open (first port) and Stop while running.
+// The same query feeds the green running count on the session row badge (one shared poller).
 const PROCS_REFRESH_MS = 3000
+const PROCS_KEY = [...QK, 'procs-all']
 const PROC_DOT = { running: 'var(--ui-green)', exited: 'var(--ui-text-quaternary)', stopped: 'var(--ui-yellow)', unknown: 'var(--ui-text-quaternary)' }
+
+function useAllProcesses() {
+  return sdk.useQuery({ queryKey: PROCS_KEY, queryFn: () => CTX.rest('/processes'), refetchInterval: PROCS_REFRESH_MS, staleTime: 1000 })
+}
+
+function runningProcCount(data, sessionId) {
+  if (!data || !sessionId) return 0
+  return (data.processes || []).filter(p => p.session_id === sessionId && p.state === 'running').length
+}
 
 // Stops in flight (proc_id): a stop can take up to 5 s; a second click meanwhile is ignored (it would get a 409).
 const STOPPING = new Set()
@@ -1776,7 +1817,7 @@ export async function stopSessionProcess(sessionId, procId, lang = DEFAULT_LANG)
     return null
   } finally {
     STOPPING.delete(procId)
-    sdk.queryClient?.invalidateQueries?.({ queryKey: [...QK, 'procs', sessionId] })
+    sdk.queryClient?.invalidateQueries?.({ queryKey: PROCS_KEY })
   }
 }
 
@@ -1794,33 +1835,65 @@ export function procStateText(proc, lang = DEFAULT_LANG) {
   return state === 'exited' && proc.exit_code != null ? `${label} · ${proc.exit_code}` : label
 }
 
-const procBtn = { fontSize: 11, padding: '1px 8px', borderRadius: 4, border: '1px solid var(--ui-stroke-primary)', background: 'var(--ui-bg-elevated, transparent)', color: 'var(--ui-text-secondary)', cursor: 'pointer', whiteSpace: 'nowrap' }
+// Right-aligned time text: running → "{dur} · since HH:MM"; finished → "<state>[ · code] · {dur}" (a dead row
+// without a stored end shows no duration — a now-based one would keep growing); unknown → just the label.
+export function procSinceText(proc, lang = DEFAULT_LANG, now = Date.now() / 1000) {
+  const state = PROC_DOT[proc.state] ? proc.state : 'unknown'
+  const started = Number(proc.started_at) || 0
+  if (state === 'running') return started ? t(lang, 'procsSince', { dur: spanText(now - started, lang), time: clock(started) }) : t(lang, 'procState.running')
+  const label = procStateText(proc, lang)
+  if (state === 'unknown' || !started || !proc.ended_at) return label
+  return `${label} · ${spanText(proc.ended_at - started, lang)}`
+}
 
-function ProcessRow({ proc, sessionId, lang }) {
+const procMuted = { color: 'var(--ui-text-tertiary)' }
+const procBtn = { fontSize: 11.5, padding: '1px 9px', borderRadius: 5, border: '1px solid var(--ui-stroke-primary)', background: 'var(--ui-bg-elevated, transparent)', color: 'var(--ui-text-primary)', cursor: 'pointer', whiteSpace: 'nowrap' }
+const ellipsis = { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }
+
+function ProcessRow({ proc, current, lang }) {
   const state = PROC_DOT[proc.state] ? proc.state : 'unknown'
   const running = state === 'running'
   const ports = running ? (proc.ports || []) : []
-  const started = Number(proc.started_at) || 0
-  // A dead row without a stored end shows no duration (a now-based one would keep growing).
-  const end = proc.ended_at || (running ? Date.now() / 1000 : 0)
   const [, setPending] = useState(false)
   const stopping = STOPPING.has(proc.proc_id)
   const onStop = () => {
     setPending(true)
-    stopSessionProcess(sessionId, proc.proc_id, lang).finally(() => setPending(false))
+    stopSessionProcess(proc.session_id, proc.proc_id, lang).finally(() => setPending(false))
   }
-  const btn = (label, onClick, disabled = false) => h('button', { type: 'button', onClick, disabled, style: disabled ? { ...procBtn, opacity: 0.5, cursor: 'default' } : procBtn }, label)
-  return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 2, padding: '5px 10px', fontSize: 12.5, lineHeight: '18px', minWidth: 0, borderRadius: 4 } },
-    h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 } },
-      h('span', { 'aria-hidden': true, style: { width: 7, height: 7, borderRadius: '50%', background: PROC_DOT[state], flexShrink: 0 } }),
-      h('span', { title: proc.command, style: { fontFamily: 'var(--font-mono, monospace)', fontSize: 12, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', flex: 1, minWidth: 0 } }, proc.command),
-      ports.length ? btn(t(lang, 'procsOpen'), () => openProcessPort(ports[0])) : null,
-      running ? btn(t(lang, 'procsStop'), onStop, stopping) : null),
-    h('div', { style: { display: 'flex', alignItems: 'baseline', gap: 8, paddingLeft: 13, fontSize: 11, minWidth: 0, ...fileMuted } },
-      h('span', { style: { whiteSpace: 'nowrap', color: running ? 'var(--ui-green)' : undefined } }, procStateText(proc, lang)),
-      ports.length ? h('span', { style: { whiteSpace: 'nowrap' } }, ports.map(p => `:${p}`).join(' ')) : null,
-      started && end ? h('span', { style: { whiteSpace: 'nowrap' } }, spanText(end - started, lang)) : null,
-      h('span', { title: proc.cwd || '', style: { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', flex: 1, minWidth: 0 } }, proc.dir || '')))
+  const btn = (label, onClick, disabled = false, extra = {}) => h('button', {
+    type: 'button', onClick, disabled, style: { ...procBtn, ...extra, ...(disabled ? { opacity: 0.5, cursor: 'default' } : {}) }
+  }, label)
+  const what = proc.description || proc.command || proc.proc_id
+  const sid = String(proc.session_id || '')
+  const title = proc.session_title || (sid.length > 8 ? `…${sid.slice(-6)}` : sid)
+  const indent = { marginLeft: 16 }
+  return h('div', {
+    'data-proc': proc.proc_id,
+    style: {
+      padding: '9px 12px', borderBottom: '1px solid var(--ui-stroke-tertiary, var(--ui-stroke-primary))', minWidth: 0,
+      background: current && running ? 'color-mix(in srgb, var(--ui-accent) 5%, transparent)' : undefined
+    }
+  },
+  h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 } },
+    h('span', { 'aria-hidden': true, style: { width: 8, height: 8, borderRadius: '50%', background: PROC_DOT[state], flexShrink: 0 } }),
+    h('span', {
+      title: what,
+      style: { ...ellipsis, fontSize: 13, fontWeight: running ? 600 : 500, color: running ? 'var(--ui-text-primary)' : 'var(--ui-text-secondary)', flex: 1 }
+    }, what),
+    h('span', { style: { marginLeft: 'auto', fontSize: 11.5, whiteSpace: 'nowrap', color: 'var(--ui-text-secondary)', fontVariantNumeric: 'tabular-nums', flexShrink: 0 } },
+      procSinceText(proc, lang))),
+  h('div', { style: { ...indent, marginTop: 3, display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: 'var(--ui-text-secondary)', minWidth: 0 } },
+    proc.project ? h('span', { style: { background: 'color-mix(in srgb, var(--ui-text-primary) 6%, transparent)', borderRadius: 4, padding: '0 5px', color: 'var(--ui-text-primary)', whiteSpace: 'nowrap', flexShrink: 0 } }, proc.project) : null,
+    h('span', { title: proc.session_title || sid, style: { ...ellipsis, flexShrink: 1 } }, `· ${title}`),
+    current ? h('span', { 'aria-hidden': true, style: { color: 'var(--ui-accent)', flexShrink: 0 } }, '·') : null,
+    current ? h('span', { style: { color: 'var(--ui-accent)', fontWeight: 600, whiteSpace: 'nowrap', flexShrink: 0 } }, t(lang, 'procsCurrent')) : null),
+  running && proc.command ? h('div', {
+    title: proc.command,
+    style: { ...indent, ...ellipsis, ...procMuted, marginTop: 4, fontFamily: 'var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace)', fontSize: 11 }
+  }, proc.command) : null,
+  running ? h('div', { style: { ...indent, marginTop: 6, display: 'flex', gap: 6 } },
+    ports.length ? btn(t(lang, 'procsOpen', { port: ports[0] }), () => openProcessPort(ports[0])) : null,
+    btn(t(lang, 'procsStop'), onStop, stopping, { color: 'var(--ui-red)' })) : null)
 }
 
 function ProcessesTabTitle() {
@@ -1828,26 +1901,50 @@ function ProcessesTabTitle() {
   return t(useLang(settings.data?.settings, settings.data?.system_language), 'procsTab')
 }
 
-export function ProcessesPane({ sessionId } = {}) {
+// `sessionId` overrides the focused session (tests / preview); `initialFilter` 'all' | 'mine'.
+export function ProcessesPane({ sessionId, initialFilter = 'all' } = {}) {
   const focused = useFocusedSessionId()
   const sid = sessionId === undefined ? focused : sessionId
   const settings = useSettingsQuery()
   const lang = useLang(settings.data?.settings, settings.data?.system_language)
-  const q = sdk.useQuery({
-    queryKey: [...QK, 'procs', sid],
-    queryFn: () => CTX.rest(`/processes/${enc(sid)}`),
-    enabled: !!sid,
-    refetchInterval: PROCS_REFRESH_MS,
-    staleTime: 1000
-  })
-  const note = text => h('div', { style: { padding: '10px 12px', fontSize: 12.5, ...fileMuted } }, text)
+  const q = useAllProcesses()
+  const [filter, setFilter] = useState(initialFilter)
+  const mine = filter === 'mine' && !!sid
+  const note = (text, extra = {}) => h('div', { style: { padding: '10px 12px', fontSize: 12.5, ...procMuted, ...extra } }, text)
+  if (q.isError) return withLang(lang, note(extractError(q.error, lang)))
+  if (!q.data) return withLang(lang, note(t(lang, 'loading')))
+  const all = q.data.processes || []
+  const runningAll = Number.isFinite(q.data.running) ? q.data.running : all.filter(p => p.state === 'running').length
+  const rows = mine ? all.filter(p => p.session_id === sid) : all
+  const chip = (id, label, disabled = false) => {
+    const on = (id === 'mine') === mine
+    return h('button', {
+      type: 'button', disabled, onClick: () => setFilter(id), 'aria-pressed': on,
+      style: {
+        fontSize: 11, padding: '2px 8px', borderRadius: 10, border: 'none', cursor: disabled ? 'default' : 'pointer',
+        opacity: disabled ? 0.5 : 1, whiteSpace: 'nowrap',
+        background: on ? 'color-mix(in srgb, var(--ui-accent) 14%, transparent)' : 'color-mix(in srgb, var(--ui-text-primary) 6%, transparent)',
+        color: on ? 'var(--ui-accent)' : 'var(--ui-text-secondary)'
+      }
+    }, label)
+  }
+  const header = h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, padding: '10px 12px 6px', fontSize: 12, ...procMuted } },
+    h('span', { style: { fontWeight: 600, fontSize: 12.5, color: 'var(--ui-text-primary)' } }, t(lang, 'procsHeader')),
+    h('span', null, `· ${t(lang, 'procsRunningCount', { n: runningAll })}`),
+    h('div', { style: { marginLeft: 'auto', display: 'flex', gap: 4 } },
+      chip('all', t(lang, 'procsFilterAll')), chip('mine', t(lang, 'procsFilterMine'), !sid)))
+  const group = label => h('div', { style: { padding: '8px 12px 2px', fontSize: 10.5, textTransform: 'uppercase', letterSpacing: '.05em', ...procMuted } }, label)
+  const row = proc => h(ProcessRow, { key: proc.proc_id, proc, current: !!sid && proc.session_id === sid, lang })
+  const running = rows.filter(p => p.state === 'running'), done = rows.filter(p => p.state !== 'running')
   let body
-  if (!sid) body = note(t(lang, 'filesNoSession'))
-  else if (q.isError) body = note(extractError(q.error, lang))
-  else if (!q.data) body = note(t(lang, 'loading'))
-  else if (!(q.data.processes || []).length) body = note(t(lang, 'procsEmpty'))
-  else body = h(Fragment, null, ...q.data.processes.map(proc => h(ProcessRow, { key: proc.proc_id, proc, sessionId: sid, lang })))
-  return withLang(lang, h('div', { style: { height: '100%', overflowY: 'auto', paddingTop: 4 } }, body))
+  if (!rows.length) body = note(t(lang, 'procsEmpty'))
+  else {
+    body = h(Fragment, null,
+      running.length ? group(t(lang, 'procsGroupRunning')) : null, ...running.map(row),
+      done.length ? group(t(lang, 'procsGroupDone')) : null, ...done.map(row),
+      note(t(lang, 'procsFooter'), { fontSize: 11, padding: '8px 12px' }))
+  }
+  return withLang(lang, h('div', { style: { height: '100%', overflowY: 'auto' } }, header, body))
 }
 
 export default {

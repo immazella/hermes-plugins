@@ -21,7 +21,7 @@ Install: `hermes plugins install immazella/hermes-plugins/session-board --enable
 | **Hovering the badge.** Status lines and recent actions: in time order, coloured group name, target, line delta, duration, ✓/✗; test results as pills. Stays open when the pointer moves onto the panel, and scrolls. ![badge panel](docs/screenshots/badge-tooltip.png) | **Clicking the badge.** Stage and substate change from a single menu. A choice that breaks a rule is rejected. ![badge menu](docs/screenshots/badge-menu.png) |
 | **Risk swimlanes.** "Group by" gives work type / delegation / risk / project lanes. ![risk grouping](docs/screenshots/group-risk.png) | **Waiting on me.** Only cards awaiting approval, awaiting information, or not yet reviewed. ![waiting on me](docs/screenshots/waiting-on-me.png) |
 | **Subagents.** A `Subagents 2/4 · ⟳1 · ✗1` summary, status, goal and duration per row. Nested subagents are indented. ![subagents](docs/screenshots/subagents.png) | **Settings** (Settings → Plugins → Session Board). WIP limit, staleness threshold, tool lists, test patterns, default grouping, badge text, language. ![settings](docs/screenshots/settings.png) |
-| **Session files** (right panel, next to Files). Files the open session wrote, edited or shared (`MEDIA:`), newest first; a click opens the file in VS Code. ![session files](docs/screenshots/session-files.png) | **Background** (right panel, next to Session files). Background processes the open session started, newest first: status, port, duration, folder; **Open** for a listening port, **Stop** while running. ![background processes](docs/screenshots/session-processes.png) |
+| **Session files** (right panel, next to Files). Files the open session wrote, edited or shared (`MEDIA:`), newest first; a click opens the file in VS Code. ![session files](docs/screenshots/session-files.png) | **Background** (right panel, next to Session files). Background processes of all sessions, running first: what each one is (the agent's `session_process_note`), project · session, running time, command; **Open :port** and **Stop** while running; filter All / This session. ![background processes](docs/screenshots/session-processes.png) |
 
 ## What it does
 
@@ -281,12 +281,22 @@ cannot be clicked.
 
 ### Background processes
 
-A **Background** tab (TR: *Arka plan*) sits in the same right-panel zone. It lists the processes the focused session
-started with `terminal(background=true)`, newest first, refreshed every 3 s: a coloured dot and status (**running**,
-**done · <exit code>**, **stopped**, **unknown**), the command (one line, full text on hover), listening ports (`:8765`),
-duration and folder. **Open** opens `http://127.0.0.1:<first port>` while a running process listens; **Stop** asks the
-backend to stop it (no confirmation). The backend only stops a process recorded for that session whose PID still has the
-recorded start time (SIGTERM, to the process group when the PID leads one; SIGKILL after 5 s).
+A **Background** tab (TR: *Arka plan*) sits in the same right-panel zone. It lists the background processes
+(`terminal(background=true)`) of **all sessions**, refreshed every 3 s: a header **All sessions · N running**, a filter
+**All / This session** (the focused session; default All), then two groups — **Running** and **Recently finished**
+(finished processes stay listed for 24 h after they end; an empty group is hidden). Each row shows:
+
+- a coloured dot and a bold one-line description — the agent saves it with `session_process_note` right after starting
+  the process (≤80 chars); without one, a guess from the command (e.g. "<project> web sunucusu");
+- on the right, the running time and start clock (**32 min · since 17:49**), or for finished rows **done · <exit code> ·
+  <duration>**, **stopped · <duration>**, **unknown**;
+- the project chip and the session title, plus **this session** on the focused session's rows;
+- the command (monospace, full text on hover) and the buttons **Open :<port>** (opens `http://127.0.0.1:<first port>`)
+  and **Stop** (no confirmation) while running.
+
+Stop is checked against the process's own session: the backend only stops a process recorded for that session whose
+PID still has the recorded start time (SIGTERM, to the process group when the PID leads one; SIGKILL after 5 s). The
+session row badge shows a small green number — that session's running background processes (same 3 s query, shared).
 
 ## REST
 
@@ -298,6 +308,7 @@ recorded start time (SIGTERM, to the process group when the PID leads one; SIGKI
 | POST | `/cards/{id}/labels` | `{delegation?, risk?, verification?, work_type?}` (`null` clears) |
 | GET | `/files/{id}` | → `{session_id, files: [{path, name, dir, kind (created/edited/media), first_at, last_at, count, exists}]}`, newest first (≤500) |
 | POST | `/files/{id}/open` | `{path}` → `{ok, via: code/open}`; 400 no path, 404 not a file of this session, 410 file gone, 503 launch failed |
+| GET | `/processes` | → `{processes: [{proc_id, session_id, session_title, project, description, command, cwd, dir, started_at, ended_at, exit_code, state, ports, pid}], running}` — all sessions: running first, then finished in the last 24 h (newest end first) |
 | GET | `/processes/{id}` | → `{session_id, processes: [{proc_id, command, cwd, dir, started_at, ended_at, exit_code, state (running/exited/stopped/unknown), ports, pid}]}`, newest first |
 | POST | `/processes/{id}/stop` | `{proc_id}` → `{ok: true}`; 400 / 403 / 404 / 409 with `detail` |
 | GET/PUT | `/settings` | `{settings, system_language}`; PUT takes a partial settings object; 422 on an invalid value |
