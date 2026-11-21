@@ -413,7 +413,7 @@ class FilesApi(ApiBase):
         self.assertEqual((r.status_code, r.json()["detail"]), (503, "editor launch failed"))
 
 
-class ProcessesApi(ApiBase):
+class ProcessesBase(ApiBase):
     def setUp(self):
         super().setUp()
         self.procs = self.api.core("procs")
@@ -441,6 +441,8 @@ class ProcessesApi(ApiBase):
         self.assertEqual(r.json()["session_id"], sid)
         return {p["proc_id"]: p for p in r.json()["processes"]}
 
+
+class ProcessesApi(ProcessesBase):
     def test_list_running_then_exited_child(self):
         p = self.child()
         self.record("s1", "proc_a", p.pid, self.procs.pid_start(p.pid))
@@ -541,6 +543,104 @@ class ProcessesApi(ApiBase):
         self.record("s1", "proc_a", p.pid, self.procs.pid_start(p.pid))
         with mock.patch.object(self.procs, "stop", mock.Mock(side_effect=ProcessLookupError)):
             self.assertEqual(self.post("/processes/s1/stop", {"proc_id": "proc_a"}).status_code, 409)
+
+
+class AllProcessesApi(ProcessesBase):
+    """``GET /processes``: every session's background processes with title, project and description."""
+
+    def all(self):
+        r = self.client.get("/api/plugins/session-board/processes")
+        self.assertEqual(r.status_code, 200)
+        return r.json()
+
+    def test_two_sessions_listed_with_titles_projects_and_fallback_description(self):
+        a, b = self.child(), self.child()
+        self.record("s1", "proc_a", a.pid, self.procs.pid_start(a.pid))
+        self.record("s2", "proc_b", b.pid, self.procs.pid_start(b.pid), cwd="/tmp/notlar/srv")
+        body = self.all()
+        self.assertEqual(body["running"], 2)
+        rows = {p["proc_id"]: p for p in body["processes"]}
+        self.assertEqual(set(rows), {"proc_a", "proc_b"})
+        ra, rb = rows["proc_a"], rows["proc_b"]
+        self.assertEqual((ra["session_id"], ra["session_title"], ra["project"]), ("s1", "Birinci", "VaxOnVaxOff"))
+        self.assertEqual((rb["session_id"], rb["session_title"], rb["project"]), ("s2", "İkinci", "notlar"))
+        self.assertEqual((ra["dir"], rb["dir"]), ("web/api", "srv"))
+        self.assertEqual(ra["description"], self.procs.describe("sleep 30", "VaxOnVaxOff"))
+        self.assertEqual(rb["description"], self.procs.describe("sleep 30", "notlar"))
+        for row in (ra, rb):
+            self.assertEqual((row["state"], row["ports"], row["command"]), ("running", [], "sleep 30"))
+            self.assertEqual(set(row), {"proc_id", "session_id", "session_title", "project", "description", "command",
+                                        "cwd", "dir", "started_at", "ended_at", "exit_code", "state", "ports", "pid"})
+
+    def test_stored_description_and_project_win(self):
+        p = self.child()
+        ok = self.store.record_process("s1", {"proc_id": "proc_a", "pid": p.pid, "command": "npm run dev",
+                                              "cwd": "/Users/x/VaxOnVaxOff/web", "project": "Vax"},
+                                       self.procs.pid_start(p.pid))
+        self.assertTrue(ok)
+        self.assertTrue(self.store.set_description("s1", "proc_a", "Web önizleme sunucusu"))
+        row = self.all()["processes"][0]
+        self.assertEqual((row["project"], row["description"]), ("Vax", "Web önizleme sunucusu"))
+
+    def test_session_without_meta_has_empty_title(self):
+        self.store.ensure("s3")  # a card with no state.db session row
+        p = self.child()
+        self.record("s3", "proc_c", p.pid, self.procs.pid_start(p.pid), cwd=None, command="python3 serve.py")
+        row = self.all()["processes"][0]
+        self.assertEqual((row["session_id"], row["session_title"], row["project"], row["dir"]), ("s3", "", "", ""))
+        self.assertEqual(row["description"], self.procs.describe("python3 serve.py", ""))
+
+    def test_missing_state_db_still_lists(self):
+        self.api.state_db_path = lambda: Path("/nonexistent/state.db")
+        p = self.child()
+        self.record("s1", "proc_a", p.pid, self.procs.pid_start(p.pid))
+        row = self.all()["processes"][0]
+        self.assertEqual((row["session_title"], row["project"], row["state"]), ("", "", "running"))
+
+    def test_order_running_first_then_recently_finished_and_old_rows_dropped(self):
+        now = self.store.now()
+        with mock.patch.object(self.store, "now", return_value=now - 30 * 3600):
+            self.record("s1", "proc_old", None, None)
+        with mock.patch.object(self.store, "now", return_value=now - 25 * 3600):
+            self.store.update_process("proc_old", "exited", 0)  # ended 25 h ago: no longer listed
+        with mock.patch.object(self.store, "now", return_value=now - 3 * 3600):
+            self.record("s1", "proc_f1", None, None)
+            self.record("s2", "proc_f2", None, None)
+        with mock.patch.object(self.store, "now", return_value=now - 2 * 3600):
+            self.store.update_process("proc_f1", "exited", 0)
+        with mock.patch.object(self.store, "now", return_value=now - 3600):
+            self.store.update_process("proc_f2", "stopped")
+        a, b = self.child(), self.child()
+        with mock.patch.object(self.store, "now", return_value=now - 60):
+            self.record("s1", "proc_r_old", a.pid, self.procs.pid_start(a.pid))
+        with mock.patch.object(self.store, "now", return_value=now - 10):
+            self.record("s2", "proc_r_new", b.pid, self.procs.pid_start(b.pid))
+        self.record("s2", "proc_unknown", None, None)  # state "unknown", no end: after every finished row
+        body = self.all()
+        self.assertEqual([p["proc_id"] for p in body["processes"]],
+                         ["proc_r_new", "proc_r_old", "proc_f2", "proc_f1", "proc_unknown"])
+        self.assertEqual(body["running"], 2)
+
+    def test_dead_running_row_written_back_like_the_session_route(self):
+        p = self.child()
+        self.record("s2", "proc_b", p.pid, self.procs.pid_start(p.pid))
+        p.kill()
+        p.wait()
+        body = self.all()
+        self.assertEqual((body["running"], body["processes"][0]["state"]), (0, "exited"))
+        self.assertEqual(self.store.process("s2", "proc_b")["state"], "exited")
+        self.assertIsNotNone(body["processes"][0]["ended_at"])
+
+    def test_empty_and_routes_coexist(self):
+        self.assertEqual(self.all(), {"processes": [], "running": 0})
+        p = self.child()
+        self.record("s1", "proc_a", p.pid, self.procs.pid_start(p.pid))
+        self.assertEqual(set(self.rows("s1")), {"proc_a"})
+        self.assertEqual(len(self.all()["processes"]), 1)
+        self.assertEqual(self.post("/processes/s1/stop", {"proc_id": "nope"}).status_code, 404)
+        self.assertEqual(self.post("/processes/s1/stop", {"proc_id": "proc_a"}).status_code, 200)
+        p.wait(timeout=5)
+        self.assertEqual(self.all()["processes"][0]["state"], "stopped")
 
 
 class Editor(unittest.TestCase):

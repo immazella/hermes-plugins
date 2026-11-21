@@ -321,6 +321,33 @@ async def _live_process(store, session_id: str, row: dict, folders: list[str]) -
             "dir": _display_cwd(row["cwd"], folders), "state": state, "ports": ports}
 
 
+def _all_order(row: dict) -> tuple:
+    """Running first (newest start first), then the rest (newest end first; no end last)."""
+    if row["state"] == "running":
+        return (0, -(row["started_at"] or 0))
+    ended = row["ended_at"]
+    return (1, 0, -ended) if ended is not None else (1, 1, -(row["started_at"] or 0))
+
+
+@router.get("/processes")
+async def list_all_processes() -> dict:
+    """Every session's running processes plus those finished within the last 24 h, with session title/project."""
+    store = runtime.get_store()
+    rows = await run_in_threadpool(store.processes_all, store.now())
+    roots = list(dict.fromkeys(r["root_id"] for r in rows))
+    meta = await run_in_threadpool(_session_meta, roots) if roots else {}
+    folders = {root: await run_in_threadpool(_session_folders, [root]) for root in roots}
+    out = []
+    for r in rows:
+        root, info = r["root_id"], meta.get(r["root_id"], {})
+        live = await _live_process(store, root, r, folders[root])
+        project = r.get("project") or info.get("project") or ""
+        out.append({**live, "session_id": root, "session_title": info.get("title", ""), "project": project,
+                    "description": r.get("description") or procs.describe(r["command"], project)})
+    out.sort(key=_all_order)
+    return {"processes": out, "running": sum(1 for p in out if p["state"] == "running")}
+
+
 @router.get("/processes/{session_id}")
 async def list_processes(session_id: str) -> dict:
     store = runtime.get_store()
