@@ -411,10 +411,18 @@ class DeriverProcesses(unittest.TestCase):
         row = self.store.processes_all(self.clock.t)[0]
         self.assertEqual((row["cwd"], row["project"]), ("/w/demo", "demo"))
 
-    def test_workdir_wins_over_leading_cd(self):
-        with mock.patch.object(procs, "project_of", return_value="w") as project_of:
+    def test_leading_cd_wins_over_workdir(self):
+        with mock.patch.object(procs, "project_of", return_value="other") as project_of:
             self.d.on_tool_end("s1", "terminal", {"command": "cd /other && x", "background": True, "workdir": "/w"},
                                json.dumps({"session_id": "proc_wd", "pid": 1}))
+        project_of.assert_called_once_with("/other")
+        row = self.store.processes_all(self.clock.t)[0]
+        self.assertEqual((row["cwd"], row["project"]), ("/other", "other"))
+
+    def test_workdir_kept_without_absolute_leading_cd(self):
+        with mock.patch.object(procs, "project_of", return_value="w") as project_of:
+            self.d.on_tool_end("s1", "terminal", {"command": "cd rel && x", "background": True, "workdir": "/w"},
+                               json.dumps({"session_id": "proc_rel", "pid": 1}))
         project_of.assert_called_once_with("/w")
         self.assertEqual(self.store.processes_all(self.clock.t)[0]["cwd"], "/w")
 
