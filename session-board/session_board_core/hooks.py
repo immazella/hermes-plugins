@@ -67,6 +67,8 @@ def make_hooks(get_deriver: Callable[[], Deriver],
             d.on_review_end(sid(kw))  # a new live turn ends any running background review
         # The only hook that returns context: a short reminder to the main agent in an unclassified session
         # (appended to the user message; the system prompt is unchanged → prompt-cache safe).
+        if sid(kw):  # completion notices of background processes arrive inside the user message
+            d.on_process_notices(sid(kw), kw.get("user_message") or "")
         text = d.on_user_message(sid(kw), parent_session_id=kw.get("parent_session_id"), model=kw.get("model"))
         return {"context": text} if text else None
 

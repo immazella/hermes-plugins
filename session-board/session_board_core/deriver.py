@@ -16,6 +16,7 @@ from typing import Any, Optional
 
 from . import activity as act
 from . import files as sfiles
+from . import procs
 from . import rules
 from .store import Store
 
@@ -195,6 +196,23 @@ class Deriver:
         for path, created in sfiles.written_paths(tool_name, args or {}, parsed):
             new = created or (pre is not None and pre[0] == path and not pre[1])
             self.store.record_file(session_id, path, "created" if new else "edited")
+
+    def _procs_end(self, session_id: str, tool_name: str, args: Optional[dict], parsed: dict) -> None:
+        if not session_id:
+            return
+        proc = procs.started(tool_name, args or {}, parsed)
+        if proc:
+            self.store.record_process(session_id, proc, procs.pid_start(proc["pid"]))
+            return
+        ended = procs.managed(tool_name, args or {}, parsed)
+        if ended:
+            self.store.update_process(*ended)
+
+    def on_process_notices(self, session_id: str, text: Optional[str]) -> None:
+        """Background-process completion notices Hermes injected into the user message end their rows."""
+        with self._lock:
+            for proc_id, state, exit_code in procs.notices(text or ""):
+                self._display(self.store.update_process, proc_id, state, exit_code)
 
     def on_response(self, session_id: str, text: str) -> None:
         """The assistant's final reply: every ``MEDIA:`` path is listed as a shared file."""
@@ -436,8 +454,9 @@ class Deriver:
         with self._lock:
             parsed = _parse_result(result)
             failed_status = status not in (None, "", "ok", "success")
-            self._display(self._files_end, session_id, tool_name, args,
-                          {**parsed, "error": parsed.get("error") or status} if failed_status else parsed, tool_call_id)
+            checked = {**parsed, "error": parsed.get("error") or status} if failed_status else parsed
+            self._display(self._files_end, session_id, tool_name, args, checked, tool_call_id)
+            self._display(self._procs_end, session_id, tool_name, args, checked)
             self._display(self._record_end, session_id, tool_name, args, parsed, tool_call_id, duration_ms, status)
             card = self._card(session_id)
             if card is None:

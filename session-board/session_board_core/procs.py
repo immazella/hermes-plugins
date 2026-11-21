@@ -36,7 +36,7 @@ def started(tool_name: str, args: dict, parsed: dict) -> Optional[dict]:
     """``{proc_id, pid, command, cwd}`` when a background ``terminal`` start succeeded, else None."""
     if tool_name not in START_TOOLS or not isinstance(args, dict) or not isinstance(parsed, dict):
         return None
-    if not _truthy(args.get("background")):
+    if not _truthy(args.get("background")) or parsed.get("error"):
         return None
     proc_id, pid = parsed.get("session_id"), parsed.get("pid")
     if not isinstance(proc_id, str) or not proc_id.startswith("proc_"):
@@ -58,7 +58,7 @@ def managed(tool_name: str, args: dict, parsed: dict) -> Optional[tuple]:
     proc_id = args.get("session_id")
     if not isinstance(proc_id, str) or not proc_id:
         return None
-    if parsed.get("status") == "exited":
+    if parsed.get("status") in ("exited", "already_exited"):  # already_exited: a kill after the process ended
         code = parsed.get("exit_code")
         return (proc_id, "exited", code if isinstance(code, int) and not isinstance(code, bool) else None)
     if args.get("action") == "kill" and not parsed.get("error"):

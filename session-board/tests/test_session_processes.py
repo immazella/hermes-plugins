@@ -1,5 +1,6 @@
 """Session processes: background processes the agent started (terminal background=true) per session."""
 
+import json
 import os
 import re
 import sqlite3
@@ -11,7 +12,8 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from session_board_core import procs  # noqa: E402
+from session_board_core import hooks, procs  # noqa: E402
+from session_board_core.deriver import Deriver  # noqa: E402
 from session_board_core.store import _SCHEMA, Store  # noqa: E402
 
 
@@ -36,6 +38,8 @@ class Helpers(unittest.TestCase):
         self.assertIsNone(procs.started("terminal", {"command": "x", "background": True},
                                         {"session_id": "proc_a", "pid": "1"}))
         self.assertIsNone(procs.started("write_file", {"background": True}, {"session_id": "proc_a", "pid": 1}))
+        self.assertIsNone(procs.started("terminal", {"command": "x", "background": True},
+                                        {"session_id": "proc_a", "pid": 1, "error": "failed"}))
 
     def test_managed_exit_and_kill(self):
         self.assertEqual(procs.managed("process_manage", {"action": "wait", "session_id": "proc_a"},
@@ -43,6 +47,12 @@ class Helpers(unittest.TestCase):
         self.assertEqual(procs.managed("process", {"action": "kill", "session_id": "proc_a"}, {"success": True}),
                          ("proc_a", "stopped", None))
         self.assertIsNone(procs.managed("process", {"action": "poll", "session_id": "proc_a"}, {"status": "running"}))
+
+    def test_managed_kill_of_finished_process_is_exited(self):
+        self.assertEqual(procs.managed("process_manage", {"action": "kill", "session_id": "proc_a"},
+                                       {"status": "already_exited", "exit_code": 3}), ("proc_a", "exited", 3))
+        self.assertEqual(procs.managed("process", {"action": "kill", "session_id": "proc_a"},
+                                       {"status": "already_exited"}), ("proc_a", "exited", None))
 
     def test_managed_ignores_errors_and_other_tools(self):
         self.assertIsNone(procs.managed("process", {"action": "kill", "session_id": "proc_a"}, {"error": "no such"}))
@@ -281,6 +291,75 @@ class StoreProcesses(unittest.TestCase):
         store.ensure("s1")
         self.assertTrue(store.record_process("s1", proc("proc_a"), None))
         self.assertIn("session_processes", _SCHEMA)
+
+
+NOTICE = ("[IMPORTANT: Background process proc_x completed normally (exit code 2).\nCommand: sleep 1]\n"
+          "hello")
+
+
+class DeriverProcesses(unittest.TestCase):
+    def setUp(self):
+        self.store, self.clock = make_store(self)
+        self.d = Deriver(self.store)
+        self.d.on_user_message("s1", model="claude")
+
+    def start(self, sid="s1", status=None):
+        self.d.on_tool_end(sid, "terminal", {"command": "sleep 1", "background": True},
+                           json.dumps({"session_id": "proc_x", "pid": os.getpid()}), status=status)
+
+    def test_background_terminal_recorded(self):
+        self.start()
+        rows = self.store.processes_for("s1")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual((rows[0]["proc_id"], rows[0]["pid"], rows[0]["command"], rows[0]["state"]),
+                         ("proc_x", os.getpid(), "sleep 1", "running"))
+        self.assertEqual(rows[0]["pid_start"], procs.pid_start(os.getpid()))
+
+    def test_failed_status_not_recorded(self):
+        self.start(status="error")
+        self.assertEqual(self.store.processes_for("s1"), [])
+
+    def test_unknown_session_not_recorded(self):
+        self.start(sid="ghost")
+        self.assertEqual(self.store.processes_for("ghost"), [])
+
+    def test_process_manage_exit_updates(self):
+        self.start()
+        self.d.on_tool_end("s1", "process_manage", {"action": "wait", "session_id": "proc_x"},
+                           json.dumps({"status": "exited", "exit_code": 0}))
+        row = self.store.process("s1", "proc_x")
+        self.assertEqual((row["state"], row["exit_code"]), ("exited", 0))
+        self.assertIsNotNone(row["ended_at"])
+
+    def test_process_kill_stops(self):
+        self.start()
+        self.d.on_tool_end("s1", "process", {"action": "kill", "session_id": "proc_x"}, json.dumps({"success": True}))
+        self.assertEqual(self.store.process("s1", "proc_x")["state"], "stopped")
+
+    def test_notice_in_user_message_updates(self):
+        self.start()
+        h = hooks.make_hooks(lambda: self.d, resolve_session_key=lambda _k: None)
+        h["pre_llm_call"](session_id="s1", turn_id="t2", user_message=NOTICE)
+        row = self.store.process("s1", "proc_x")
+        self.assertEqual((row["state"], row["exit_code"]), ("exited", 2))
+
+    def test_pre_llm_call_return_unchanged_by_notice(self):
+        self.start()
+        h = hooks.make_hooks(lambda: self.d, resolve_session_key=lambda _k: None)
+        with_notice = h["pre_llm_call"](session_id="s2", turn_id="t1", user_message=NOTICE)
+        d2 = Deriver(make_store(self)[0])
+        h2 = hooks.make_hooks(lambda: d2, resolve_session_key=lambda _k: None)
+        self.assertEqual(with_notice, h2["pre_llm_call"](session_id="s2", turn_id="t1", user_message="hi"))
+
+    def test_on_process_notices_tolerates_empty(self):
+        self.start()
+        self.d.on_process_notices("s1", "")
+        self.d.on_process_notices("s1", None)
+        self.assertEqual(self.store.process("s1", "proc_x")["state"], "running")
+
+    def test_foreground_terminal_not_recorded(self):
+        self.d.on_tool_end("s1", "terminal", {"command": "ls"}, json.dumps({"output": "a", "exit_code": 0}))
+        self.assertEqual(self.store.processes_for("s1"), [])
 
 
 if __name__ == "__main__":
