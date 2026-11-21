@@ -3,6 +3,7 @@
 import importlib.util
 import os
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -410,6 +411,108 @@ class FilesApi(ApiBase):
         with mock.patch.object(self.editor, "open_in_vscode", mock.Mock(side_effect=OSError("nope"))):
             r = self.post("/files/s1/open", {"path": path})
         self.assertEqual((r.status_code, r.json()["detail"]), (503, "editor launch failed"))
+
+
+class ProcessesApi(ApiBase):
+    def setUp(self):
+        super().setUp()
+        self.procs = self.api.core("procs")
+        self.store.ensure("s1")
+        self.store.ensure("s2")
+
+    def child(self):
+        """A real ``sleep 30`` leading its own group; always killed and reaped in cleanup."""
+        p = subprocess.Popen(["sleep", "30"], start_new_session=True)
+
+        def cleanup():
+            if p.poll() is None:
+                p.kill()
+            p.wait()
+        self.addCleanup(cleanup)
+        return p
+
+    def record(self, sid, proc_id, pid, start, cwd: "str | None" = "/Users/x/VaxOnVaxOff/web/api", command="sleep 30"):
+        ok = self.store.record_process(sid, {"proc_id": proc_id, "pid": pid, "command": command, "cwd": cwd}, start)
+        self.assertTrue(ok)
+
+    def rows(self, sid="s1"):
+        r = self.client.get(f"/api/plugins/session-board/processes/{sid}")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["session_id"], sid)
+        return {p["proc_id"]: p for p in r.json()["processes"]}
+
+    def test_list_running_then_exited_child(self):
+        p = self.child()
+        self.record("s1", "proc_a", p.pid, self.procs.pid_start(p.pid))
+        row = self.rows()["proc_a"]
+        self.assertEqual((row["state"], row["ports"], row["pid"], row["command"]), ("running", [], p.pid, "sleep 30"))
+        self.assertEqual((row["dir"], row["cwd"]), ("web/api", "/Users/x/VaxOnVaxOff/web/api"))
+        for key in ("started_at", "ended_at", "exit_code"):
+            self.assertIn(key, row)
+        p.kill()
+        p.wait()
+        row = self.rows()["proc_a"]
+        self.assertEqual((row["state"], row["ports"], row["exit_code"]), ("exited", [], None))
+
+    def test_list_unknown_pid_stored_end_and_empty_session(self):
+        self.record("s1", "proc_nopid", None, None, cwd=None)
+        p = self.child()
+        self.record("s1", "proc_done", p.pid, self.procs.pid_start(p.pid))
+        self.store.update_process("proc_done", "stopped")  # alive PID but recorded stopped: never "running"
+        rows = self.rows()
+        self.assertEqual((rows["proc_nopid"]["state"], rows["proc_nopid"]["dir"]), ("unknown", ""))
+        self.assertEqual((rows["proc_done"]["state"], rows["proc_done"]["ports"]), ("stopped", []))
+        self.assertEqual(self.rows("nobody"), {})
+
+    def test_ports_listed_off_the_event_loop_only_for_running(self):
+        p = self.child()
+        self.record("s1", "proc_a", p.pid, self.procs.pid_start(p.pid))
+        with mock.patch.object(self.api, "run_in_threadpool", wraps=self.api.run_in_threadpool) as pool, \
+                mock.patch.object(self.procs, "listening_ports", mock.Mock(return_value=[8080])):
+            self.assertEqual(self.rows()["proc_a"]["ports"], [8080])
+        self.assertTrue(pool.called)
+
+    def test_stop_other_sessions_proc_is_404_and_missing_id_400(self):
+        p = self.child()
+        self.record("s2", "proc_b", p.pid, self.procs.pid_start(p.pid))
+        self.assertEqual(self.post("/processes/s1/stop", {"proc_id": "proc_b"}).status_code, 404)
+        self.assertEqual(self.post("/processes/s1/stop", {}).status_code, 400)
+        self.assertIsNone(p.poll())
+
+    def test_stop_reused_pid_is_409_and_child_survives(self):
+        p = self.child()
+        self.record("s1", "proc_a", p.pid, "Mon Jan  1 00:00:00 2001")
+        r = self.post("/processes/s1/stop", {"proc_id": "proc_a"})
+        self.assertEqual(r.status_code, 409)
+        self.assertIsNone(p.poll())
+
+    def test_stop_real_child(self):
+        p = self.child()
+        self.record("s1", "proc_a", p.pid, self.procs.pid_start(p.pid))
+        r = self.post("/processes/s1/stop", {"proc_id": "proc_a"})
+        self.assertEqual((r.status_code, r.json()), (200, {"ok": True}))
+        p.wait(timeout=5)
+        self.assertEqual(self.store.process("s1", "proc_a")["state"], "stopped")
+        self.assertEqual(self.rows()["proc_a"]["state"], "stopped")
+
+    def test_stop_permission_error(self):
+        p = self.child()
+        self.record("s1", "proc_a", p.pid, self.procs.pid_start(p.pid))
+        with mock.patch.object(self.procs, "stop", mock.Mock(side_effect=PermissionError)):
+            r = self.post("/processes/s1/stop", {"proc_id": "proc_a"})
+        self.assertEqual((r.status_code, r.json()["detail"]), (403, "not permitted"))
+        self.assertEqual(self.store.process("s1", "proc_a")["state"], "running")
+        with mock.patch.object(self.procs, "stop", mock.Mock(side_effect=PermissionError)), \
+                mock.patch.object(self.procs, "alive", mock.Mock(side_effect=[True, False])):
+            r = self.post("/processes/s1/stop", {"proc_id": "proc_a"})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(self.store.process("s1", "proc_a")["state"], "stopped")
+
+    def test_stop_process_died_meanwhile_is_409(self):
+        p = self.child()
+        self.record("s1", "proc_a", p.pid, self.procs.pid_start(p.pid))
+        with mock.patch.object(self.procs, "stop", mock.Mock(side_effect=ProcessLookupError)):
+            self.assertEqual(self.post("/processes/s1/stop", {"proc_id": "proc_a"}).status_code, 409)
 
 
 class Editor(unittest.TestCase):

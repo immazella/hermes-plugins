@@ -53,6 +53,7 @@ backfill = core("backfill")
 activity = core("activity")
 locale_detect = core("locale_detect")
 editor = core("editor")
+procs = core("procs")
 router = APIRouter()
 
 
@@ -290,3 +291,56 @@ async def open_file(session_id: str, body: dict = Body(default={})) -> dict:
     except OSError:
         raise HTTPException(status_code=503, detail="editor launch failed") from None
     return {"ok": True, "via": via}
+
+
+# ── background processes ──────────────────────────────────────────────────────────────────────
+def _display_cwd(cwd: str | None, folders: list[str]) -> str:
+    """``cwd`` shown like a file's folder (``_display_dir`` takes a file path, so pass a child of ``cwd``)."""
+    return _display_dir(os.path.join(cwd, "_"), folders) if cwd else ""
+
+
+async def _live_process(row: dict, folders: list[str]) -> dict:
+    """A stored row with its live ``state`` and ``ports``: recorded ``running`` stays running only while the PID
+    is the recorded process; a stored ``stopped``/``exited`` is never shown running (the PID may be reused)."""
+    state, ports = row["state"], []
+    if row["pid"] is None:
+        state = "unknown"
+    elif state == "running":
+        if await run_in_threadpool(procs.alive, row["pid"], row["pid_start"]):
+            ports = await run_in_threadpool(procs.listening_ports, row["pid"])
+        else:
+            state = "exited"
+    return {**{k: row[k] for k in ("proc_id", "command", "cwd", "started_at", "ended_at", "exit_code", "pid")},
+            "dir": _display_cwd(row["cwd"], folders), "state": state, "ports": ports}
+
+
+@router.get("/processes/{session_id}")
+async def list_processes(session_id: str) -> dict:
+    store = runtime.get_store()
+    rows = store.processes_for(session_id)
+    root = store.file_root(session_id) or store.resolve(session_id)
+    folders = _session_folders(list(dict.fromkeys([session_id, root]))) if rows else []
+    return {"session_id": session_id, "processes": [await _live_process(r, folders) for r in rows]}
+
+
+@router.post("/processes/{session_id}/stop")
+async def stop_process(session_id: str, body: dict = Body(default={})) -> dict:
+    proc_id = body.get("proc_id")
+    if not isinstance(proc_id, str) or not proc_id:
+        raise HTTPException(status_code=400, detail="proc_id required")
+    store = runtime.get_store()
+    row = store.process(session_id, proc_id)  # only a process recorded for this session's root
+    if row is None:
+        raise HTTPException(status_code=404, detail="not a process of this session")
+    pid, start = row["pid"], row["pid_start"]
+    if not await run_in_threadpool(procs.alive, pid, start):
+        raise HTTPException(status_code=409, detail="process not running")
+    try:
+        await run_in_threadpool(procs.stop, pid, start)
+    except ProcessLookupError:  # ended between the check and the signal
+        raise HTTPException(status_code=409, detail="process not running") from None
+    except PermissionError:
+        if await run_in_threadpool(procs.alive, pid, start):
+            raise HTTPException(status_code=403, detail="not permitted") from None
+    store.update_process(proc_id, "stopped")
+    return {"ok": True}
