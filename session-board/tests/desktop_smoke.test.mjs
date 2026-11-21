@@ -1322,3 +1322,86 @@ test('session files tab title follows the plugin language setting', () => {
   mock.queryClient.setQueryData(SETTINGS_KEY, { settings: { language: 'en' }, system_language: 'tr' })
   assert.ok(renderToString(pane.data.tabTitle()).includes('Session files'))
 })
+
+// ── background processes pane ──────────────────────────────────────────────────────────────────
+const NOW_S = Date.now() / 1000
+const PROCS = {
+  session_id: 'r1',
+  processes: [
+    { proc_id: 'proc_a', command: 'uvicorn app:app --port 8765', cwd: '/p/web', dir: 'web', started_at: NOW_S - 300, ended_at: null, exit_code: null, state: 'running', ports: [8765], pid: 4242 },
+    { proc_id: 'proc_b', command: 'pytest -q', cwd: '/p', dir: '', started_at: NOW_S - 900, ended_at: NOW_S - 840, exit_code: 0, state: 'exited', ports: [], pid: 4100 },
+    { proc_id: 'proc_c', command: 'npm run dev', cwd: '/p/ui', dir: 'ui', started_at: NOW_S - 1200, ended_at: NOW_S - 1000, exit_code: null, state: 'stopped', ports: [], pid: 4000 }
+  ]
+}
+const procsPane = props => renderToString(jsx(sb.ProcessesPane, props))
+
+test('register adds the background processes pane next to the session files pane', () => {
+  const ctx = fakeCtx()
+  plugin.register(ctx)
+  const panes = ctx.reg.filter(c => c.area === 'panes')
+  const pane = panes.find(c => c.id === 'processes')
+  assert.ok(pane, 'processes pane registered')
+  assert.ok(panes.indexOf(pane) > panes.findIndex(c => c.id === 'files'), 'registered after files')
+  assert.equal(pane.data.placement, 'right')
+  assert.equal(pane.data.collapsible, true)
+  assert.deepEqual(pane.data.dock, { pane: 'files', pos: 'center' })
+  assert.ok([sb.MESSAGES.tr.procsTab, sb.MESSAGES.en.procsTab].includes(pane.title))
+  assert.equal(typeof pane.data.tabTitleText(), 'string')
+  assert.equal(typeof pane.render, 'function')
+  mock.queryClient.setQueryData(SETTINGS_KEY, SETTINGS_TR)
+  assert.ok(renderToString(pane.data.tabTitle()).includes('Arka plan'))
+  mock.queryClient.setQueryData(SETTINGS_KEY, { settings: { language: 'en' }, system_language: 'tr' })
+  assert.ok(renderToString(pane.data.tabTitle()).includes('Background'))
+})
+
+test('processes pane (tr): status, exit code, port, open only with port, stop only when running', () => {
+  plugin.register(fakeCtx())
+  mock.queryClient.setQueryData(SETTINGS_KEY, SETTINGS_TR)
+  mock.queryClient.setQueryData(['session-board', 'procs', 'r1'], PROCS)
+  const html = procsPane({ sessionId: 'r1' })
+  assert.ok(html.indexOf('uvicorn') < html.indexOf('pytest'))
+  for (const label of ['çalışıyor', 'bitti · 0', 'durduruldu', ':8765']) assert.ok(html.includes(label), label)
+  assert.ok(html.includes('title="uvicorn app:app --port 8765"'), 'full command in title')
+  assert.equal((html.match(/>Aç</g) || []).length, 1)
+  assert.equal((html.match(/>Durdur</g) || []).length, 1)
+  assert.ok(html.includes('5 dk'), 'running duration')
+})
+
+test('processes pane (en) labels; unknown exit code shows just the label', () => {
+  plugin.register(fakeCtx())
+  mock.queryClient.setQueryData(SETTINGS_KEY, { settings: { language: 'en' }, system_language: 'en' })
+  const data = { session_id: 'r1', processes: [{ ...PROCS.processes[1], exit_code: null }, PROCS.processes[0]] }
+  mock.queryClient.setQueryData(['session-board', 'procs', 'r1'], data)
+  const html = procsPane({ sessionId: 'r1' })
+  for (const label of ['>running<', '>done<', '>Open<', '>Stop<']) assert.ok(html.includes(label), label)
+  assert.ok(!html.includes('done ·'))
+})
+
+test('processes pane empty state and per-session query key', () => {
+  plugin.register(fakeCtx())
+  mock.queryClient.setQueryData(SETTINGS_KEY, SETTINGS_TR)
+  mock.queryClient.setQueryData(['session-board', 'procs', 'r9'], { session_id: 'r9', processes: [] })
+  assert.ok(procsPane({ sessionId: 'r9' }).includes('Bu sohbette arka planda çalışan iş yok'))
+  mock.queryClient.setQueryData(SETTINGS_KEY, { settings: { language: 'en' }, system_language: 'en' })
+  assert.ok(procsPane({ sessionId: 'r9' }).includes('No background processes in this session'))
+  mock.queryClient.setQueryData(['session-board', 'procs', 'r1'], PROCS)
+  mock.queryClient.setQueryData(['session-board', 'procs', 'r2'], { session_id: 'r2', processes: [{ ...PROCS.processes[1], command: 'make build' }] })
+  const r1 = procsPane({ sessionId: 'r1' }), r2 = procsPane({ sessionId: 'r2' })
+  assert.ok(r1.includes('uvicorn') && !r1.includes('make build'))
+  assert.ok(r2.includes('make build') && !r2.includes('uvicorn'))
+})
+
+test('stopSessionProcess posts proc_id; a failure notifies with procsStopFailed', async () => {
+  const ctx = fakeCtx()
+  const seen = []
+  ctx.rest = async (path, opts) => { seen.push([path, opts]); return { ok: true } }
+  plugin.register(ctx)
+  await sb.stopSessionProcess('r1', 'proc_a', 'tr')
+  assert.deepEqual(seen.find(([path]) => path.startsWith('/processes/')), ['/processes/r1/stop', { method: 'POST', body: { proc_id: 'proc_a' } }])
+  ctx.rest = async () => { throw new Error('409') }
+  const before = mock.calls.notify.length
+  await sb.stopSessionProcess('r1', 'proc_a', 'tr')
+  assert.equal(mock.calls.notify.length, before + 1)
+  assert.equal(mock.calls.notify.at(-1).kind, 'error')
+  assert.equal(mock.calls.notify.at(-1).message, sb.MESSAGES.tr.procsStopFailed)
+})

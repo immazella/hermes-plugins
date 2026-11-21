@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>session-board — background processes pane (mock SDK)</title>
+<style>
+  :root {
+    --ui-base: #1c1b1a; --ui-accent: #2f6fdf;
+    --ui-red: #cf2d56; --ui-orange: #db704b; --ui-yellow: #c08532; --ui-green: #1f8a65;
+    --ui-cyan: #4c7f8c; --ui-blue: #0053fd; --ui-purple: #9e94d5;
+    --ui-text-primary: color-mix(in srgb, var(--ui-base) 94%, transparent);
+    --ui-text-secondary: color-mix(in srgb, var(--ui-base) 74%, transparent);
+    --ui-text-tertiary: color-mix(in srgb, var(--ui-base) 54%, transparent);
+    --ui-text-quaternary: color-mix(in srgb, var(--ui-base) 36%, transparent);
+    --ui-stroke-primary: color-mix(in srgb, var(--ui-base) 12%, transparent);
+    --ui-stroke-secondary: color-mix(in srgb, var(--ui-base) 9%, transparent);
+    --ui-bg-sidebar: #f3f1ee; --ui-bg-editor: #fbfaf8; --ui-bg-elevated: #ffffff;
+    --ui-bg-secondary: color-mix(in srgb, var(--ui-base) 7%, transparent);
+    --ui-row-active-background: color-mix(in srgb, var(--ui-accent) 8%, color-mix(in srgb, var(--ui-base) 5%, transparent));
+  }
+  :root[data-theme="dark"] {
+    --ui-base: #ecebe8; --ui-accent: #5b8def;
+    --ui-red: #e8607f; --ui-orange: #e58a5b; --ui-yellow: #d9a74a; --ui-green: #4fb58d;
+    --ui-cyan: #6fb3c4; --ui-blue: #5b8def; --ui-purple: #a99df0;
+    --ui-bg-sidebar: #17181b; --ui-bg-editor: #1d1e22; --ui-bg-elevated: #26272c;
+    color-scheme: dark;
+  }
+  html, body { margin: 0; background: var(--ui-bg-editor); font-family: -apple-system, BlinkMacSystemFont, "Inter", sans-serif; color: var(--ui-text-primary); }
+  * { box-sizing: border-box; }
+</style>
+</head>
+<body><div id="root"></div><script src="session-processes.bundle.js"></script></body>
+</html>

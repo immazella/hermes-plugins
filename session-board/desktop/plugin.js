@@ -279,7 +279,13 @@ export const MESSAGES = {
     filesGone: 'Dosya artık yok',
     filesOpen: "VS Code'da aç",
     filesOpenFailed: "Dosya VS Code'da açılamadı",
-    fileKind: { created: 'yeni', edited: 'düzenlendi', media: 'paylaşıldı' }
+    fileKind: { created: 'yeni', edited: 'düzenlendi', media: 'paylaşıldı' },
+    procsTab: 'Arka plan',
+    procsEmpty: 'Bu sohbette arka planda çalışan iş yok',
+    procState: { running: 'çalışıyor', exited: 'bitti', stopped: 'durduruldu', unknown: 'bilinmiyor' },
+    procsOpen: 'Aç',
+    procsStop: 'Durdur',
+    procsStopFailed: 'İş durdurulamadı'
   },
   en: {
     stage: {
@@ -425,7 +431,13 @@ export const MESSAGES = {
     filesGone: 'File no longer exists',
     filesOpen: 'Open in VS Code',
     filesOpenFailed: 'Could not open the file in VS Code',
-    fileKind: { created: 'new', edited: 'edited', media: 'shared' }
+    fileKind: { created: 'new', edited: 'edited', media: 'shared' },
+    procsTab: 'Background',
+    procsEmpty: 'No background processes in this session',
+    procState: { running: 'running', exited: 'done', stopped: 'stopped', unknown: 'unknown' },
+    procsOpen: 'Open',
+    procsStop: 'Stop',
+    procsStopFailed: 'Could not stop the process'
   }
 }
 
@@ -1745,6 +1757,86 @@ export function SessionFilesPane({ sessionId } = {}) {
   return withLang(lang, h('div', { style: { height: '100%', overflowY: 'auto', paddingTop: 4 } }, body))
 }
 
+// ── background processes pane (right panel tab) ────────────────────────────────────────────────
+// Background processes the focused session started (terminal background=true), newest first, with live
+// status, listening ports, Open (first port in the browser) and Stop (backend only stops recorded processes).
+const PROCS_REFRESH_MS = 3000
+const PROC_DOT = { running: 'var(--ui-green)', exited: 'var(--ui-text-quaternary)', stopped: 'var(--ui-yellow)', unknown: 'var(--ui-text-quaternary)' }
+
+export async function stopSessionProcess(sessionId, procId, lang = DEFAULT_LANG) {
+  try {
+    const res = await CTX.rest(`/processes/${enc(sessionId)}/stop`, { method: 'POST', body: { proc_id: procId } })
+    sdk.queryClient?.invalidateQueries?.({ queryKey: [...QK, 'procs', sessionId] })
+    return res
+  } catch (error) {
+    host.notify?.({ kind: 'error', message: t(lang, 'procsStopFailed'), detail: extractError(error, lang) })
+    return null
+  }
+}
+
+function openProcessPort(port) {
+  const url = `http://127.0.0.1:${port}`
+  const external = CTX?.os?.openExternal
+  if (typeof external === 'function') {
+    Promise.resolve(external(url)).then(ok => { if (ok === false) window.open(url, '_blank') }).catch(() => window.open(url, '_blank'))
+  } else window.open(url, '_blank')
+}
+
+export function procStateText(proc, lang = DEFAULT_LANG) {
+  const state = PROC_DOT[proc.state] ? proc.state : 'unknown'
+  const label = t(lang, `procState.${state}`)
+  return state === 'exited' && proc.exit_code != null ? `${label} · ${proc.exit_code}` : label
+}
+
+const procBtn = { fontSize: 11, padding: '1px 8px', borderRadius: 4, border: '1px solid var(--ui-stroke-primary)', background: 'var(--ui-bg-elevated, transparent)', color: 'var(--ui-text-secondary)', cursor: 'pointer', whiteSpace: 'nowrap' }
+
+function ProcessRow({ proc, sessionId, lang }) {
+  const state = PROC_DOT[proc.state] ? proc.state : 'unknown'
+  const running = state === 'running'
+  const ports = running ? (proc.ports || []) : []
+  const started = Number(proc.started_at) || 0
+  const end = proc.ended_at || Date.now() / 1000
+  const btn = (label, onClick) => h('button', { type: 'button', onClick, style: procBtn }, label)
+  return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 2, padding: '5px 10px', fontSize: 12.5, lineHeight: '18px', minWidth: 0, borderRadius: 4 } },
+    h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 } },
+      h('span', { 'aria-hidden': true, style: { width: 7, height: 7, borderRadius: '50%', background: PROC_DOT[state], flexShrink: 0 } }),
+      h('span', { title: proc.command, style: { fontFamily: 'var(--font-mono, monospace)', fontSize: 12, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', flex: 1, minWidth: 0 } }, proc.command),
+      ports.length ? btn(t(lang, 'procsOpen'), () => openProcessPort(ports[0])) : null,
+      running ? btn(t(lang, 'procsStop'), () => stopSessionProcess(sessionId, proc.proc_id, lang)) : null),
+    h('div', { style: { display: 'flex', alignItems: 'baseline', gap: 8, paddingLeft: 13, fontSize: 11, minWidth: 0, ...fileMuted } },
+      h('span', { style: { whiteSpace: 'nowrap', color: running ? 'var(--ui-green)' : undefined } }, procStateText(proc, lang)),
+      ports.length ? h('span', { style: { whiteSpace: 'nowrap' } }, ports.map(p => `:${p}`).join(' ')) : null,
+      started ? h('span', { style: { whiteSpace: 'nowrap' } }, spanText(end - started, lang)) : null,
+      h('span', { title: proc.cwd || '', style: { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', flex: 1, minWidth: 0 } }, proc.dir || '')))
+}
+
+function ProcessesTabTitle() {
+  const settings = useSettingsQuery()
+  return t(useLang(settings.data?.settings, settings.data?.system_language), 'procsTab')
+}
+
+export function ProcessesPane({ sessionId } = {}) {
+  const focused = useFocusedSessionId()
+  const sid = sessionId === undefined ? focused : sessionId
+  const settings = useSettingsQuery()
+  const lang = useLang(settings.data?.settings, settings.data?.system_language)
+  const q = sdk.useQuery({
+    queryKey: [...QK, 'procs', sid],
+    queryFn: () => CTX.rest(`/processes/${enc(sid)}`),
+    enabled: !!sid,
+    refetchInterval: PROCS_REFRESH_MS,
+    staleTime: 1000
+  })
+  const note = text => h('div', { style: { padding: '10px 12px', fontSize: 12.5, ...fileMuted } }, text)
+  let body
+  if (!sid) body = note(t(lang, 'filesNoSession'))
+  else if (q.isError) body = note(extractError(q.error, lang))
+  else if (!q.data) body = note(t(lang, 'loading'))
+  else if (!(q.data.processes || []).length) body = note(t(lang, 'procsEmpty'))
+  else body = h(Fragment, null, ...q.data.processes.map(proc => h(ProcessRow, { key: proc.proc_id, proc, sessionId: sid, lang })))
+  return withLang(lang, h('div', { style: { height: '100%', overflowY: 'auto', paddingTop: 4 } }, body))
+}
+
 export default {
   id: PLUGIN_ID,
   name: 'Session Board',
@@ -1795,6 +1887,16 @@ export default {
         tabTitleText: () => t(resolveLang(pref, system, appLocaleNow()), 'filesTab')
       },
       render: () => jsx(SessionFilesPane, {})
+    })
+    // Background processes tab, stacked into the same zone.
+    ctx.register({
+      id: 'processes', area: sdk.PANES_AREA || 'panes', title: t(resolveLang(pref, system, appLocaleNow()), 'procsTab'),
+      data: {
+        placement: 'right', collapsible: true, dock: { pane: 'files', pos: 'center' },
+        tabTitle: () => jsx(ProcessesTabTitle, {}),
+        tabTitleText: () => t(resolveLang(pref, system, appLocaleNow()), 'procsTab')
+      },
+      render: () => jsx(ProcessesPane, {})
     })
 
     let pending = null
