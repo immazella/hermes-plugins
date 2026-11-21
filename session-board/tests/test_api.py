@@ -464,6 +464,34 @@ class ProcessesApi(ApiBase):
         self.assertEqual((rows["proc_done"]["state"], rows["proc_done"]["ports"]), ("stopped", []))
         self.assertEqual(self.rows("nobody"), {})
 
+    def test_dead_running_row_is_written_back_as_exited_once(self):
+        p = self.child()
+        self.record("s1", "proc_a", p.pid, self.procs.pid_start(p.pid))
+        p.kill()
+        p.wait()
+        with mock.patch.object(self.store, "now", return_value=5000.0):
+            self.assertEqual(self.rows()["proc_a"]["state"], "exited")
+        stored = self.store.process("s1", "proc_a")
+        self.assertEqual((stored["state"], stored["ended_at"]), ("exited", 5000.0))
+        with mock.patch.object(self.store, "now", return_value=9000.0), \
+                mock.patch.object(self.procs, "alive", mock.Mock(return_value=False)) as alive:
+            row = self.rows()["proc_a"]
+        self.assertEqual((row["state"], row["ended_at"]), ("exited", 5000.0))
+        alive.assert_not_called()  # a stored end is not re-checked
+        self.assertEqual(self.store.process("s1", "proc_a")["ended_at"], 5000.0)
+
+    def test_pid_without_recorded_start_is_unknown(self):
+        p = self.child()
+        self.record("s1", "proc_sbx", p.pid, None)  # sandbox pid: the host PID is not the recorded process
+        with mock.patch.object(self.procs, "listening_ports", mock.Mock(return_value=[8080])) as ports:
+            row = self.rows()["proc_sbx"]
+        self.assertEqual((row["state"], row["ports"]), ("unknown", []))
+        ports.assert_not_called()
+        stored = self.store.process("s1", "proc_sbx")
+        self.assertEqual((stored["state"], stored["ended_at"]), ("running", None))  # not written back as exited
+        self.assertEqual(self.post("/processes/s1/stop", {"proc_id": "proc_sbx"}).status_code, 409)
+        self.assertIsNone(p.poll())
+
     def test_ports_listed_off_the_event_loop_only_for_running(self):
         p = self.child()
         self.record("s1", "proc_a", p.pid, self.procs.pid_start(p.pid))

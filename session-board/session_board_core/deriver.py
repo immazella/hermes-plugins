@@ -202,16 +202,23 @@ class Deriver:
             return
         proc = procs.started(tool_name, args or {}, parsed)
         if proc:
-            self.store.record_process(session_id, proc, procs.pid_start(proc["pid"]))
+            self.store.record_process(session_id, proc, procs.record_start(proc["pid"]))
             return
         ended = procs.managed(tool_name, args or {}, parsed)
         if ended:
             self.store.update_process(*ended)
 
-    def on_process_notices(self, session_id: str, text: Optional[str]) -> None:
-        """Background-process completion notices Hermes injected into the user message end their rows."""
+    def on_process_notices(self, session_id: str, text) -> None:
+        """Background-process completion notices Hermes injected into the user message end their rows.
+
+        ``text`` is the user message (a str or a multimodal list of parts); never raises."""
         with self._lock:
-            for proc_id, state, exit_code in procs.notices(text or ""):
+            try:
+                found = procs.notices(text or "")
+            except Exception:  # noqa: BLE001 — a notice must never block the turn
+                log.debug("session-board process notices failed", exc_info=True)
+                return
+            for proc_id, state, exit_code in found:
                 self._display(self.store.update_process, proc_id, state, exit_code)
 
     def on_response(self, session_id: str, text: str) -> None:

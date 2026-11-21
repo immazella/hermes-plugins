@@ -69,6 +69,59 @@ class Helpers(unittest.TestCase):
         self.assertEqual(procs.notices(""), [])
         self.assertEqual(procs.notices(None), [])
 
+    def test_notices_from_multimodal_content_parts(self):
+        parts = [{"type": "image_url", "image_url": {"url": "data:x"}},
+                 {"type": "text", "text": "[IMPORTANT: Background process proc_1 completed normally (exit code 0).]"},
+                 "[IMPORTANT: Background process proc_2 terminated by Hermes (exit code ?).]",
+                 {"type": "text", "text": 5}, 7, None]
+        self.assertEqual(procs.notices(parts), [("proc_1", "exited", 0), ("proc_2", "stopped", None)])
+        self.assertEqual(procs.notices({"type": "text"}), [])
+        self.assertEqual(procs.notices(42), [])
+
+    def test_notice_must_start_a_line(self):
+        quoted = 'He wrote "[IMPORTANT: Background process proc_1 completed normally (exit code 0).]" earlier'
+        self.assertEqual(procs.notices(quoted), [])
+        self.assertEqual(procs.notices("hi\n" + quoted.split('"')[1]), [("proc_1", "exited", 0)])
+
+    def test_started_from_yielded_foreground_command(self):
+        r = procs.started("terminal", {"command": "npm run dev", "workdir": "/p"},
+                          {"output": "", "exit_code": None, "error": None, "status": "yielded_to_background",
+                           "session_id": "proc_y", "pid": 9})
+        self.assertEqual(r, {"proc_id": "proc_y", "pid": 9, "command": "npm run dev", "cwd": "/p"})
+        self.assertIsNone(procs.started("terminal", {"command": "x"},
+                                        {"status": "yielded_to_background", "session_id": "proc_y", "pid": 9,
+                                         "error": "boom"}))
+
+    def test_record_start_of_old_unrelated_pid_is_none(self):
+        self.assertIsNotNone(procs.pid_start(1))  # pid 1 runs, but is neither our child nor fresh
+        self.assertFalse(procs.started_recently(1))
+        self.assertNotEqual(procs.parent_pid(1), os.getpid())
+        self.assertIsNone(procs.record_start(1))
+
+    def test_record_start_of_own_child(self):
+        p = subprocess.Popen(["sleep", "30"], start_new_session=True)
+        self.addCleanup(lambda: (p.poll() is None and p.kill(), p.wait()))
+        self.assertEqual(procs.parent_pid(p.pid), os.getpid())
+        self.assertTrue(procs.started_recently(p.pid))
+        self.assertEqual(procs.record_start(p.pid), procs.pid_start(p.pid))
+        self.assertTrue(procs.record_start(p.pid))
+
+    def test_record_start_of_fresh_non_child(self):
+        with mock.patch.object(procs, "parent_pid", return_value=1), \
+                mock.patch.object(procs, "started_recently", return_value=True), \
+                mock.patch.object(procs, "pid_start", return_value="Sat Nov 21 10:00:00 2026"):
+            self.assertEqual(procs.record_start(77), "Sat Nov 21 10:00:00 2026")
+        with mock.patch.object(procs, "parent_pid", return_value=1), \
+                mock.patch.object(procs, "started_recently", return_value=False), \
+                mock.patch.object(procs, "pid_start", return_value="Sat Nov 21 10:00:00 2026"):
+            self.assertIsNone(procs.record_start(77))
+
+    def test_elapsed_seconds_parses_etime(self):
+        for text, secs in (("00:07", 7), ("1:02:03", 3723), ("2-01:00:00", 176400), ("  05:00 ", 300)):
+            self.assertEqual(procs._etime_seconds(text), secs, text)
+        self.assertIsNone(procs._etime_seconds(""))
+        self.assertIsNone(procs._etime_seconds("x:y"))
+
     def test_alive_detects_pid_reuse_and_stop(self):
         p = subprocess.Popen(["sleep", "30"], start_new_session=True)
         self.addCleanup(lambda: p.poll() is None and p.kill())
@@ -303,17 +356,39 @@ class DeriverProcesses(unittest.TestCase):
         self.d = Deriver(self.store)
         self.d.on_user_message("s1", model="claude")
 
-    def start(self, sid="s1", status=None):
+    def start(self, sid="s1", status=None, pid=None):
         self.d.on_tool_end(sid, "terminal", {"command": "sleep 1", "background": True},
-                           json.dumps({"session_id": "proc_x", "pid": os.getpid()}), status=status)
+                           json.dumps({"session_id": "proc_x", "pid": pid or os.getpid()}), status=status)
+
+    def child(self):
+        p = subprocess.Popen(["sleep", "30"], start_new_session=True)
+        self.addCleanup(lambda: (p.poll() is None and p.kill(), p.wait()))
+        return p
 
     def test_background_terminal_recorded(self):
-        self.start()
+        p = self.child()
+        self.start(pid=p.pid)
         rows = self.store.processes_for("s1")
         self.assertEqual(len(rows), 1)
         self.assertEqual((rows[0]["proc_id"], rows[0]["pid"], rows[0]["command"], rows[0]["state"]),
-                         ("proc_x", os.getpid(), "sleep 1", "running"))
-        self.assertEqual(rows[0]["pid_start"], procs.pid_start(os.getpid()))
+                         ("proc_x", p.pid, "sleep 1", "running"))
+        self.assertEqual(rows[0]["pid_start"], procs.pid_start(p.pid))
+        self.assertTrue(rows[0]["pid_start"])
+
+    def test_sandbox_pid_of_unrelated_host_process_has_no_start(self):
+        self.start(pid=1)  # a docker/ssh/modal in-sandbox pid that names an old host process (launchd/init)
+        row = self.store.process("s1", "proc_x")
+        self.assertEqual((row["pid"], row["state"]), (1, "running"))
+        self.assertIsNone(row["pid_start"])
+
+    def test_yielded_foreground_command_recorded(self):
+        p = self.child()
+        self.d.on_tool_end("s1", "terminal", {"command": "npm run dev"},
+                           json.dumps({"status": "yielded_to_background", "session_id": "proc_y", "pid": p.pid,
+                                       "exit_code": None, "error": None}))
+        row = self.store.process("s1", "proc_y")
+        self.assertEqual((row["command"], row["state"], row["pid_start"]), ("npm run dev", "running",
+                                                                             procs.pid_start(p.pid)))
 
     def test_failed_status_not_recorded(self):
         self.start(status="error")
@@ -350,6 +425,28 @@ class DeriverProcesses(unittest.TestCase):
         d2 = Deriver(make_store(self)[0])
         h2 = hooks.make_hooks(lambda: d2, resolve_session_key=lambda _k: None)
         self.assertEqual(with_notice, h2["pre_llm_call"](session_id="s2", turn_id="t1", user_message="hi"))
+
+    def test_list_user_message_still_starts_the_turn(self):
+        self.start()
+        parts = [{"type": "text", "text": NOTICE}, {"type": "image_url", "image_url": {"url": "data:x"}}]
+        h = hooks.make_hooks(lambda: self.d, resolve_session_key=lambda _k: None)
+        got = h["pre_llm_call"](session_id="s3", turn_id="t1", user_message=parts)
+        self.assertIsNotNone(self.store.get("s3"), "card created: on_user_message ran")
+        d2 = Deriver(make_store(self)[0])
+        h2 = hooks.make_hooks(lambda: d2, resolve_session_key=lambda _k: None)
+        self.assertEqual(got, h2["pre_llm_call"](session_id="s3", turn_id="t1", user_message="hi"))
+        self.assertIsNotNone(got)
+        row = self.store.process("s1", "proc_x")  # the notice in the text part still ends the row
+        self.assertEqual((row["state"], row["exit_code"]), ("exited", 2))
+
+    def test_notice_failure_never_blocks_the_turn(self):
+        h = hooks.make_hooks(lambda: self.d, resolve_session_key=lambda _k: None)
+        with mock.patch.object(procs, "notices", side_effect=TypeError("boom")):
+            got = h["pre_llm_call"](session_id="s4", turn_id="t1", user_message="hi")
+        self.assertIsNotNone(self.store.get("s4"))
+        d2 = Deriver(make_store(self)[0])
+        h2 = hooks.make_hooks(lambda: d2, resolve_session_key=lambda _k: None)
+        self.assertEqual(got, h2["pre_llm_call"](session_id="s4", turn_id="t1", user_message="hi"))
 
     def test_on_process_notices_tolerates_empty(self):
         self.start()

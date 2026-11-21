@@ -68,7 +68,10 @@ def make_hooks(get_deriver: Callable[[], Deriver],
         # The only hook that returns context: a short reminder to the main agent in an unclassified session
         # (appended to the user message; the system prompt is unchanged → prompt-cache safe).
         if sid(kw):  # completion notices of background processes arrive inside the user message
-            d.on_process_notices(sid(kw), kw.get("user_message") or "")
+            try:  # own guard: a notice failure must never skip on_user_message (turn, card, reminder)
+                d.on_process_notices(sid(kw), kw.get("user_message") or "")
+            except Exception:  # noqa: BLE001
+                log.debug("session-board process notices failed", exc_info=True)
         text = d.on_user_message(sid(kw), parent_session_id=kw.get("parent_session_id"), model=kw.get("model"))
         return {"context": text} if text else None
 

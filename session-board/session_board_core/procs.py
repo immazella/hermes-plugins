@@ -1,11 +1,14 @@
 """Background processes a session started (pure helpers; the deriver records them per session).
 
-A process is started by ``terminal`` with ``background`` truthy (the result carries ``session_id: proc_…``
-and ``pid``). It ends through a ``process`` / ``process_manage`` result (``status: exited`` or a successful
+A process is started by ``terminal`` with ``background`` truthy, or by a foreground ``terminal`` command Hermes
+moved to the background (``status: yielded_to_background``); the result carries ``session_id: proc_…`` and
+``pid``. It ends through a ``process`` / ``process_manage`` result (``status: exited`` or a successful
 ``kill``) or through an ``[IMPORTANT: Background process …]`` completion notice injected into the chat.
 
 Liveness is checked against the PID's start time (``ps -o lstart=``) so a reused PID is never mistaken for
-the recorded process, and never signalled by ``stop``.
+the recorded process, and never signalled by ``stop``. A start time is recorded only for a PID that is the
+agent's own child or started moments ago (``record_start``): sandbox backends (docker/ssh/modal) report an
+in-sandbox PID that may name an unrelated host process.
 """
 
 from __future__ import annotations
@@ -21,8 +24,9 @@ from typing import Optional
 START_TOOLS = ("terminal",)
 MANAGE_TOOLS = ("process", "process_manage")
 _TIMEOUT = 2
-_NOTICE = re.compile(
-    r"\[IMPORTANT: Background process (\S+) ([^(\n]*?)\s*\(exit code (-?\d+|\?)"
+_RECENT_S = 10.0
+_NOTICE = re.compile(  # only at the start of a line: a notice quoted mid-sentence ends nothing
+    r"^\[IMPORTANT: Background process (\S+) ([^(\n]*?)\s*\(exit code (-?\d+|\?)", re.M
 )
 
 
@@ -36,7 +40,9 @@ def started(tool_name: str, args: dict, parsed: dict) -> Optional[dict]:
     """``{proc_id, pid, command, cwd}`` when a background ``terminal`` start succeeded, else None."""
     if tool_name not in START_TOOLS or not isinstance(args, dict) or not isinstance(parsed, dict):
         return None
-    if not _truthy(args.get("background")) or parsed.get("error"):
+    if parsed.get("error"):
+        return None
+    if not _truthy(args.get("background")) and parsed.get("status") != "yielded_to_background":
         return None
     proc_id, pid = parsed.get("session_id"), parsed.get("pid")
     if not isinstance(proc_id, str) or not proc_id.startswith("proc_"):
@@ -66,10 +72,23 @@ def managed(tool_name: str, args: dict, parsed: dict) -> Optional[tuple]:
     return None
 
 
-def notices(text: str) -> list:
-    """``[(proc_id, state, exit_code)]`` from completion notices; watch-pattern / heartbeat notices yield nothing."""
+def _message_text(message) -> str:
+    """The text of a user message: a str, or a multimodal list of parts (str or ``{type: text, text: str}``)."""
+    if isinstance(message, str):
+        return message
+    if not isinstance(message, list):
+        return ""
+    texts = [p if isinstance(p, str) else p.get("text") for p in message
+             if isinstance(p, str) or (isinstance(p, dict) and p.get("type") == "text")]
+    return "\n".join(t for t in texts if isinstance(t, str))
+
+
+def notices(text) -> list:
+    """``[(proc_id, state, exit_code)]`` from completion notices; watch-pattern / heartbeat notices yield nothing.
+
+    ``text`` is the user message (a str or a list of content parts); anything else yields nothing."""
     out = []
-    for m in _NOTICE.finditer(text or ""):
+    for m in _NOTICE.finditer(_message_text(text)):
         state = "stopped" if m.group(2).startswith("terminated") else "exited"
         code = None if m.group(3) == "?" else int(m.group(3))
         out.append((m.group(1), state, code))
@@ -90,6 +109,53 @@ def pid_start(pid: int) -> Optional[str]:
     if len(parts) < 2 or parts[0].startswith("Z"):
         return None
     return parts[1].strip() or None
+
+
+def _ps_field(pid: int, field: str) -> str:
+    try:
+        r = subprocess.run(["ps", "-o", f"{field}=", "-p", str(int(pid))],
+                           capture_output=True, text=True, timeout=_TIMEOUT)
+    except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+        return ""
+    return r.stdout.strip()
+
+
+def parent_pid(pid: int) -> Optional[int]:
+    """The PID's parent PID, or None when it is not running."""
+    out = _ps_field(pid, "ppid")
+    return int(out) if out.isdigit() else None
+
+
+def _etime_seconds(text: str) -> Optional[int]:
+    """Seconds from ``ps -o etime=`` (``[[dd-]hh:]mm:ss``; macOS and Linux), None when unparsable."""
+    text = (text or "").strip()
+    days, _, clock = text.rpartition("-")
+    parts = clock.split(":")
+    if not text or len(parts) not in (2, 3) or not all(p.isdigit() for p in parts) or (days and not days.isdigit()):
+        return None
+    secs = 0
+    for p in parts:
+        secs = secs * 60 + int(p)
+    return secs + int(days or 0) * 86400
+
+
+def started_recently(pid: int, within: float = _RECENT_S) -> bool:
+    """True when the PID runs and started at most ``within`` seconds ago."""
+    secs = _etime_seconds(_ps_field(pid, "etime"))
+    return secs is not None and secs <= within
+
+
+def record_start(pid: int) -> Optional[str]:
+    """``pid_start`` to record for a just-started process, or None when the PID cannot be ours.
+
+    Only the agent's own child, or a PID that started moments ago, is trusted: a sandbox backend's in-sandbox
+    PID may name an old, unrelated host process, which must never be shown running or stopped."""
+    start = pid_start(pid)
+    if start is None:
+        return None
+    if parent_pid(pid) == os.getpid() or started_recently(pid):
+        return start
+    return None
 
 
 def alive(pid: Optional[int], start: Optional[str]) -> bool:

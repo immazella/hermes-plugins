@@ -299,17 +299,24 @@ def _display_cwd(cwd: str | None, folders: list[str]) -> str:
     return _display_dir(os.path.join(cwd, "_"), folders) if cwd else ""
 
 
-async def _live_process(row: dict, folders: list[str]) -> dict:
+async def _live_process(store, session_id: str, row: dict, folders: list[str]) -> dict:
     """A stored row with its live ``state`` and ``ports``: recorded ``running`` stays running only while the PID
-    is the recorded process; a stored ``stopped``/``exited`` is never shown running (the PID may be reused)."""
+    is the recorded process; a stored ``stopped``/``exited`` is never shown running (the PID may be reused).
+
+    A PID without a recorded start time (e.g. a sandbox PID) is ``unknown``. A recorded ``running`` found dead is
+    written back as ``exited`` once, so its ``ended_at`` is fixed and it is not re-checked."""
     state, ports = row["state"], []
-    if row["pid"] is None:
+    if row["pid"] is None or (state == "running" and row["pid_start"] is None):
         state = "unknown"
     elif state == "running":
         if await run_in_threadpool(procs.alive, row["pid"], row["pid_start"]):
             ports = await run_in_threadpool(procs.listening_ports, row["pid"])
         else:
             state = "exited"
+            await run_in_threadpool(store.update_process, row["proc_id"], "exited")
+            row = await run_in_threadpool(store.process, session_id, row["proc_id"]) or row
+            if row["state"] != "running":  # e.g. a stop recorded meanwhile stays "stopped"
+                state = row["state"]
     return {**{k: row[k] for k in ("proc_id", "command", "cwd", "started_at", "ended_at", "exit_code", "pid")},
             "dir": _display_cwd(row["cwd"], folders), "state": state, "ports": ports}
 
@@ -320,7 +327,7 @@ async def list_processes(session_id: str) -> dict:
     rows = store.processes_for(session_id)
     root = store.file_root(session_id) or store.resolve(session_id)
     folders = _session_folders(list(dict.fromkeys([session_id, root]))) if rows else []
-    return {"session_id": session_id, "processes": [await _live_process(r, folders) for r in rows]}
+    return {"session_id": session_id, "processes": [await _live_process(store, session_id, r, folders) for r in rows]}
 
 
 @router.post("/processes/{session_id}/stop")
