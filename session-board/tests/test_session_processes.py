@@ -390,6 +390,13 @@ class DeriverProcesses(unittest.TestCase):
         self.assertEqual((row["command"], row["state"], row["pid_start"]), ("npm run dev", "running",
                                                                              procs.pid_start(p.pid)))
 
+    def test_project_recorded_from_cwd(self):
+        with mock.patch.object(procs, "project_of", return_value="demo") as project_of:
+            self.d.on_tool_end("s1", "terminal", {"command": "sleep 1", "background": True, "workdir": "/w/demo"},
+                               json.dumps({"session_id": "proc_p", "pid": 1}))
+        project_of.assert_called_once_with("/w/demo")
+        self.assertEqual(self.store.processes_all(self.clock.t)[0]["project"], "demo")
+
     def test_failed_status_not_recorded(self):
         self.start(status="error")
         self.assertEqual(self.store.processes_for("s1"), [])
@@ -457,6 +464,182 @@ class DeriverProcesses(unittest.TestCase):
     def test_foreground_terminal_not_recorded(self):
         self.d.on_tool_end("s1", "terminal", {"command": "ls"}, json.dumps({"output": "a", "exit_code": 0}))
         self.assertEqual(self.store.processes_for("s1"), [])
+
+
+_OLD_PROCESSES = """
+CREATE TABLE IF NOT EXISTS session_processes (
+    root_id TEXT, proc_id TEXT, pid INTEGER, pid_start TEXT, command TEXT, cwd TEXT,
+    started_at REAL, ended_at REAL, exit_code INTEGER, state TEXT NOT NULL DEFAULT 'running',
+    PRIMARY KEY (root_id, proc_id)
+);
+CREATE INDEX IF NOT EXISTS session_processes_recent ON session_processes (root_id, started_at);
+"""
+
+
+class Describe(unittest.TestCase):
+    def test_uvicorn_line_from_this_project(self):
+        cmd = "cd ~/x && unset PYTHONPATH; exec .venv/bin/python -m uvicorn app.main:app --port 8765"
+        self.assertEqual(procs.describe(cmd, "is-basvuru-asistani"), "is-basvuru-asistani web sunucusu")
+
+    def test_kinds(self):
+        self.assertEqual(procs.describe("python -m pytest -q tests", "p"), "p testleri")
+        self.assertEqual(procs.describe("pytest -x", "p"), "p testleri")
+        self.assertEqual(procs.describe("node --test tests/a.mjs", "p"), "p testleri")
+        self.assertEqual(procs.describe("npm test", "p"), "p testleri")
+        self.assertEqual(procs.describe("gunicorn app:app", "p"), "p web sunucusu")
+        self.assertEqual(procs.describe("flask run --port 5000", "p"), "p web sunucusu")
+        self.assertEqual(procs.describe("python manage.py runserver", "p"), "p web sunucusu")
+        self.assertEqual(procs.describe("npm run dev", "p"), "p geliştirme sunucusu")
+        self.assertEqual(procs.describe("env NODE_ENV=dev npx vite --port 3000", "p"), "p geliştirme sunucusu")
+        self.assertEqual(procs.describe("next dev", "p"), "p geliştirme sunucusu")
+        self.assertEqual(procs.describe("celery -A app worker", "p"), "p arka plan işçisi")
+        self.assertEqual(procs.describe("rq worker", "p"), "p arka plan işçisi")
+        self.assertEqual(procs.describe("python bench.py --x", "Maskeleme"), "Maskeleme · bench.py")
+        self.assertEqual(procs.describe("/usr/bin/tail -f log", "p"), "p · tail")
+
+    def test_no_project_drops_prefix(self):
+        self.assertEqual(procs.describe("sleep 30", ""), "sleep")
+        self.assertEqual(procs.describe("python bench.py", ""), "bench.py")
+        self.assertEqual(procs.describe("uvicorn app:app", ""), "Web sunucusu")
+        self.assertEqual(procs.describe("pytest", ""), "Testler")
+
+    def test_length_and_odd_input(self):
+        self.assertLessEqual(len(procs.describe("uvicorn a", "x" * 200)), 80)
+        self.assertNotIn("\n", procs.describe("python a.py\nmore", "p\nq"))
+        self.assertEqual(procs.describe("", ""), "")
+        self.assertEqual(procs.describe(None, "p"), "p")
+        self.assertEqual(procs.describe("echo 'unbalanced", "p"), "p · echo")
+
+
+class ProjectOf(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.dir = tempfile.mkdtemp()
+        import shutil
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def test_git_repo_subdir_gives_repo_name(self):
+        repo = os.path.join(self.dir, "my-repo")
+        sub = os.path.join(repo, "a", "b")
+        os.makedirs(sub)
+        subprocess.run(["git", "init", "-q", repo], check=True)
+        self.assertEqual(procs.project_of(sub), "my-repo")
+
+    def test_non_git_dir_gives_basename(self):
+        plain = os.path.join(self.dir, "plain-dir")
+        os.makedirs(plain)
+        self.assertEqual(procs.project_of(plain), "plain-dir")
+        self.assertEqual(procs.project_of(plain + "/"), "plain-dir")
+        self.assertEqual(procs.project_of(os.path.join(self.dir, "missing")), "missing")
+
+    def test_none_or_empty(self):
+        self.assertEqual(procs.project_of(None), "")
+        self.assertEqual(procs.project_of(""), "")
+
+    def test_git_failure_falls_back(self):
+        with mock.patch.object(procs.subprocess, "run", side_effect=subprocess.TimeoutExpired("git", 2)):
+            self.assertEqual(procs.project_of("/a/b/c"), "c")
+
+
+class StoreAll(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.dir = tempfile.mkdtemp()
+        import shutil
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.path = os.path.join(self.dir, "data.db")
+
+    def old_db(self):
+        """A complete current database whose session_processes table is the previous version (no new columns)."""
+        conn = sqlite3.connect(self.path)
+        Store(conn)
+        conn.close()
+        raw = sqlite3.connect(self.path)
+        raw.execute("DROP TABLE session_processes")
+        raw.executescript(_OLD_PROCESSES)
+        raw.execute("INSERT INTO session_processes (root_id, proc_id, pid, command, started_at, state) "
+                    "VALUES ('s1', 'proc_old', 5, 'uvicorn a', 10.0, 'running')")
+        raw.commit()
+        raw.close()
+
+    def open(self):
+        conn = sqlite3.connect(self.path, check_same_thread=False)
+        self.addCleanup(conn.close)
+        clock = Clock(100000.0)
+        return Store(conn, now=clock), conn, clock
+
+    def columns(self, conn):
+        return {r[1] for r in conn.execute("PRAGMA table_info(session_processes)")}
+
+    def test_columns_added_to_previous_schema(self):
+        self.old_db()
+        self.assertNotIn("description", self.columns(sqlite3.connect(self.path)))
+        store, conn, _ = self.open()
+        self.assertTrue({"description", "project"} <= self.columns(conn))
+        rows = store.processes_all(100000.0)
+        self.assertEqual([r["proc_id"] for r in rows], ["proc_old"])
+        self.assertEqual((rows[0]["root_id"], rows[0]["description"], rows[0]["project"]), ("s1", None, None))
+
+    def test_busy_open_keeps_readers_working_and_adds_columns_later(self):
+        self.old_db()
+        holder = sqlite3.connect(self.path, isolation_level=None, check_same_thread=False)
+        self.addCleanup(holder.close)
+        holder.execute("BEGIN IMMEDIATE")
+        started = time.monotonic()
+        store, conn, _ = self.open()
+        self.assertLess(time.monotonic() - started, 1.5)
+        self.assertNotIn("description", self.columns(conn))
+        rows = store.processes_all(100000.0)
+        self.assertEqual((rows[0]["proc_id"], rows[0]["description"], rows[0]["project"]), ("proc_old", None, None))
+        self.assertEqual(store.processes_for("s1")[0]["proc_id"], "proc_old")
+        holder.rollback()
+        store.ensure("s1")
+        self.assertTrue(store.set_description("s1", "proc_old", "Web"))
+        self.assertTrue({"description", "project"} <= self.columns(conn))
+        self.assertEqual(store.processes_all(100000.0)[0]["description"], "Web")
+
+    def test_record_stores_project(self):
+        store, clock = make_store(self)
+        store.ensure("s1")
+        store.record_process("s1", dict(proc("proc_a"), project="demo"), "t")
+        row = store.processes_all(clock.t)[0]
+        self.assertEqual((row["root_id"], row["project"], row["description"]), ("s1", "demo", None))
+
+    def test_set_description_only_for_own_session(self):
+        store, _ = make_store(self)
+        store.ensure("s1")
+        store.ensure("s2")
+        store.record_process("s1", proc("proc_a"), "t")
+        self.assertFalse(store.set_description("s2", "proc_a", "hijack"))
+        self.assertFalse(store.set_description("s1", "proc_missing", "x"))
+        self.assertFalse(store.set_description("s1", "proc_a", "   "))
+        self.assertTrue(store.set_description("s1", "proc_a", "  Ana\nsunucu  " + "x" * 200))
+        desc = store.processes_all(0)[0]["description"]
+        self.assertTrue(desc.startswith("Ana sunucu x"))
+        self.assertLessEqual(len(desc), 80)
+        self.assertNotIn("\n", desc)
+
+    def test_processes_all_window_and_order(self):
+        store, clock = make_store(self)
+        store.ensure("s1")
+        store.ensure("s2")
+        clock.t = 1000.0
+        store.record_process("s1", proc("proc_running_old"), "t")
+        clock.t = 2000.0
+        store.record_process("s2", proc("proc_ended_long_ago"), "t")
+        store.record_process("s1", proc("proc_ended_recent"), "t")
+        store.update_process("proc_ended_long_ago", "exited", 0)
+        now = 2000.0 + 25 * 3600
+        clock.t = now - 3600
+        store.update_process("proc_ended_recent", "stopped")
+        clock.t = now - 1800
+        store.record_process("s2", proc("proc_new"), "t")
+        rows = store.processes_all(now)
+        self.assertEqual([r["proc_id"] for r in rows], ["proc_new", "proc_ended_recent", "proc_running_old"])
+        self.assertEqual([r["root_id"] for r in rows], ["s2", "s1", "s1"])
+        self.assertEqual(len(store.processes_all(now, limit=1)), 1)
+        self.assertEqual([r["proc_id"] for r in store.processes_all(now, keep_s=60)],
+                         ["proc_new", "proc_running_old"])
 
 
 if __name__ == "__main__":

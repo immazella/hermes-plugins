@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -195,6 +196,89 @@ def listening_ports(pid: int) -> list:
             if tail.isdigit():
                 ports.add(int(tail))
     return sorted(ports)
+
+
+DESCRIPTION_LIMIT = 80
+_SETUP_WORDS = ("cd", "unset", "export", "source", ".", "set", "pushd")
+_PREFIX_WORDS = ("exec", "nohup", "time", "command")
+_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+_PYTHON = re.compile(r"^python(\d+(\.\d+)?)?$")
+_KINDS = {"web": "web sunucusu", "dev": "geliştirme sunucusu", "test": "testleri", "worker": "arka plan işçisi"}
+_KINDS_BARE = {"web": "Web sunucusu", "dev": "Geliştirme sunucusu", "test": "Testler", "worker": "Arka plan işçisi"}
+
+
+def one_line(text, limit: int = DESCRIPTION_LIMIT) -> str:
+    """``text`` on one line with collapsed whitespace, at most ``limit`` characters (``…`` when cut)."""
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
+
+
+def project_of(cwd: Optional[str]) -> str:
+    """The name of the git repository holding ``cwd``, else the folder's name, else ``""``; never raises."""
+    if not isinstance(cwd, str) or not cwd.strip():
+        return ""
+    path = os.path.expanduser(cwd.strip())
+    try:
+        r = subprocess.run(["git", "-C", path, "rev-parse", "--show-toplevel"],
+                           capture_output=True, text=True, timeout=_TIMEOUT)
+        top = r.stdout.strip() if r.returncode == 0 else ""
+        if top:
+            return os.path.basename(top.rstrip("/\\")) or top
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return os.path.basename(path.rstrip("/\\"))
+
+
+def _words(command: str) -> list:
+    """The words of the command that does the work: setup segments (``cd … &&``, ``unset …;``) and prefixes
+    (``exec``, ``env VAR=…``, ``VAR=…``) are skipped; a word's directory (``.venv/bin/``) is dropped."""
+    for segment in re.split(r"&&|\|\||;|\n|\|", command):
+        try:
+            words = shlex.split(segment)
+        except ValueError:
+            words = segment.split()
+        while words and (words[0] in _PREFIX_WORDS or words[0] == "env" or _ASSIGN.match(words[0])):
+            words = words[1:]
+        if not words or words[0] in _SETUP_WORDS:
+            continue
+        return [os.path.basename(words[0]) or words[0]] + words[1:]
+    return []
+
+
+def _kind(words: list) -> Optional[str]:
+    first, rest = words[0], words[1:]
+    module = rest[1] if _PYTHON.match(first) and len(rest) > 1 and rest[0] == "-m" else None
+    if first in ("npx", "pnpx", "bunx") and rest:
+        first, rest = os.path.basename(rest[0]), rest[1:]
+    name = module or first
+    if name in ("uvicorn", "gunicorn", "hypercorn", "daphne") or (name == "flask" and "run" in words) \
+            or (any(w.endswith("manage.py") for w in words) and "runserver" in words):
+        return "web"
+    if name == "vite" or (name == "next" and "dev" in rest) or \
+            (name in ("npm", "pnpm", "yarn", "bun") and rest[:2] == ["run", "dev"]) or \
+            (name in ("pnpm", "yarn", "bun") and rest[:1] == ["dev"]):
+        return "dev"
+    if name in ("pytest", "unittest", "jest", "vitest") or (name == "node" and "--test" in rest) or \
+            (name in ("npm", "pnpm", "yarn", "bun") and (rest[:1] == ["test"] or rest[:2] == ["run", "test"])):
+        return "test"
+    if name in ("celery", "rq") or "worker" in words:
+        return "worker"
+    return None
+
+
+def describe(command, project: str) -> str:
+    """A one-line description of a background command when the agent gave none (≤ 80 characters)."""
+    project = one_line(project)
+    words = _words(command) if isinstance(command, str) else []
+    if not words:
+        return one_line(project)
+    kind = _kind(words)
+    if kind:
+        return one_line(f"{project} {_KINDS[kind]}" if project else _KINDS_BARE[kind])
+    detail = words[0]
+    if _PYTHON.match(detail) and len(words) > 1 and words[1].endswith(".py"):
+        detail = os.path.basename(words[1])
+    return one_line(f"{project} · {detail}" if project else detail)
 
 
 def _signal(pid: int, sig: int, group: bool) -> None:

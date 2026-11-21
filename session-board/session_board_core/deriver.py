@@ -202,6 +202,7 @@ class Deriver:
             return
         proc = procs.started(tool_name, args or {}, parsed)
         if proc:
+            proc["project"] = procs.project_of(proc["cwd"])  # one git call (≤ 2 s); folder name on any failure
             self.store.record_process(session_id, proc, procs.record_start(proc["pid"]))
             return
         ended = procs.managed(tool_name, args or {}, parsed)

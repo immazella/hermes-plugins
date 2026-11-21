@@ -121,6 +121,7 @@ CREATE INDEX IF NOT EXISTS session_files_recent ON session_files (root_id, last_
 CREATE TABLE IF NOT EXISTS session_processes (
     root_id TEXT, proc_id TEXT, pid INTEGER, pid_start TEXT, command TEXT, cwd TEXT,
     started_at REAL, ended_at REAL, exit_code INTEGER, state TEXT NOT NULL DEFAULT 'running',
+    description TEXT, project TEXT,
     PRIMARY KEY (root_id, proc_id)
 );
 CREATE INDEX IF NOT EXISTS session_processes_recent ON session_processes (root_id, started_at);
@@ -131,6 +132,11 @@ FILES_LIMIT = 500
 PROC_STATES = ("running", "exited", "stopped")
 PROCESSES_LIMIT = 100
 _PROC_COLUMNS = ("proc_id", "pid", "pid_start", "command", "cwd", "started_at", "ended_at", "exit_code", "state")
+_PROC_EXTRA = ("description", "project")
+DESCRIPTION_LIMIT = 80
+_OPTIONAL_MIGRATIONS = {  # optional table → {column: definition}; added like indexes (one try, never structural)
+    "session_processes": {"description": "TEXT", "project": "TEXT"},
+}
 _MIGRATIONS = {  # table → {column: definition}; missing columns are added to older databases
     "cards": {"classify_nudges": "INTEGER NOT NULL DEFAULT 0", "activity": "TEXT", "plan": "TEXT"},
     "turns": {"files": "TEXT NOT NULL DEFAULT '[]'", "tool_count": "INTEGER NOT NULL DEFAULT 0",
@@ -181,7 +187,16 @@ class Store:
                     break
         optional = ("subagents_root", "activity_log_session", "session_files", "session_files_recent",
                     "session_processes", "session_processes_recent")
-        return structural, any(i not in names for i in optional)
+        return structural, any(i not in names for i in optional) or self._optional_columns_missing(names)
+
+    def _optional_columns_missing(self, names) -> bool:
+        """An existing optional table lacks a column (an older database); a missing table is reported elsewhere."""
+        for table, wanted in _OPTIONAL_MIGRATIONS.items():
+            if table in names:
+                columns = {row[1] for row in self.conn.execute(f"PRAGMA table_info({table})")}
+                if any(column not in columns for column in wanted):
+                    return True
+        return False
 
     def _ensure_schema(self) -> None:
         structural, index = self._schema_missing()
@@ -192,7 +207,7 @@ class Store:
             migrate.set_busy_timeout(self.conn, 0)
         try:
             self.conn.executescript(_SCHEMA)
-            for table, wanted in _MIGRATIONS.items():
+            for table, wanted in (*_MIGRATIONS.items(), *_OPTIONAL_MIGRATIONS.items()):
                 columns = {row[1] for row in self.conn.execute(f"PRAGMA table_info({table})")}
                 for column, spec in wanted.items():
                     if column not in columns:
@@ -643,6 +658,10 @@ class Store:
         return self.conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_processes'"
                                  ).fetchone() is not None
 
+    def _proc_extra_columns(self) -> set:
+        """Which of ``description`` / ``project`` the session_processes table has (an old table may lack them)."""
+        return {row[1] for row in self.conn.execute("PRAGMA table_info(session_processes)")} & set(_PROC_EXTRA)
+
     def record_process(self, session_id: str, proc: dict, pid_start: Optional[str]) -> bool:
         """Upsert a background process under the session's root (``file_root``); no card → False."""
         if not isinstance(proc, dict) or not proc.get("proc_id"):
@@ -651,16 +670,24 @@ class Store:
             root = self.file_root(session_id)
             if root is None:
                 return False
-            if not self._has_processes_table():
+            if not self._has_processes_table() or not self._proc_extra_columns():
                 self._ensure_schema()  # created late (the open found the database busy); one try, no waiting
                 if not self._has_processes_table():
                     return False
+            extra = self._proc_extra_columns()
+            if "project" in extra:
+                sql = ("INSERT OR REPLACE INTO session_processes (root_id, proc_id, pid, pid_start, command, cwd, "
+                       "started_at, ended_at, exit_code, state, project) "
+                       "VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, 'running', ?)")
+                params = (root, proc["proc_id"], proc.get("pid"), pid_start, proc.get("command"), proc.get("cwd"),
+                          self.now(), proc.get("project") or None)
+            else:  # an older table the busy open could not extend yet: the row is kept without its project
+                sql = ("INSERT OR REPLACE INTO session_processes (root_id, proc_id, pid, pid_start, command, cwd, "
+                       "started_at, ended_at, exit_code, state) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, 'running')")
+                params = (root, proc["proc_id"], proc.get("pid"), pid_start, proc.get("command"), proc.get("cwd"),
+                          self.now())
             try:
-                self.conn.execute(
-                    "INSERT OR REPLACE INTO session_processes (root_id, proc_id, pid, pid_start, command, cwd, "
-                    "started_at, ended_at, exit_code, state) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, 'running')",
-                    (root, proc["proc_id"], proc.get("pid"), pid_start, proc.get("command"), proc.get("cwd"),
-                     self.now()))
+                self.conn.execute(sql, params)
                 self.conn.commit()
             except sqlite3.OperationalError:
                 if self.conn.in_transaction:
@@ -716,6 +743,47 @@ class Store:
             row = self.conn.execute(f"SELECT {', '.join(_PROC_COLUMNS)} FROM session_processes "
                                     "WHERE root_id = ? AND proc_id = ?", (root, proc_id)).fetchone()
         return dict(zip(_PROC_COLUMNS, row)) if row else None
+
+    def set_description(self, session_id: str, proc_id: str, text: str) -> bool:
+        """Set a process's one-line description (≤ 80 characters) — only a process recorded under this session's
+        root; an empty text or another session's process → False."""
+        if not session_id or not proc_id or not isinstance(text, str):
+            return False
+        text = " ".join(text.split())
+        if len(text) > DESCRIPTION_LIMIT:
+            text = text[:DESCRIPTION_LIMIT - 1].rstrip() + "…"
+        if not text:
+            return False
+        with self.lock:
+            if not self._has_processes_table() or "description" not in self._proc_extra_columns():
+                self._ensure_schema()
+                if not self._has_processes_table() or "description" not in self._proc_extra_columns():
+                    return False
+            root = self.file_root(session_id) or self.resolve(session_id)
+            try:
+                cur = self.conn.execute("UPDATE session_processes SET description = ? WHERE root_id = ? AND proc_id = ?",
+                                        (text, root, proc_id))
+                self.conn.commit()
+            except sqlite3.OperationalError:
+                if self.conn.in_transaction:
+                    self.conn.rollback()
+                return False
+        return cur.rowcount > 0
+
+    def processes_all(self, now: float, keep_s: float = 86400, limit: int = 200) -> list[dict]:
+        """Every session's running processes plus those that ended within ``keep_s`` seconds of ``now``, newest start
+        first; each row also carries ``root_id``, ``description`` and ``project`` (None on an older table)."""
+        with self.lock:
+            if not self._has_processes_table():
+                return []
+            extra = self._proc_extra_columns()
+            select = ["root_id", *_PROC_COLUMNS, *(c if c in extra else f"NULL AS {c}" for c in _PROC_EXTRA)]
+            rows = self.conn.execute(
+                f"SELECT {', '.join(select)} FROM session_processes "
+                "WHERE state = 'running' OR (ended_at IS NOT NULL AND ended_at >= ?) "
+                "ORDER BY started_at DESC, rowid DESC LIMIT ?", (float(now) - float(keep_s), int(limit))).fetchall()
+        keys = ("root_id", *_PROC_COLUMNS, *_PROC_EXTRA)
+        return [dict(zip(keys, r)) for r in rows]
 
     # ── activity log ──────────────────────────────────────────────────────────────────────────
     def log_activity(self, session_id: str, entry: dict) -> int:
