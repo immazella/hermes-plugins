@@ -221,6 +221,11 @@ test('row topic: a short tag at the row head, the purpose in its tooltip; nothin
   assert.ok(html.includes('data-sb-topic'), html)
   assert.ok(html.includes('Ücretli haberleri yasal özetlemek'), 'purpose in the tooltip')
   assert.equal(rowTopic(ctx, 'r2'), '', 'no topic → no tag')
+  // A full 16-char topic is never clipped by the tag itself (no max-width / ellipsis on the tag).
+  mock.queryClient.setQueryData(BOARD_KEY, { ...DATA, cards: { ...DATA.cards, r1: card({ topic: 'Bülten kaynakları' }) } })
+  const full = rowTopic(ctx, 'r1')
+  assert.ok(full.includes('>Bülten kaynakları<'), full)
+  assert.ok(!/max-width|text-overflow/.test(full), 'tag is not truncated')
   assert.equal(rowTopic(ctx, 'r3'), '', 'no card → no tag')
   mock.queryClient.setQueryData(BOARD_KEY, DATA)
 })

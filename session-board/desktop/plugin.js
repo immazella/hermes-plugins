@@ -1431,7 +1431,7 @@ function RowTopic({ sessionId }) {
   return h('span', {
     'data-sb-topic': card.topic, title: tip, 'aria-label': tip,
     style: {
-      flex: 'none', alignSelf: 'center', maxWidth: 84, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+      flex: 'none', alignSelf: 'center', whiteSpace: 'nowrap',
       fontSize: 10.5, lineHeight: '15px', fontWeight: 600, padding: '0 5px', borderRadius: 4, marginRight: 2,
       color: 'var(--ui-text-secondary, var(--muted-foreground))',
       background: 'color-mix(in srgb, var(--ui-text-secondary, currentColor) 14%, transparent)'
