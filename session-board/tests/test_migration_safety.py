@@ -265,6 +265,19 @@ class LockContention(Base):
         self.assertTrue(store.record_file("s1", "/a.py", "created"))
         self.assertEqual([r["path"] for r in store.files_for("s1")], ["/a.py"])
 
+    def test_topic_table_heals_after_a_locked_open(self):
+        # the row-topic table is optional: a database opened under someone else's write lock still reads cards
+        # (topic None), and the first define after the lock is gone creates the table and stores the topic
+        build_v1(self.path)
+        holder = self.hold_lock()
+        store, _conn = self.open()
+        self.assertIsNone(store.get("s1")["topic"])
+        self.assertFalse(store.set_topic("s1", "Paywall", None))
+        holder.rollback()
+        store.define("s1", "x", [], topic="Paywall", purpose="Haberleri özetlemek")
+        self.assertEqual((store.get("s1")["topic"], store.get("s1")["purpose"]), ("Paywall", "Haberleri özetlemek"))
+        self.assertEqual([c["topic"] for c in store.all_cards() if c["session_id"] == "s1"], ["Paywall"])
+
 
 if __name__ == "__main__":
     unittest.main()

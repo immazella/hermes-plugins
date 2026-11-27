@@ -44,6 +44,35 @@ class Tools(unittest.TestCase):
         self.assertEqual((card["stage"], card["acceptance_criteria"], card["context_refs"]),
                          ("defined", "pytest yeşil", ["a.py"]))
 
+    def test_define_stores_topic_and_purpose(self):
+        out = self.call(tools.session_define, {"acceptance_criteria": "özet akışı çalıştı", "context_refs": [],
+                                               "topic": "  Paywall  ", "purpose": "Ücretli haberleri\n yasal özetlemek"})
+        self.assertTrue(out["ok"])
+        card = self.store.get("s1")
+        self.assertEqual((card["topic"], card["purpose"]), ("Paywall", "Ücretli haberleri yasal özetlemek"))
+
+    def test_define_caps_topic_and_purpose(self):
+        self.call(tools.session_define, {"acceptance_criteria": "x", "context_refs": [],
+                                         "topic": "Çok uzun bir konu etiketi burada", "purpose": "a" * 400})
+        card = self.store.get("s1")
+        self.assertLessEqual(len(card["topic"]), tools.TOPIC_MAX)
+        self.assertTrue(card["topic"].endswith("…"))
+        self.assertLessEqual(len(card["purpose"]), tools.PURPOSE_MAX)
+
+    def test_redefine_without_topic_keeps_the_old_one(self):
+        self.call(tools.session_define, {"acceptance_criteria": "x", "context_refs": [], "topic": "Prototip",
+                                         "purpose": "Telefonda denemek"})
+        self.call(tools.session_define, {"acceptance_criteria": "y", "context_refs": []})
+        card = self.store.get("s1")
+        self.assertEqual((card["topic"], card["purpose"], card["acceptance_criteria"]),
+                         ("Prototip", "Telefonda denemek", "y"))
+
+    def test_define_schema_asks_for_topic(self):
+        props = tools.SCHEMAS["session_define"]["parameters"]["properties"]
+        self.assertIn("topic", props)
+        self.assertIn("purpose", props)
+        self.assertIn("topic", tools.SCHEMAS["session_define"]["parameters"]["required"])
+
     def test_define_requires_criteria(self):
         self.assertFalse(self.call(tools.session_define, {"acceptance_criteria": "  ", "context_refs": []})["ok"])
 

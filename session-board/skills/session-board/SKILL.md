@@ -25,8 +25,11 @@ do it now.
    - verification: `test` | `visual` (look at the result) | `sources` (check sources) | `expert` (ask an expert)
    - work_type: `code` | `research` | `data` | `writing` | `design`
    - Rule: delegation cannot be `autonomous` while risk is `high`. If unsure, choose `high`.
-2. `session_define(acceptance_criteria, context_refs)` — make the acceptance criteria verifiable ("tests pass",
-   "file X contains Y"); `context_refs` are file paths / URLs.
+2. `session_define(topic, purpose, acceptance_criteria, context_refs)` — make the acceptance criteria verifiable
+   ("tests pass", "file X contains Y"); `context_refs` are file paths / URLs. `topic` (1–2 words, ≤16 chars, e.g.
+   "Paywall") is the tag at the head of the sidebar row; `purpose` (one sentence) says why the user opened the chat
+   and shows in the row tooltip. Write both in the user's language; when the chat's goal changes, call
+   `session_define` again with the new topic/purpose.
 
 If the user already gave the classification or the criteria, use them; if you cannot infer them, ask a single
 question.

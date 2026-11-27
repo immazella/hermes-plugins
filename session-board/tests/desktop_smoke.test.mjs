@@ -208,6 +208,29 @@ test('Kanban page and badge render from cached data (Turkish)', () => {
   assert.ok(unknown.includes('sınıflandırılmamış'), unknown)
 })
 
+// ── row topic (leading slot) ───────────────────────────────────────────────────────────────────
+const rowTopic = (ctx, sessionId) => renderToString(ctx.reg.find(c => c.area === 'sessionRow.leading').data.render({ sessionId }))
+
+test('row topic: a short tag at the row head, the purpose in its tooltip; nothing without a topic', () => {
+  const ctx = fakeCtx()
+  plugin.register(ctx)
+  const withTopic = { ...DATA, cards: { ...DATA.cards, r1: card({ topic: 'Paywall', purpose: 'Ücretli haberleri yasal özetlemek' }) } }
+  mock.queryClient.setQueryData(BOARD_KEY, withTopic)
+  const html = rowTopic(ctx, 'r1')
+  assert.ok(html.includes('Paywall'), html)
+  assert.ok(html.includes('data-sb-topic'), html)
+  assert.ok(html.includes('Ücretli haberleri yasal özetlemek'), 'purpose in the tooltip')
+  assert.equal(rowTopic(ctx, 'r2'), '', 'no topic → no tag')
+  assert.equal(rowTopic(ctx, 'r3'), '', 'no card → no tag')
+  mock.queryClient.setQueryData(BOARD_KEY, DATA)
+})
+
+test('tooltip starts with the purpose when the card has one', () => {
+  const lines = sb.tooltipLines(card({ purpose: 'Telefonda denemek' }), 'short', 'tr')
+  assert.ok(lines[0].includes('Telefonda denemek'), lines[0])
+  assert.ok(!sb.tooltipLines(card(), 'short', 'tr')[0].includes('undefined'))
+})
+
 // ── subagents ──────────────────────────────────────────────────────────────────────────────────
 const sub = (over = {}) => ({
   child_session_id: 'c1', root_id: 'r1', depth: 1, goal: 'Write the tests', role: 'leaf', status: 'completed',

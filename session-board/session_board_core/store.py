@@ -53,6 +53,7 @@ _CARD_COLUMNS = (
     "acceptance_criteria", "context_refs", "model_tool", "rounds", "substate_changed_at",
     "manual_override", "needs_rewrite", "note", "created_at", "updated_at", "classify_nudges", "activity", "plan",
 )
+_TOPIC_COLUMNS = ("topic", "purpose")  # optional table card_topics: the row-head tag + why the chat was opened
 _JSON_CARD_COLUMNS = ("activity", "plan")  # display: {kind, verb, target, active, at, result?} / [{id, content, status}]
 _BOOL_COLUMNS = ("manual_override", "needs_rewrite")
 _TURN_COLUMNS = ("saw_read", "saw_write", "saw_test", "tests_passed", "text_seen", "waiting",
@@ -117,6 +118,10 @@ CREATE TABLE IF NOT EXISTS session_files (
     PRIMARY KEY (root_id, path)
 );
 CREATE INDEX IF NOT EXISTS session_files_recent ON session_files (root_id, last_at);
+CREATE TABLE IF NOT EXISTS card_topics (
+    session_id TEXT PRIMARY KEY,
+    topic TEXT, purpose TEXT, updated_at REAL
+);
 -- Background processes the agent started (terminal background=true); root_id = card lineage root.
 CREATE TABLE IF NOT EXISTS session_processes (
     root_id TEXT, proc_id TEXT, pid INTEGER, pid_start TEXT, command TEXT, cwd TEXT,
@@ -186,7 +191,7 @@ class Store:
                     structural = True
                     break
         optional = ("subagents_root", "activity_log_session", "session_files", "session_files_recent",
-                    "session_processes", "session_processes_recent")
+                    "session_processes", "session_processes_recent", "card_topics")
         return structural, any(i not in names for i in optional) or self._optional_columns_missing(names)
 
     def _optional_columns_missing(self, names) -> bool:
@@ -264,20 +269,59 @@ class Store:
 
     # ── cards ─────────────────────────────────────────────────────────────────────────────────
     def _row_to_card(self, row) -> dict:
-        card = dict(zip(_CARD_COLUMNS, row))
+        card: dict[str, Any] = dict(zip(_CARD_COLUMNS, row))
         card["context_refs"] = json.loads(card["context_refs"] or "[]")
         for col in _JSON_CARD_COLUMNS:
             card[col] = json.loads(card[col]) if card[col] else None
         for col in _BOOL_COLUMNS:
             card[col] = bool(card[col])
+        card.update(dict.fromkeys(_TOPIC_COLUMNS))
         return ids.normalize_card(card)  # an old-version process may still write Turkish ids
+
+    def _has_topics_table(self) -> bool:
+        return self.conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'card_topics'"
+                                 ).fetchone() is not None
+
+    def _topics(self, sid: Optional[str] = None) -> dict[str, dict]:
+        """session_id → {topic, purpose}; empty while the optional table does not exist yet."""
+        if not self._has_topics_table():
+            return {}
+        sql = f"SELECT session_id, {', '.join(_TOPIC_COLUMNS)} FROM card_topics"
+        rows = self.conn.execute(sql + " WHERE session_id = ?", (sid,)) if sid else self.conn.execute(sql)
+        return {r[0]: dict(zip(_TOPIC_COLUMNS, r[1:])) for r in rows.fetchall()}
+
+    def set_topic(self, session_id: str, topic: Optional[str], purpose: Optional[str]) -> bool:
+        """Upsert the row-head topic / purpose; a None value keeps the stored one. False if the table is unavailable."""
+        sid = self.resolve(session_id)
+        with self.lock:
+            if not self._has_topics_table():
+                self._ensure_schema()  # created late (the open found the database busy); one try, no waiting
+                if not self._has_topics_table():
+                    return False
+            try:
+                self.conn.execute(
+                    "INSERT INTO card_topics (session_id, topic, purpose, updated_at) VALUES (?, ?, ?, ?) "
+                    "ON CONFLICT(session_id) DO UPDATE SET topic = COALESCE(excluded.topic, topic), "
+                    "purpose = COALESCE(excluded.purpose, purpose), updated_at = excluded.updated_at",
+                    (sid, topic, purpose, self.now()))
+                self.conn.commit()
+            except sqlite3.OperationalError:
+                if self.conn.in_transaction:
+                    self.conn.rollback()
+                return False
+        self._changed(sid)
+        return True
 
     def get(self, session_id: str) -> Optional[dict]:
         sid = self.resolve(session_id)
         with self.lock:
             row = self.conn.execute(f"SELECT {', '.join(_CARD_COLUMNS)} FROM cards WHERE session_id = ?",
                                     (sid,)).fetchone()
-        return self._row_to_card(row) if row else None
+            if not row:
+                return None
+            card = self._row_to_card(row)
+            card.update(self._topics(sid).get(sid, {}))
+        return card
 
     def ensure(self, session_id: str) -> dict:
         sid = self.resolve(session_id)
@@ -326,7 +370,11 @@ class Store:
         self.maybe_maintain()
         with self.lock:
             rows = self.conn.execute(f"SELECT {', '.join(_CARD_COLUMNS)} FROM cards").fetchall()
-        return [self._row_to_card(r) for r in rows]
+            topics = self._topics()
+        cards = [self._row_to_card(r) for r in rows]
+        for card in cards:
+            card.update(topics.get(card["session_id"], {}))
+        return cards
 
     def cards_for(self, ids: Iterable[str]) -> dict[str, dict]:
         self.maybe_maintain()
@@ -386,7 +434,8 @@ class Store:
                 return card, err
             return self.update(card["session_id"], **changes), None
 
-    def define(self, session_id: str, acceptance_criteria: str, context_refs: list) -> dict:
+    def define(self, session_id: str, acceptance_criteria: str, context_refs: list,
+               topic: Optional[str] = None, purpose: Optional[str] = None) -> dict:
         with self.lock:
             card = self.ensure(session_id)
             fields: dict[str, Any] = {"acceptance_criteria": acceptance_criteria, "context_refs": context_refs}
@@ -394,6 +443,8 @@ class Store:
                 fields.update(needs_rewrite=False, rounds=0, note=None)
             if card["stage"] == "idea":
                 fields.update(stage="defined", substate=None, substate_changed_at=self.now())
+            if topic or purpose:  # a re-define without a topic keeps the old one
+                self.set_topic(card["session_id"], topic, purpose)
             return self.update(card["session_id"], **fields)
 
     # ── user actions (desktop) ─────────────────────────────────────────────────────────────────

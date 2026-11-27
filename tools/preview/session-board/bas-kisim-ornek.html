@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>Session board · satır başı örneği</title>
+<style>
+  .wrap { display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-start; padding: 4px 0 12px; }
+  .col { display: flex; flex-direction: column; gap: 8px; }
+  .cap { font-size: 13px; font-weight: 600; color: var(--foreground, #ddd); }
+  .cap small { display: block; font-weight: 400; color: var(--muted-foreground, #999); font-size: 11.5px; margin-top: 2px; max-width: 290px; line-height: 1.35; }
+
+  .sb { width: 290px; background: #111318; border: 1px solid #262a33; border-radius: 10px;
+        padding: 10px 6px; color: #d6d8de; font: 13px/1.3 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  .proj { display: flex; align-items: center; gap: 8px; color: #9aa0ab; padding: 2px 8px 8px; }
+  .row { position: relative; display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 6px; cursor: default; }
+  .row:hover { background: #1b1f27; }
+  .row.sel { background: #1c212b; }
+  .dot { width: 6px; height: 6px; border-radius: 50%; background: #5b616d; flex: none; }
+  .dot.live { background: #3fc1a6; }
+  .child { color: #6c727e; flex: none; font-size: 12px; margin-left: 4px; }
+  .title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .meta { color: #7d838e; font-size: 11.5px; flex: none; }
+  .pill { flex: none; font-size: 11.5px; padding: 1px 7px; border-radius: 9px; border: 1px solid; }
+  .p-untested { color: #e08a5c; border-color: #8a4e33; background: #2a1a14; }
+  .p-research { color: #d59ae8; border-color: #7b4a8c; background: #2a1830; }
+  .p-review   { color: #a9b3f0; border-color: #4e5591; background: #1a1d33; }
+
+  /* BAŞ KISIM öğeleri */
+  .ic { flex: none; width: 18px; text-align: center; font-size: 13px; }
+  .tag { flex: none; font-size: 11px; font-weight: 600; letter-spacing: .02em; color: #c4c8d0;
+         background: #232833; border-radius: 4px; padding: 1px 5px; max-width: 78px;
+         white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .tip { display: none; position: absolute; left: 30px; top: 100%; z-index: 5; width: 250px; margin-top: 2px;
+         background: #1e222b; border: 1px solid #343a46; border-radius: 8px; padding: 9px 10px;
+         font-size: 12px; line-height: 1.45; color: #c9ccd3; box-shadow: 0 8px 24px #0008; }
+  .row:hover .tip { display: block; }
+  .tip b { color: #f0f1f4; }
+  .legend { font-size: 12px; color: var(--muted-foreground, #999); line-height: 1.6; max-width: 900px; }
+  .legend b { color: var(--foreground, #ddd); font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="wrap" id="wrap"></div>
+<div class="legend">
+  <b>İkonlar (niyet):</b> ❓ bir şey öğrenmek · 🛠 bir şey yapmak · 🔍 araştırmak · ⚖️ karşılaştırmak / ikinci görüş · 🐞 hata düzeltmek · 💡 fikir/beyin fırtınası.<br>
+  Rozetler, token ve saat olduğu gibi kaldı. Üzerine gelince tooltip'te tam amaç cümlesi çıkar. İkon ve etiketi sohbetin başında AI kendisi seçer.
+</div>
+<script>
+const rows = [
+  { lead: 'dot',  title: 'Google Play uygulamasında API anahtarı saklama', pill: 'untested', pc: 'p-untested', meta: '83.3k·13m',
+    ic: '❓', tag: 'API güvenliği', why: "Play'de yayınlanınca API anahtarı APK'dan okunamasın." },
+  { lead: 'child', title: 'Google Play uygulamasında API anahtarı saklama #2', pill: 'researching', pc: 'p-research', meta: '13.9k·now',
+    ic: '⚖️', tag: '2. görüş', why: 'Ana sohbetteki çözüme alternatif aramak.' },
+  { lead: 'live', sel: true, title: 'WSJ ve Medium ücretli içeriğe erişim', pill: 'untested', pc: 'p-untested', meta: '7.4k·now',
+    ic: '❓', tag: 'Paywall', why: "Bülten için WSJ/Medium içeriğini AI'a yasal yoldan özetletmek." },
+  { lead: 'child', title: 'GPT Luna ile deneme', pill: 'review', pc: 'p-review', meta: '1.5k·4m',
+    ic: '⚖️', tag: 'Model kıyas', why: "Paywall sorusunda başka modelin cevabını karşılaştırmak." },
+  { lead: 'dot',  title: 'HTML ile mobil uygulama prototipi', pill: 'review', pc: 'p-review', meta: '1.7k·2m',
+    ic: '🛠', tag: 'Prototip', why: 'Tam uygulama yazmadan telefonda gerçek uygulama hissi almak.' },
+]
+const variants = [
+  { cap: 'Şimdi', sub: 'Değişiklik yok.', head: () => '' },
+  { cap: 'A · Niyet ikonu', sub: 'Başa tek ikon: ne için açtım? En az yer kaplar.', head: r => `<span class="ic">${r.ic}</span>` },
+  { cap: 'B · Konu etiketi', sub: 'Başa 1–2 kelimelik gri etiket: hangi mesele?', head: r => `<span class="tag">${r.tag}</span>` },
+  { cap: 'C · İkon + etiket', sub: 'İkisi birden: niyet + konu. Başlık en çok burada kısalır.', head: r => `<span class="ic">${r.ic}</span><span class="tag">${r.tag}</span>` },
+]
+const lead = r => r.lead === 'child' ? '<span class="child">└</span>' : `<span class="dot${r.lead === 'live' ? ' live' : ''}"></span>`
+document.getElementById('wrap').innerHTML = variants.map(v => `
+  <div class="col"><div class="cap">${v.cap}<small>${v.sub}</small></div>
+  <div class="sb"><div class="proj">⑂ haber</div>
+  ${rows.map(r => `<div class="row${r.sel ? ' sel' : ''}">${lead(r)}${v.head(r)}<span class="title">${r.title}</span>
+     <span class="pill ${r.pc}">${r.pill}</span><span class="meta">${r.meta}</span>
+     <div class="tip"><b>Neden açtım:</b> ${r.why}</div></div>`).join('')}
+  </div></div>`).join('')
+</script>
+</body>
+</html>

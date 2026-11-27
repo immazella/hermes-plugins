@@ -220,6 +220,7 @@ export const MESSAGES = {
     tipLabels: 'Etiketler: {labels}',
     tipRounds: 'Tur: {n} · durumda {d}',
     tipNote: 'Not: {note}',
+    tipPurpose: 'Neden: {purpose}',
     tipManual: 'Elle ayarlandı (sonraki mesaja kadar otomatik güncelleme yok)',
     tipNow: 'Şu an: {text}',
     tipLast: 'Son: {text}',
@@ -383,6 +384,7 @@ export const MESSAGES = {
     tipLabels: 'Labels: {labels}',
     tipRounds: 'Rounds: {n} · in state {d}',
     tipNote: 'Note: {note}',
+    tipPurpose: 'Why: {purpose}',
     tipManual: 'Set manually (no automatic updates until the next message)',
     tipNow: 'Now: {text}',
     tipLast: 'Last: {text}',
@@ -979,6 +981,7 @@ export function tooltipLines(card, mode, lang = DEFAULT_LANG) {
     t(lang, 'tipRounds', { n: card.rounds ?? 0, d: formatDuration(card.time_in_state, lang) })
   ]
   if (!card.classified) lines.unshift(t(lang, 'unclassifiedTitle'))
+  if (card.purpose) lines.unshift(t(lang, 'tipPurpose', { purpose: card.purpose }))
   if (card.stale) lines.push(t(lang, 'stale'))
   if (card.needs_rewrite) lines.push(`⚠ ${backendText(card.note || REWRITE_NOTE, lang)}`)
   else if (card.note) lines.push(t(lang, 'tipNote', { note: backendText(card.note, lang) }))
@@ -1369,6 +1372,27 @@ function RowBadge({ sessionId }) {
         background: 'color-mix(in srgb, var(--ui-green) 16%, transparent)'
       }
     }, String(procCount)) : null))
+}
+
+// Row head: the card's 1–2 word topic as a muted tag; hover shows why the chat was opened.
+function RowTopic({ sessionId }) {
+  const q = useBoard(false)
+  const lang = useLang(q.data?.settings, q.data?.system_language)
+  if (!q.data) return null
+  const cards = q.data.cards || {}
+  const ids = [sessionId, ...(q.data.idsByRoot?.[sessionId] || [])]
+  const card = cards[ids.find(id => cards[id])]
+  if (!card?.topic) return null
+  const tip = card.purpose ? t(lang, 'tipPurpose', { purpose: card.purpose }) : card.topic
+  return h('span', {
+    'data-sb-topic': card.topic, title: tip, 'aria-label': tip,
+    style: {
+      flex: 'none', alignSelf: 'center', maxWidth: 84, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+      fontSize: 10.5, lineHeight: '15px', fontWeight: 600, padding: '0 5px', borderRadius: 4, marginRight: 2,
+      color: 'var(--ui-text-secondary, var(--muted-foreground))',
+      background: 'color-mix(in srgb, var(--ui-text-secondary, currentColor) 14%, transparent)'
+    }
+  }, card.topic)
 }
 
 // ── Kanban page ────────────────────────────────────────────────────────────────────────────────
@@ -2020,6 +2044,7 @@ export default {
       .catch(() => { /* backend not loaded yet: keep the app-locale label */ })
     if (sdk.SESSION_ROW_AREAS) {
       ctx.register({ id: 'row-badge', area: sdk.SESSION_ROW_AREAS.trailing, data: { render: ({ sessionId }) => jsx(RowBadge, { sessionId }) } })
+      ctx.register({ id: 'row-topic', area: sdk.SESSION_ROW_AREAS.leading, data: { render: ({ sessionId }) => jsx(RowTopic, { sessionId }) } })
     }
     ctx.registerSettingsPage?.({ id: 'settings', title: 'Session Board', icon: 'project', render: () => jsx(SettingsPage, {}) })
     // Right panel tab beside the built-in Files pane (stacked into its zone).

@@ -47,6 +47,15 @@ def session_classify(store: Store, args: dict, session_id: Optional[str] = None)
     return _err(err) if err else _ok(card)
 
 
+TOPIC_MAX = 16  # the row-head tag: 1–2 words, must not eat the title
+PURPOSE_MAX = 160  # one sentence: why this chat was opened (row tooltip)
+
+
+def _one_line(value, limit: int) -> str:
+    text = " ".join(str(value or "").split())
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
+
+
 def session_define(store: Store, args: dict, session_id: Optional[str] = None) -> str:
     if not session_id:
         return _err("no session id")
@@ -58,7 +67,9 @@ def session_define(store: Store, args: dict, session_id: Optional[str] = None) -
     if isinstance(refs, str):
         refs = [refs]
     refs = [str(r) for r in refs if str(r).strip()]
-    return _ok(store.define(session_id, criteria, refs))
+    topic = _one_line(args.get("topic"), TOPIC_MAX) or None
+    purpose = _one_line(args.get("purpose"), PURPOSE_MAX) or None
+    return _ok(store.define(session_id, criteria, refs, topic=topic, purpose=purpose))
 
 
 def session_process_note(store: Store, args: dict, session_id: Optional[str] = None) -> str:
@@ -117,15 +128,21 @@ SCHEMAS = {
     },
     "session_define": {
         "name": "session_define",
-        "description": "Write the session's acceptance criteria and context references (stage idea → defined).",
+        "description": ("Write the session's topic, purpose, acceptance criteria and context references (stage idea → "
+                        "defined). topic and purpose are shown on the sidebar row so the user sees at a glance why the "
+                        "chat was opened; write them in the user's language."),
         "parameters": {
             "type": "object",
             "properties": {
+                "topic": {"type": "string", "description": f"1–2 words, ≤{TOPIC_MAX} chars: the matter this chat is "
+                                                          "about, e.g. 'Paywall', 'Prototip', 'API güvenliği'."},
+                "purpose": {"type": "string", "description": f"One sentence, ≤{PURPOSE_MAX} chars: why the user "
+                                                            "opened this chat (the goal, not the topic)."},
                 "acceptance_criteria": {"type": "string", "description": "Verifiable acceptance criteria."},
                 "context_refs": {"type": "array", "items": {"type": "string"},
                                  "description": "File paths, URLs, note titles."},
             },
-            "required": ["acceptance_criteria", "context_refs"],
+            "required": ["topic", "acceptance_criteria", "context_refs"],
         },
     },
     "session_process_note": {
