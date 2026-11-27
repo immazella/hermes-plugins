@@ -2251,7 +2251,8 @@ export function openProjectWindow(pid, { storage = defaultStorage(), bridge = de
   // HOME_ID is the core's Home bucket scope ('__no_project__'), so a Home window works the same way.
   if (!pid || !storage || !canOpenProjectWindow(bridge)) return null
   const l = lang || resolveLang(null, null, appLocaleNow())
-  if ([...openWindows.values()].includes(pid)) {
+  // This window itself counts: a project window picking its own project must not open a twin.
+  if (pid === windowProject || [...openWindows.values()].includes(pid)) {
     host.notify?.({ kind: 'info', message: t(l, pid === HOME_ID ? 'projWindowHomeAlready' : 'projWindowAlready') })
     return 'already'
   }

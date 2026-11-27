@@ -2303,3 +2303,16 @@ test('Home window: window picker lists Home first; a Home window shows Home rows
   assert.ok(mock.calls.notify.slice(n).some(x => x.message === sb.MESSAGES.tr.projWindowHomeAlready || x.message === sb.MESSAGES.en.projWindowHomeAlready))
   bridge.listeners.forEach(fn => fn({ type: sb.RELAY_TYPE, op: 'closed', pid: sb.HOME_ID, wid: 'wh' }))
 })
+
+
+test('a project window picking its own project does not open a second window', () => {
+  plugin.register(fakeCtx())
+  sb.consumeWindowHandoff({ storage: memStorage({ [sb.HANDOFF_KEY]: JSON.stringify({ pid: 'p_site', prev: null, at: 5 }) }), now: 10 })
+  try {
+    const bridge = fakeBridge()
+    const n = mock.calls.notify.length
+    assert.equal(sb.openProjectWindow('p_site', { storage: memStorage(), bridge, setTimer: () => {} }), 'already')
+    assert.equal(bridge.opened, 0)
+    assert.ok(mock.calls.notify.slice(n).some(x => x.message === sb.MESSAGES.tr.projWindowAlready || x.message === sb.MESSAGES.en.projWindowAlready))
+  } finally { sb.consumeWindowHandoff({ storage: memStorage() }) }
+})
