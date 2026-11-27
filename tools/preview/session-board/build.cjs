@@ -9,7 +9,7 @@ const sbPlugin = path.resolve(__dirname, process.env.SB_PLUGIN || '../../../sess
 const common = {
   bundle: true, format: 'iife', jsx: 'automatic', define: { 'process.env.NODE_ENV': '"development"' },
   alias: { '@hermes/plugin-sdk': path.join(__dirname, 'mock-sdk.js'), 'sb-plugin': sbPlugin },
-  nodePaths: [path.join(agent, 'node_modules'), ...(process.env.SB_EXTRA_NODE_PATHS ? process.env.SB_EXTRA_NODE_PATHS.split(':') : [])], logLevel: 'warning'
+  nodePaths: [path.join(agent, 'node_modules'), ...(process.env.SB_EXTRA_NODE_PATHS ? process.env.SB_EXTRA_NODE_PATHS.split(path.delimiter) : [])], logLevel: 'warning'
 }
 Promise.all([
   esbuild.build({ ...common, entryPoints: [path.join(__dirname, 'main.js')], outfile: path.join(__dirname, 'bundle.js') }),

@@ -1831,3 +1831,101 @@ test('clicks (jsdom): picker switches project, sidebar project change overrides 
     globalThis.document = saved.document
   }
 })
+
+// ── project chats: review fixes ────────────────────────────────────────────────────────────────
+test('pickProjectId: a manual pick holds only while the active project is the one it was made under', () => {
+  const ids = new Set(['p_a', 'p_b', 'p_c'])
+  assert.equal(sb.pickProjectId(null, 'p_a', ids), 'p_a', 'follows active')
+  assert.equal(sb.pickProjectId({ id: 'p_b', activeAtPick: 'p_a' }, 'p_a', ids), 'p_b', 'pick holds')
+  // Active changed while the pane was unmounted / the app was closed → stale pick loses.
+  assert.equal(sb.pickProjectId({ id: 'p_b', activeAtPick: 'p_a' }, 'p_c', ids), 'p_c', 'follows new active after remount')
+  assert.equal(sb.pickProjectId({ id: 'p_gone', activeAtPick: 'p_a' }, 'p_a', ids), 'p_a', 'deleted pick ignored')
+  // Active is not an explicit project (discovered repo / none): keep the last pick, else the first project.
+  assert.equal(sb.pickProjectId({ id: 'p_b', activeAtPick: 'p_a' }, null, ids), 'p_b')
+  assert.equal(sb.pickProjectId(null, null, ids), 'p_a')
+  assert.equal(sb.pickProjectId(null, 'p_x', new Set()), null)
+  assert.equal(sb.pickProjectId(null, undefined, ids), null, 'nothing while loading')
+})
+
+test('project RPCs carry the active profile; the session rows are event-driven, not polled fast', async () => {
+  const savedProfile = mock.host.state.profile
+  const savedRequest = mock.host.request
+  const seen = []
+  mock.host.state.profile = { get: () => 'work', listen: () => () => {} }
+  mock.host.request = async (method, params) => { seen.push([method, params]); return method === 'projects.list' ? PROJ_LIST : HABER }
+  try {
+    plugin.register(fakeCtx())
+    mock.queryClient.setQueryData(SETTINGS_KEY, SETTINGS_TR)
+    mock.queryClient.removeQueries({ queryKey: ['session-board-projects'] })
+    const { JSDOM } = await import('jsdom')
+    const dom = new JSDOM('<!doctype html><div id="root"></div>')
+    const saved = { window: globalThis.window, document: globalThis.document }
+    globalThis.window = dom.window; globalThis.document = dom.window.document
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true
+    const { act } = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const root = createRoot(dom.window.document.getElementById('root'))
+    try {
+      await act(async () => { root.render(jsx(sb.ProjectChatsPane, { sessionId: null, now: NOW_MS })) })
+      await act(async () => { await new Promise(r => setTimeout(r, 30)) })
+      assert.deepEqual(seen.find(([m]) => m === 'projects.list'), ['projects.list', { profile: 'work' }])
+      assert.deepEqual(seen.find(([m]) => m === 'projects.project_sessions'), ['projects.project_sessions', { project_id: 'p_haber', profile: 'work' }])
+      const q = mock.queryClient.getQueryCache().find({ queryKey: ['session-board-projects', 'sessions', 'p_haber', 'work'], exact: true })
+      assert.ok(q, 'profile in the key')
+      assert.ok(q.observers.length && q.observers.every(o => o.options.refetchInterval >= 60000), 'slow safety refetch only')
+    } finally {
+      await act(async () => root.unmount())
+      globalThis.window = saved.window; globalThis.document = saved.document
+    }
+  } finally {
+    mock.host.state.profile = savedProfile
+    mock.host.request = savedRequest
+  }
+})
+
+test('sessions.changed / projects.changed refresh the project chats queries (throttled)', async () => {
+  const ctx = fakeCtx()
+  plugin.register(ctx)
+  assert.equal(typeof ctx.events['sessions.changed'], 'function')
+  assert.equal(typeof ctx.events['projects.changed'], 'function')
+  mock.queryClient.setQueryData(projSessionsKey('p_haber'), HABER)
+  ctx.events['sessions.changed']({})
+  ctx.events['sessions.changed']({})
+  await new Promise(r => setTimeout(r, 2700))
+  assert.equal(mock.queryClient.getQueryState(projSessionsKey('p_haber')).isInvalidated, true)
+})
+
+test('row keyboard: Enter / Space on the row opens; Enter on the inner badge button does not', { timeout: 10000 }, async () => {
+  const { JSDOM } = await import('jsdom')
+  const dom = new JSDOM('<!doctype html><div id="root"></div>')
+  const saved = { window: globalThis.window, document: globalThis.document }
+  globalThis.window = dom.window; globalThis.document = dom.window.document
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  const { act } = await import('react')
+  const { createRoot } = await import('react-dom/client')
+  plugin.register(fakeCtx())
+  mock.queryClient.setQueryData(SETTINGS_KEY, SETTINGS_TR)
+  mock.queryClient.setQueryData(PROJ_LIST_KEY, PROJ_LIST)
+  mock.queryClient.setQueryData(projSessionsKey('p_haber'), HABER)
+  const savedRequest = mock.host.request
+  mock.host.request = async method => method === 'projects.list' ? PROJ_LIST : HABER
+  mock.calls.openSession.length = 0
+  const el = dom.window.document.getElementById('root')
+  const root = createRoot(el)
+  try {
+    await act(async () => { root.render(jsx(sb.ProjectChatsPane, { sessionId: 's_board', now: NOW_MS })) })
+    const row = el.querySelector('[data-session="s_html"]')
+    const key = (target, k) => target.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: k, bubbles: true }))
+    await act(async () => { key(row, 'Enter') })
+    await act(async () => { key(row, ' ') })
+    const inner = dom.window.document.createElement('button')
+    row.appendChild(inner)
+    await act(async () => { key(inner, 'Enter') })
+    assert.deepEqual(mock.calls.openSession, ['s_html', 's_html'])
+    assert.equal(el.querySelector('[data-session="s_board"]').getAttribute('aria-current'), 'true')
+  } finally {
+    mock.host.request = savedRequest
+    await act(async () => root.unmount())
+    globalThis.window = saved.window; globalThis.document = saved.document
+  }
+})

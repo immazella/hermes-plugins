@@ -2025,8 +2025,12 @@ export function ProcessesPane({ sessionId, initialFilter = 'all' } = {}) {
 // sidebar uses. The pane follows the sidebar's active project; the header picker overrides it until the
 // sidebar enters another project. Separate query prefix: card.changed invalidations must not refetch it.
 const PQK = ['session-board-projects']
+// projects.list is cheap (project rows + active pointer) and the only way to see the sidebar enter another
+// project, so it polls. projects.project_sessions rebuilds the whole tree server-side: it refetches on
+// sessions.changed / projects.changed (register()), focus and a slow safety interval only.
 const PROJ_LIST_MS = 3000
-const PROJ_ROWS_MS = 8000
+const PROJ_ROWS_MS = 60000
+const PROJ_EVENT_THROTTLE_MS = 2500
 
 export function fmtTokens(n) {
   n = Number(n) || 0
@@ -2049,7 +2053,8 @@ export function relTime(ts, nowMs = Date.now(), lang = DEFAULT_LANG) {
 }
 
 const recencyOf = s => Number(s.last_active || s.started_at || 0)
-const lineageOf = s => (s._lineage_root_id || '').trim() || s.id
+// Same key as core (profile-qualified compression lineage).
+const lineageOf = s => `${(s.profile || '').trim() || 'default'}::${(s._lineage_root_id || '').trim() || s.id}`
 // Same nesting rule as core (lib/session-branch-tree.ts): /new resets stay top-level, /branch nests.
 const forkParentOf = s => {
   if ((s._reset_from || '').trim()) return null
@@ -2077,11 +2082,12 @@ export function flattenProjectSessions(project) {
   const aliasTo = new Map()
   for (const group of byLineage.values()) {
     const continued = new Set(group.map(s => (s.parent_session_id || '').trim()))
-    const score = s => (continued.has(s.id) ? -Infinity : recencyOf(s))
+    const score = s => (continued.has(s.id) ? -Infinity : Math.max(Number(s.last_active) || 0, Number(s.started_at) || 0))
     const win = group.reduce((a, b) => (score(b) > score(a) ? b : a))
     rows.push(win)
     for (const s of group) aliasTo.set(s.id, win)
-    aliasTo.set(lineageOf(win), win)
+    const rootId = (win._lineage_root_id || '').trim()
+    if (rootId) aliasTo.set(rootId, win)
   }
   const children = new Map()
   const nested = new Set()
@@ -2118,36 +2124,36 @@ export function flattenProjectSessions(project) {
   return out
 }
 
-function useProjectList() {
+function useProfile() {
+  const atom = host.state?.profile
+  return (atom && typeof sdk.useValue === 'function' ? sdk.useValue(atom) : null) || null
+}
+const withProfile = (params, profile) => (profile ? { ...params, profile } : params)
+
+function useProjectList(profile) {
   return sdk.useQuery({
-    queryKey: [...PQK, 'list'], queryFn: () => host.request('projects.list', {}),
+    queryKey: [...PQK, 'list', ...(profile ? [profile] : [])], queryFn: () => host.request('projects.list', withProfile({}, profile)),
     refetchInterval: PROJ_LIST_MS, refetchOnWindowFocus: true
   })
 }
 
-function useProjectSessions(pid) {
+function useProjectSessions(pid, profile) {
   return sdk.useQuery({
-    queryKey: [...PQK, 'sessions', pid], enabled: !!pid,
-    queryFn: () => host.request('projects.project_sessions', { project_id: pid }),
+    queryKey: [...PQK, 'sessions', pid, ...(profile ? [profile] : [])], enabled: !!pid,
+    queryFn: () => host.request('projects.project_sessions', withProfile({ project_id: pid }, profile)),
     refetchInterval: PROJ_ROWS_MS, refetchOnWindowFocus: true
   })
 }
 
-// Follow the sidebar's active project; a manual pick holds until the active project changes again.
-function usePickedProject(activeId, projects) {
-  const [picked, setPicked] = usePersisted('project-chats.picked', null)
-  const seen = useRef(undefined)
-  useEffect(() => {
-    if (activeId === undefined) return
-    if (seen.current === undefined) { seen.current = activeId; return }
-    if (activeId !== seen.current) {
-      seen.current = activeId
-      if (activeId) setPicked(activeId)
-    }
-  }, [activeId])
-  const ids = new Set(projects.map(p => p.id))
-  const pid = (picked && ids.has(picked) ? picked : null) || (activeId && ids.has(activeId) ? activeId : null) || projects[0]?.id || null
-  return [pid, setPicked]
+// Which project the pane shows. `pick` = { id, activeAtPick } from the header picker: it holds only while the
+// sidebar's active project is still the one it was made under, so a change of the active project wins even
+// when it happened while the pane was unmounted or the app was closed. `activeId` undefined = still loading.
+export function pickProjectId(pick, activeId, ids) {
+  if (activeId === undefined) return null
+  if (pick && ids.has(pick.id) && pick.activeAtPick === activeId) return pick.id
+  if (activeId && ids.has(activeId)) return activeId
+  if (pick && ids.has(pick.id)) return pick.id
+  return ids.values().next().value ?? null
 }
 
 function ProjectChatsTabTitle() {
@@ -2169,7 +2175,12 @@ function ProjectChatRow({ session, stem, current, lang, now }) {
       h('span', { style: { width: 6, height: 6, borderRadius: 3, background: current ? 'var(--ui-green)' : 'currentColor' } }))
   return h('div', {
     role: 'button', tabIndex: 0, 'data-session': session.id, 'data-current': current ? 'true' : undefined,
-    onClick: open, onKeyDown: e => { if (e.key === 'Enter') open() }, title,
+    'aria-current': current ? 'true' : undefined, onClick: open, title,
+    // Only the row itself: Enter on the inner badge button must not also open the chat.
+    onKeyDown: e => {
+      if (e.target !== e.currentTarget) return
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open() }
+    },
     style: {
       display: 'flex', alignItems: 'center', gap: 6, height: 28, padding: `0 8px 0 ${stem ? 18 : 8}px`, margin: '0 6px',
       borderRadius: 6, cursor: 'pointer', fontSize: 13,
@@ -2189,10 +2200,14 @@ export function ProjectChatsPane({ sessionId, now } = {}) {
   const sid = sessionId === undefined ? focused : sessionId
   const settings = useSettingsQuery()
   const lang = useLang(settings.data?.settings, settings.data?.system_language)
-  const list = useProjectList()
+  const profile = useProfile()
+  const list = useProjectList(profile)
   const projects = (list.data?.projects || []).filter(p => p && !p.archived)
-  const [pid, setPicked] = usePickedProject(list.data ? (list.data.active_id ?? null) : undefined, projects)
-  const rowsQ = useProjectSessions(pid)
+  const activeId = list.data ? (list.data.active_id ?? null) : undefined
+  const [pick, setPick] = usePersisted('project-chats.pick', null)
+  const pid = pickProjectId(pick, activeId, new Set(projects.map(p => p.id)))
+  const rowsQ = useProjectSessions(pid, profile)
+  const rows = useMemo(() => flattenProjectSessions(rowsQ.data?.project), [rowsQ.data])
   // Re-render every 30 s so relative times advance on identical refetches.
   const [, setTick] = useState(0)
   useEffect(() => {
@@ -2203,7 +2218,7 @@ export function ProjectChatsPane({ sessionId, now } = {}) {
   const note = (text, extra = {}) => h('div', { style: { padding: '8px 12px', fontSize: 12.5, ...projMuted, ...extra } }, text)
   const picker = projects.length ? h('select', {
     'data-sb-project-picker': '', value: pid || '', title: t(lang, 'projPick'), 'aria-label': t(lang, 'projPick'),
-    onChange: e => setPicked(e.target.value || null),
+    onChange: e => setPick(e.target.value ? { id: e.target.value, activeAtPick: activeId ?? null } : null),
     style: {
       fontSize: 12, padding: '1px 4px', borderRadius: 6, maxWidth: 180, cursor: 'pointer',
       border: '1px solid var(--ui-border, color-mix(in srgb, var(--ui-text-primary) 14%, transparent))',
@@ -2219,7 +2234,6 @@ export function ProjectChatsPane({ sessionId, now } = {}) {
   else if (rowsQ.isError && !rowsQ.data) body = note(extractError(rowsQ.error, lang))
   else if (!rowsQ.data) body = note(t(lang, 'loading'))
   else {
-    const rows = flattenProjectSessions(rowsQ.data.project)
     const isCurrent = s => !!sid && (s.id === sid || s._lineage_root_id === sid || (s._lineage_ids || []).includes(sid))
     body = h(Fragment, null,
       rowsQ.isError ? note(extractError(rowsQ.error, lang), { fontSize: 11, padding: '0 12px 4px' }) : null,
@@ -2309,6 +2323,14 @@ export default {
       pending = ctx.setTimeout(() => { pending = null; invalidate() }, 400)
     }
     ctx.onEvent(`plugin.${PLUGIN_ID}.card.changed`, bump)
+    // Project chats: refetch the (heavy) project rows when sessions or projects change, throttled.
+    let projPending = null
+    const bumpProjects = () => {
+      if (projPending) return
+      projPending = ctx.setTimeout(() => { projPending = null; sdk.queryClient?.invalidateQueries?.({ queryKey: PQK }) }, PROJ_EVENT_THROTTLE_MS)
+    }
+    ctx.onEvent('sessions.changed', bumpProjects)
+    ctx.onEvent('projects.changed', bumpProjects)
     ctx.onDispose(() => { CTX = null; syncPalette = () => {} })
   }
 }
