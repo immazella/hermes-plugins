@@ -47,13 +47,12 @@ def session_classify(store: Store, args: dict, session_id: Optional[str] = None)
     return _err(err) if err else _ok(card)
 
 
-TOPIC_MAX = 16  # the row-head tag: 1–2 words, must not eat the title
 PURPOSE_MAX = 160  # one sentence: why this chat was opened (row tooltip)
 
 
-def _one_line(value, limit: int) -> str:
+def _one_line(value, limit: int | None = None) -> str:
     text = " ".join(str(value or "").split())
-    return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
+    return text if limit is None or len(text) <= limit else text[:limit - 1].rstrip() + "…"
 
 
 def session_define(store: Store, args: dict, session_id: Optional[str] = None) -> str:
@@ -67,7 +66,7 @@ def session_define(store: Store, args: dict, session_id: Optional[str] = None) -
     if isinstance(refs, str):
         refs = [refs]
     refs = [str(r) for r in refs if str(r).strip()]
-    topic = _one_line(args.get("topic"), TOPIC_MAX) or None
+    topic = _one_line(args.get("topic")) or None  # never cut: the schema asks for short
     purpose = _one_line(args.get("purpose"), PURPOSE_MAX) or None
     return _ok(store.define(session_id, criteria, refs, topic=topic, purpose=purpose))
 
@@ -134,8 +133,9 @@ SCHEMAS = {
         "parameters": {
             "type": "object",
             "properties": {
-                "topic": {"type": "string", "description": f"1–2 words, ≤{TOPIC_MAX} chars: the matter this chat is "
-                                                          "about, e.g. 'Paywall', 'Prototip', 'API güvenliği'."},
+                "topic": {"type": "string", "description": "Keep it short: 1–2 words (about 12 characters) naming the matter "
+                                                          "this chat is about, e.g. 'Paywall', 'Prototip', 'API güvenliği'. "
+                                                          "It is shown in full at the head of the sidebar row, before the title."},
                 "purpose": {"type": "string", "description": f"One sentence, ≤{PURPOSE_MAX} chars: why the user "
                                                             "opened this chat (the goal, not the topic)."},
                 "acceptance_criteria": {"type": "string", "description": "Verifiable acceptance criteria."},

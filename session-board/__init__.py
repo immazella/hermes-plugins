@@ -13,7 +13,7 @@ from .session_board_core import tools as _tools
 _GUIDANCE = (
     "Sessions are tracked by session-board. RULE: when starting work, if the session is not classified yet, call "
     "session_classify(delegation, risk, verification, work_type) before your first reply; then write verifiable "
-    "acceptance criteria with session_define(topic, purpose, acceptance_criteria, context_refs). If unsure, pick risk 'high'; "
+    "acceptance criteria with session_define(topic, purpose, acceptance_criteria, context_refs); keep topic to 1–2 short words. If unsure, pick risk 'high'; "
     "delegation can never be 'autonomous' while risk is 'high'. When waiting for info call "
     "session_set_substate('awaiting-info'). For work with 3+ steps use todo_list and keep step statuses current "
     "(the plan bar reads it). Details: skill_view('session-board:session-board'). After starting a background "

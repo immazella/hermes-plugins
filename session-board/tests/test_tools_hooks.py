@@ -51,12 +51,21 @@ class Tools(unittest.TestCase):
         card = self.store.get("s1")
         self.assertEqual((card["topic"], card["purpose"]), ("Paywall", "Ücretli haberleri yasal özetlemek"))
 
-    def test_define_caps_topic_and_purpose(self):
+    def test_define_keeps_a_long_topic_whole_on_one_line(self):
+        self.call(tools.session_define, {"acceptance_criteria": "x", "context_refs": [],
+                                         "topic": "  Bülten   kaynakları\nve RSS  "})
+        self.assertEqual(self.store.get("s1")["topic"], "Bülten kaynakları ve RSS")
+
+    def test_define_schema_asks_for_a_short_topic(self):
+        desc = tools.SCHEMAS["session_define"]["parameters"]["properties"]["topic"]["description"]
+        self.assertIn("short", desc)
+        self.assertNotIn("≤", desc)
+
+    def test_define_caps_purpose(self):
         self.call(tools.session_define, {"acceptance_criteria": "x", "context_refs": [],
                                          "topic": "Çok uzun bir konu etiketi burada", "purpose": "a" * 400})
         card = self.store.get("s1")
-        self.assertLessEqual(len(card["topic"]), tools.TOPIC_MAX)
-        self.assertTrue(card["topic"].endswith("…"))
+        self.assertEqual(card["topic"], "Çok uzun bir konu etiketi burada")
         self.assertLessEqual(len(card["purpose"]), tools.PURPOSE_MAX)
 
     def test_redefine_without_topic_keeps_the_old_one(self):
