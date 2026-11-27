@@ -1673,3 +1673,161 @@ test('running durations tick every 30 s without a refetch; the timer is cleared 
     globalThis.document = saved.document
   }
 })
+
+// ── project chats pane (right panel, under Files) ───────────────────────────────────────────────
+const PROJ_LIST_KEY = ['session-board-projects', 'list']
+const projSessionsKey = pid => ['session-board-projects', 'sessions', pid]
+const NOW_MS = 1_800_000_000_000
+const NOW_SEC = NOW_MS / 1000
+const sess = (id, over = {}) => ({ id, title: id, last_active: NOW_SEC - 60, started_at: NOW_SEC - 600, input_tokens: 1000, output_tokens: 500, ...over })
+const PROJ_LIST = {
+  active_id: 'p_haber',
+  projects: [
+    { id: 'p_haber', name: 'haber akış', archived: false },
+    { id: 'p_site', name: 'personal site', archived: false },
+    { id: 'p_old', name: 'eski', archived: true }
+  ]
+}
+const HABER = {
+  project: {
+    id: 'p_haber', label: 'haber akış',
+    repos: [{ groups: [
+      { sessions: [
+        sess('s_board', { title: 'Session Board işi', last_active: NOW_SEC - 5, input_tokens: 2000, output_tokens: 800 }),
+        sess('s_play', { title: 'Google Play API anahtarı', last_active: NOW_SEC - 48 * 60, input_tokens: 80000, output_tokens: 3300 }),
+        sess('s_play_b1', { title: 'Google Play uyumluluk', _branched_from: 's_play', last_active: NOW_SEC - 120 }),
+        sess('s_new', { title: 'Yeni konu', parent_session_id: 's_play', _reset_from: 's_play', last_active: NOW_SEC - 3 * 3600 })
+      ] },
+      { sessions: [
+        sess('s_board_old', { title: 'Session Board işi (eski uç)', _lineage_root_id: 's_board', last_active: NOW_SEC - 7200 }),
+        sess('s_html', { title: 'HTML ile mobil prototip', last_active: NOW_SEC - 2 * 86400 })
+      ] }
+    ] }]
+  }
+}
+const projPane = props => renderToString(jsx(sb.ProjectChatsPane, { now: NOW_MS, ...props }))
+
+test('register adds the project chats pane docked under Files', () => {
+  const ctx = fakeCtx()
+  plugin.register(ctx)
+  const pane = ctx.reg.find(c => c.area === 'panes' && c.id === 'project-chats')
+  assert.ok(pane, 'project-chats pane registered')
+  assert.equal(pane.data.placement, 'right')
+  assert.equal(pane.data.collapsible, true)
+  assert.deepEqual(pane.data.dock, { pane: 'files', pos: 'bottom' })
+  assert.ok([sb.MESSAGES.tr.projTab, sb.MESSAGES.en.projTab].includes(pane.title))
+  assert.equal(typeof pane.data.tabTitleText(), 'string')
+})
+
+test('flattenProjectSessions: dedupes lineages, nests /branch children, keeps /new resets top-level, sorts by group recency', () => {
+  const rows = sb.flattenProjectSessions(HABER.project)
+  assert.deepEqual(rows.map(r => [r.session.id, r.stem || '']), [
+    ['s_board', ''], ['s_play', ''], ['s_play_b1', '└─ '], ['s_new', ''], ['s_html', '']
+  ])
+  assert.deepEqual(sb.flattenProjectSessions(null), [])
+})
+
+test('compact token and time formats', () => {
+  assert.equal(sb.fmtTokens(2800), '2.8k')
+  assert.equal(sb.fmtTokens(83300), '83.3k')
+  assert.equal(sb.fmtTokens(5000), '5k')
+  assert.equal(sb.fmtTokens(950), '950')
+  assert.equal(sb.fmtTokens(1_250_000), '1.3M')
+  assert.equal(sb.relTime(NOW_SEC - 5, NOW_MS, 'en'), 'now')
+  assert.equal(sb.relTime(NOW_SEC - 48 * 60, NOW_MS, 'en'), '48m')
+  assert.equal(sb.relTime(NOW_SEC - 3 * 3600, NOW_MS, 'en'), '3h')
+  assert.equal(sb.relTime(NOW_SEC - 2 * 86400, NOW_MS, 'en'), '2d')
+  assert.equal(sb.relTime(NOW_SEC - 5, NOW_MS, 'tr'), 'şimdi')
+  assert.equal(sb.relTime(NOW_SEC - 48 * 60, NOW_MS, 'tr'), '48 dk')
+  assert.equal(sb.relTime(NOW_SEC - 3 * 3600, NOW_MS, 'tr'), '3 sa')
+  assert.equal(sb.relTime(NOW_SEC - 2 * 86400, NOW_MS, 'tr'), '2 g')
+})
+
+test('project chats pane (tr): header, project picker without archived, rows with tokens + time, focused row marked', () => {
+  plugin.register(fakeCtx())
+  mock.queryClient.setQueryData(SETTINGS_KEY, SETTINGS_TR)
+  mock.queryClient.setQueryData(PROJ_LIST_KEY, PROJ_LIST)
+  mock.queryClient.setQueryData(projSessionsKey('p_haber'), HABER)
+  const html = projPane({ sessionId: 's_board' })
+  assert.ok(html.includes('Proje sohbetleri'), 'header')
+  assert.ok(html.includes('>haber akış<') && html.includes('>personal site<'), 'projects in picker')
+  assert.ok(!html.includes('>eski<'), 'archived project hidden')
+  for (const title of ['Session Board işi', 'Google Play API anahtarı', 'Google Play uyumluluk', 'HTML ile mobil prototip']) assert.ok(html.includes(title), title)
+  assert.ok(!html.includes('eski uç'), 'stale lineage tip collapsed')
+  assert.ok(html.includes('2.8k · şimdi'), 'tokens + time')
+  assert.ok(html.includes('83.3k · 48 dk'), 'tokens + minutes')
+  assert.equal((html.match(/data-current="true"/g) || []).length, 1, 'one focused row')
+  assert.ok(/data-current="true"[^>]*data-session="s_board"|data-session="s_board"[^>]*data-current="true"/.test(html), 'focused row is s_board')
+  assert.ok(html.includes('└─'), 'branch stem')
+})
+
+test('project chats pane: no projects → hint; failed refetch keeps rows with a muted error', async () => {
+  plugin.register(fakeCtx())
+  mock.queryClient.setQueryData(SETTINGS_KEY, SETTINGS_TR)
+  mock.queryClient.setQueryData(PROJ_LIST_KEY, { active_id: null, projects: [] })
+  assert.ok(projPane({ sessionId: null }).includes(sb.MESSAGES.tr.projNone), 'no project hint')
+  mock.queryClient.setQueryData(PROJ_LIST_KEY, PROJ_LIST)
+  mock.queryClient.setQueryData(projSessionsKey('p_haber'), HABER)
+  await mock.queryClient.fetchQuery({ queryKey: projSessionsKey('p_haber'), queryFn: () => { throw new Error('gateway down') }, staleTime: 0 }).catch(() => {})
+  const html = projPane({ sessionId: null })
+  assert.ok(html.includes('Google Play API anahtarı'), 'rows kept')
+  assert.ok(html.includes('gateway down'), 'muted error')
+})
+
+test('clicks (jsdom): picker switches project, sidebar project change overrides it, row click opens the session', { timeout: 10000 }, async () => {
+  const { JSDOM } = await import('jsdom')
+  const dom = new JSDOM('<!doctype html><div id="root"></div>')
+  const saved = { window: globalThis.window, document: globalThis.document }
+  globalThis.window = dom.window
+  globalThis.document = dom.window.document
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  const { act } = await import('react')
+  const { createRoot } = await import('react-dom/client')
+  plugin.register(fakeCtx())
+  mock.queryClient.setQueryData(SETTINGS_KEY, SETTINGS_TR)
+  mock.queryClient.setQueryData(PROJ_LIST_KEY, PROJ_LIST)
+  mock.queryClient.setQueryData(projSessionsKey('p_haber'), HABER)
+  // React Query notifies observers on a timer, after act's microtasks.
+  const tick = () => new Promise(r => setTimeout(r, 20))
+  const SITE = { project: { id: 'p_site', repos: [{ groups: [{ sessions: [sess('s_site', { title: 'Site metni' })] }] }] } }
+  mock.queryClient.setQueryData(projSessionsKey('p_site'), SITE)
+  mock.calls.openSession.length = 0
+  // Refetches (on mount / interval) answer with the same fixtures the cache holds.
+  let active = 'p_haber'
+  const savedRequest = mock.host.request
+  const SPOR = { project: { id: 'p_spor', repos: [{ groups: [{ sessions: [sess('s_spor', { title: 'Spor kütüphanesi' })] }] }] } }
+  const LIST3 = { ...PROJ_LIST, projects: [...PROJ_LIST.projects, { id: 'p_spor', name: 'spor lib', archived: false }] }
+  mock.queryClient.setQueryData(PROJ_LIST_KEY, LIST3)
+  mock.queryClient.setQueryData(projSessionsKey('p_spor'), SPOR)
+  mock.host.request = async (method, params) => method === 'projects.list' ? { ...LIST3, active_id: active }
+    : params?.project_id === 'p_site' ? SITE : params?.project_id === 'p_spor' ? SPOR : HABER
+  const el = dom.window.document.getElementById('root')
+  const root = createRoot(el)
+  try {
+    await act(async () => { root.render(jsx(sb.ProjectChatsPane, { sessionId: null, now: NOW_MS })) })
+    assert.ok(el.textContent.includes('Google Play API anahtarı'), 'active project first')
+    const select = el.querySelector('select[data-sb-project-picker]')
+    select.value = 'p_site'
+    await act(async () => { select.dispatchEvent(new dom.window.Event('change', { bubbles: true })) })
+    assert.ok(el.textContent.includes('Site metni') && !el.textContent.includes('Google Play'), 'picker switched')
+    // A refetch with the same active project keeps the manual pick.
+    await act(async () => { mock.queryClient.setQueryData(PROJ_LIST_KEY, { ...LIST3, active_id: 'p_haber' }); await tick() })
+    assert.ok(el.textContent.includes('Site metni'), 'pick held')
+    // Sidebar enters another project → the pane follows it.
+    active = 'p_spor'
+    await act(async () => { mock.queryClient.setQueryData(PROJ_LIST_KEY, { ...LIST3, active_id: 'p_spor' }); await tick() })
+    assert.ok(el.textContent.includes('Spor kütüphanesi') && !el.textContent.includes('Site metni'), 'followed sidebar project')
+    assert.equal(el.querySelector('select[data-sb-project-picker]').value, 'p_spor', 'picker shows it')
+    const back = el.querySelector('select[data-sb-project-picker]')
+    back.value = 'p_haber'
+    await act(async () => { back.dispatchEvent(new dom.window.Event('change', { bubbles: true })); await tick() })
+    const row = [...el.querySelectorAll('[data-session]')].find(r => r.textContent.includes('Google Play uyumluluk'))
+    await act(async () => { row.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })) })
+    assert.deepEqual(mock.calls.openSession, ['s_play_b1'])
+  } finally {
+    mock.host.request = savedRequest
+    await act(async () => root.unmount())
+    globalThis.window = saved.window
+    globalThis.document = saved.document
+  }
+})

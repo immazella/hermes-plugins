@@ -282,6 +282,13 @@ export const MESSAGES = {
     filesOpenFailed: "Dosya VS Code'da açılamadı",
     fileKind: { created: 'yeni', edited: 'düzenlendi', media: 'paylaşıldı' },
     procsTab: 'Arka plan',
+    projTab: 'Proje sohbetleri',
+    projHeader: 'Proje sohbetleri',
+    projNone: 'Henüz proje yok. Sol çubukta bir proje oluştur ya da gir.',
+    projEmpty: 'Bu projede sohbet yok.',
+    projPick: 'Proje seç',
+    projFollowHint: 'Sol çubukta başka projeye girince liste de ona geçer.',
+    projUntitled: 'Adsız sohbet',
     procsEmpty: 'Arka planda çalışan iş yok',
     procState: { running: 'çalışıyor', exited: 'bitti', stopped: 'durduruldu', unknown: 'bilinmiyor' },
     procsOpen: 'Aç :{port}',
@@ -446,6 +453,13 @@ export const MESSAGES = {
     filesOpenFailed: 'Could not open the file in VS Code',
     fileKind: { created: 'new', edited: 'edited', media: 'shared' },
     procsTab: 'Background',
+    projTab: 'Project chats',
+    projHeader: 'Project chats',
+    projNone: 'No projects yet. Create or enter one in the sidebar.',
+    projEmpty: 'No chats in this project.',
+    projPick: 'Pick a project',
+    projFollowHint: 'Entering another project in the sidebar switches this list too.',
+    projUntitled: 'Untitled chat',
     procsEmpty: 'No background processes',
     procState: { running: 'running', exited: 'done', stopped: 'stopped', unknown: 'unknown' },
     procsOpen: 'Open :{port}',
@@ -2005,6 +2019,216 @@ export function ProcessesPane({ sessionId, initialFilter = 'all' } = {}) {
   return withLang(lang, h('div', { style: { height: '100%', overflowY: 'auto' } }, header, staleNote, body))
 }
 
+// ── project chats pane (right panel, under Files) ──────────────────────────────────────────────
+// Only the chats of one project, so the core sidebar can be hidden. Data comes from the host's own project
+// RPCs (projects.list → active project, projects.project_sessions → that project's rows), the same source the
+// sidebar uses. The pane follows the sidebar's active project; the header picker overrides it until the
+// sidebar enters another project. Separate query prefix: card.changed invalidations must not refetch it.
+const PQK = ['session-board-projects']
+const PROJ_LIST_MS = 3000
+const PROJ_ROWS_MS = 8000
+
+export function fmtTokens(n) {
+  n = Number(n) || 0
+  if (n >= 1e6) return `${+(n / 1e6).toFixed(1)}M`
+  if (n >= 1e3) return `${+(n / 1e3).toFixed(1)}k`
+  return String(n)
+}
+
+// `ts` in epoch seconds (session rows); compact like the sidebar row.
+export function relTime(ts, nowMs = Date.now(), lang = DEFAULT_LANG) {
+  const sec = Math.max(0, nowMs / 1000 - (Number(ts) || 0))
+  const tr = lang === 'tr'
+  if (sec < 60) return tr ? 'şimdi' : 'now'
+  const m = Math.floor(sec / 60)
+  if (m < 60) return tr ? `${m} dk` : `${m}m`
+  const hrs = Math.floor(m / 60)
+  if (hrs < 24) return tr ? `${hrs} sa` : `${hrs}h`
+  const d = Math.floor(hrs / 24)
+  return tr ? `${d} g` : `${d}d`
+}
+
+const recencyOf = s => Number(s.last_active || s.started_at || 0)
+const lineageOf = s => (s._lineage_root_id || '').trim() || s.id
+// Same nesting rule as core (lib/session-branch-tree.ts): /new resets stay top-level, /branch nests.
+const forkParentOf = s => {
+  if ((s._reset_from || '').trim()) return null
+  return (s._branched_from || '').trim() || (s.parent_session_id || '').trim() || null
+}
+
+// project_sessions payload → [{ session, stem }] in sidebar order.
+export function flattenProjectSessions(project) {
+  const all = []
+  const seen = new Set()
+  for (const repo of project?.repos || []) {
+    for (const group of repo.groups || []) {
+      for (const s of group.sessions || []) {
+        if (s?.id && !seen.has(s.id)) { seen.add(s.id); all.push(s) }
+      }
+    }
+  }
+  // One row per compression lineage: the freshest tip that nothing else continues from.
+  const byLineage = new Map()
+  for (const s of all) {
+    const key = lineageOf(s)
+    byLineage.set(key, [...(byLineage.get(key) || []), s])
+  }
+  const rows = []
+  const aliasTo = new Map()
+  for (const group of byLineage.values()) {
+    const continued = new Set(group.map(s => (s.parent_session_id || '').trim()))
+    const score = s => (continued.has(s.id) ? -Infinity : recencyOf(s))
+    const win = group.reduce((a, b) => (score(b) > score(a) ? b : a))
+    rows.push(win)
+    for (const s of group) aliasTo.set(s.id, win)
+    aliasTo.set(lineageOf(win), win)
+  }
+  const children = new Map()
+  const nested = new Set()
+  for (const s of rows) {
+    const pid = forkParentOf(s)
+    const parent = pid ? aliasTo.get(pid) : null
+    if (!parent || lineageOf(parent) === lineageOf(s)) continue
+    nested.add(s.id)
+    children.set(parent.id, [...(children.get(parent.id) || []), s])
+  }
+  for (const list of children.values()) list.sort((a, b) => recencyOf(b) - recencyOf(a))
+  const memo = new Map()
+  const groupRecency = s => {
+    if (memo.has(s.id)) return memo.get(s.id)
+    memo.set(s.id, recencyOf(s))
+    const v = (children.get(s.id) || []).reduce((acc, c) => Math.max(acc, groupRecency(c)), recencyOf(s))
+    memo.set(s.id, v)
+    return v
+  }
+  const out = []
+  const emitted = new Set()
+  const emit = (s, stem) => {
+    if (emitted.has(s.id)) return
+    emitted.add(s.id)
+    out.push(stem ? { session: s, stem } : { session: s })
+    const kids = children.get(s.id) || []
+    kids.forEach((c, i) => emit(c, i === kids.length - 1 ? '└─ ' : '├─ '))
+  }
+  rows.filter(s => !nested.has(s.id))
+    .map((s, i) => ({ s, i }))
+    .sort((a, b) => groupRecency(b.s) - groupRecency(a.s) || a.i - b.i)
+    .forEach(({ s }) => emit(s))
+  for (const s of rows) if (!emitted.has(s.id)) out.push({ session: s })
+  return out
+}
+
+function useProjectList() {
+  return sdk.useQuery({
+    queryKey: [...PQK, 'list'], queryFn: () => host.request('projects.list', {}),
+    refetchInterval: PROJ_LIST_MS, refetchOnWindowFocus: true
+  })
+}
+
+function useProjectSessions(pid) {
+  return sdk.useQuery({
+    queryKey: [...PQK, 'sessions', pid], enabled: !!pid,
+    queryFn: () => host.request('projects.project_sessions', { project_id: pid }),
+    refetchInterval: PROJ_ROWS_MS, refetchOnWindowFocus: true
+  })
+}
+
+// Follow the sidebar's active project; a manual pick holds until the active project changes again.
+function usePickedProject(activeId, projects) {
+  const [picked, setPicked] = usePersisted('project-chats.picked', null)
+  const seen = useRef(undefined)
+  useEffect(() => {
+    if (activeId === undefined) return
+    if (seen.current === undefined) { seen.current = activeId; return }
+    if (activeId !== seen.current) {
+      seen.current = activeId
+      if (activeId) setPicked(activeId)
+    }
+  }, [activeId])
+  const ids = new Set(projects.map(p => p.id))
+  const pid = (picked && ids.has(picked) ? picked : null) || (activeId && ids.has(activeId) ? activeId : null) || projects[0]?.id || null
+  return [pid, setPicked]
+}
+
+function ProjectChatsTabTitle() {
+  const settings = useSettingsQuery()
+  return t(useLang(settings.data?.settings, settings.data?.system_language), 'projTab')
+}
+
+const projMuted = { color: 'var(--ui-text-tertiary)' }
+
+function ProjectChatRow({ session, stem, current, lang, now }) {
+  const title = session.title || session.preview || t(lang, 'projUntitled')
+  const tokens = (session.input_tokens || 0) + (session.output_tokens || 0)
+  const open = () => host.openSession(session.id).catch?.(e => host.notify?.({ kind: 'error', message: extractError(e, lang) }))
+  const Dot = sdk.SessionStatusDot
+  const lead = typeof Dot === 'function'
+    ? h(Dot, { storedSessionId: session.id, session, branchStem: stem })
+    : h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 4, ...projMuted } },
+      stem ? h('span', { style: { fontSize: 11 } }, stem.trim()) : null,
+      h('span', { style: { width: 6, height: 6, borderRadius: 3, background: current ? 'var(--ui-green)' : 'currentColor' } }))
+  return h('div', {
+    role: 'button', tabIndex: 0, 'data-session': session.id, 'data-current': current ? 'true' : undefined,
+    onClick: open, onKeyDown: e => { if (e.key === 'Enter') open() }, title,
+    style: {
+      display: 'flex', alignItems: 'center', gap: 6, height: 28, padding: `0 8px 0 ${stem ? 18 : 8}px`, margin: '0 6px',
+      borderRadius: 6, cursor: 'pointer', fontSize: 13,
+      background: current ? 'color-mix(in srgb, var(--ui-text-primary) 8%, transparent)' : undefined
+    }
+  },
+  h('span', { style: { flex: 'none', display: 'inline-flex', alignItems: 'center' } }, lead),
+  h(RowTopic, { sessionId: session.id }),
+  h('span', { style: { flex: '1 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--ui-text-primary)' } }, title),
+  h('span', { style: { flex: 'none' } }, h(RowBadge, { sessionId: session.id })),
+  h('span', { style: { flex: 'none', fontSize: 11.5, whiteSpace: 'nowrap', ...projMuted } }, `${fmtTokens(tokens)} · ${relTime(recencyOf(session), now, lang)}`))
+}
+
+// `sessionId` overrides the focused session and `now` the clock (tests / preview).
+export function ProjectChatsPane({ sessionId, now } = {}) {
+  const focused = useFocusedSessionId()
+  const sid = sessionId === undefined ? focused : sessionId
+  const settings = useSettingsQuery()
+  const lang = useLang(settings.data?.settings, settings.data?.system_language)
+  const list = useProjectList()
+  const projects = (list.data?.projects || []).filter(p => p && !p.archived)
+  const [pid, setPicked] = usePickedProject(list.data ? (list.data.active_id ?? null) : undefined, projects)
+  const rowsQ = useProjectSessions(pid)
+  // Re-render every 30 s so relative times advance on identical refetches.
+  const [, setTick] = useState(0)
+  useEffect(() => {
+    const id = setInterval(() => setTick(n => n + 1), 30000)
+    return () => clearInterval(id)
+  }, [])
+  const clock = now ?? Date.now()
+  const note = (text, extra = {}) => h('div', { style: { padding: '8px 12px', fontSize: 12.5, ...projMuted, ...extra } }, text)
+  const picker = projects.length ? h('select', {
+    'data-sb-project-picker': '', value: pid || '', title: t(lang, 'projPick'), 'aria-label': t(lang, 'projPick'),
+    onChange: e => setPicked(e.target.value || null),
+    style: {
+      fontSize: 12, padding: '1px 4px', borderRadius: 6, maxWidth: 180, cursor: 'pointer',
+      border: '1px solid var(--ui-border, color-mix(in srgb, var(--ui-text-primary) 14%, transparent))',
+      background: 'transparent', color: 'var(--ui-text-primary)'
+    }
+  }, ...projects.map(p => h('option', { key: p.id, value: p.id }, p.name || p.slug || p.id))) : null
+  const header = h('div', { title: t(lang, 'projFollowHint'), style: { display: 'flex', alignItems: 'center', gap: 8, padding: '10px 12px 6px', fontSize: 12, ...projMuted } },
+    h('span', { style: { fontWeight: 600, fontSize: 12.5, color: 'var(--ui-text-primary)' } }, t(lang, 'projHeader')), picker)
+  let body
+  if (list.isError && !list.data) body = note(extractError(list.error, lang))
+  else if (!list.data) body = note(t(lang, 'loading'))
+  else if (!projects.length) body = note(t(lang, 'projNone'))
+  else if (rowsQ.isError && !rowsQ.data) body = note(extractError(rowsQ.error, lang))
+  else if (!rowsQ.data) body = note(t(lang, 'loading'))
+  else {
+    const rows = flattenProjectSessions(rowsQ.data.project)
+    const isCurrent = s => !!sid && (s.id === sid || s._lineage_root_id === sid || (s._lineage_ids || []).includes(sid))
+    body = h(Fragment, null,
+      rowsQ.isError ? note(extractError(rowsQ.error, lang), { fontSize: 11, padding: '0 12px 4px' }) : null,
+      rows.length ? null : note(t(lang, 'projEmpty')),
+      ...rows.map(({ session, stem }) => h(ProjectChatRow, { key: session.id, session, stem, current: isCurrent(session), lang, now: clock })))
+  }
+  return withLang(lang, h('div', { style: { height: '100%', width: '100%', minWidth: 0, overflowY: 'auto', overflowX: 'hidden', paddingBottom: 8 } }, header, body))
+}
+
 export default {
   id: PLUGIN_ID,
   name: 'Session Board',
@@ -2066,6 +2290,17 @@ export default {
         tabTitleText: () => t(resolveLang(pref, system, appLocaleNow()), 'procsTab')
       },
       render: () => jsx(ProcessesPane, {})
+    })
+
+    // Only one project's chats, under the Files zone (so the core sidebar can be hidden).
+    ctx.register({
+      id: 'project-chats', area: sdk.PANES_AREA || 'panes', title: t(resolveLang(pref, system, appLocaleNow()), 'projTab'),
+      data: {
+        placement: 'right', collapsible: true, dock: { pane: 'files', pos: 'bottom' },
+        tabTitle: () => jsx(ProjectChatsTabTitle, {}),
+        tabTitleText: () => t(resolveLang(pref, system, appLocaleNow()), 'projTab')
+      },
+      render: () => jsx(ProjectChatsPane, {})
     })
 
     let pending = null
