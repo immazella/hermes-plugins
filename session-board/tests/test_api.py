@@ -688,3 +688,38 @@ class Editor(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ProjectFolderApi(ApiBase):
+    """POST /project-folder: the project-chats pane's "New project" form creates the folder under $HOME."""
+
+    def setUp(self):
+        super().setUp()
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        self.home = os.path.realpath(home.name)
+        patcher = mock.patch.dict(os.environ, {"HOME": self.home})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_creates_the_folder_under_home_and_expands_tilde(self):
+        r = self.post("/project-folder", {"path": "~/Projeler/yeni proje"})
+        self.assertEqual(r.status_code, 200, r.text)
+        want = os.path.join(self.home, "Projeler", "yeni proje")
+        self.assertEqual(r.json(), {"path": want, "created": True})
+        self.assertTrue(os.path.isdir(want))
+
+    def test_existing_folder_is_fine(self):
+        os.makedirs(os.path.join(self.home, "var"))
+        r = self.post("/project-folder", {"path": os.path.join(self.home, "var")})
+        self.assertEqual(r.json(), {"path": os.path.join(self.home, "var"), "created": False})
+
+    def test_rejects_outside_home_relative_traversal_and_files(self):
+        self.assertEqual(self.post("/project-folder", {"path": "/etc/sb-test"}).status_code, 403)
+        self.assertEqual(self.post("/project-folder", {"path": "~/../dis"}).status_code, 403)
+        self.assertEqual(self.post("/project-folder", {"path": "~"}).status_code, 403)
+        self.assertEqual(self.post("/project-folder", {"path": "Projeler/x"}).status_code, 400)
+        self.assertEqual(self.post("/project-folder", {}).status_code, 400)
+        open(os.path.join(self.home, "dosya"), "w").close()
+        self.assertEqual(self.post("/project-folder", {"path": "~/dosya"}).status_code, 409)
+        self.assertFalse(os.path.exists(os.path.join(os.path.dirname(self.home), "dis")))

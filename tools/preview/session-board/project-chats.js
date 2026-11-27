@@ -23,7 +23,8 @@ const HABER = { project: { id: 'p_haber', repos: [{ groups: [{ sessions: [
 const SITE = { project: { id: 'p_site', repos: [{ groups: [{ sessions: [s('s-site', 'efekanko.se ilk sayfa', 3 * 86400, 12000)] }] }] } }
 const LIST = { active_id: 'p_haber', projects: [
   { id: 'p_haber', name: 'haber akış' }, { id: 'p_site', name: 'personal site' }, { id: 'p_spor', name: 'spor lib' }] }
-host.request = async (method, p) => method === 'projects.list' ? LIST
+host.request = async (method, p) => method === 'projects.create' ? (LIST.projects.push({ id: 'p_new', name: p.name }), { project: { id: 'p_new', name: p.name } })
+  : method === 'projects.list' ? LIST
   : method === 'projects.project_sessions' ? (p.project_id === 'p_site' ? SITE : p.project_id === 'p_haber' ? HABER : { project: { id: p.project_id, repos: [] } })
   : {}
 host.openSession = async id => { document.getElementById('opened').textContent = `open → ${id}` }
@@ -43,7 +44,9 @@ setDemo({
 plugin.register({
   register: () => () => {}, registerMany: () => () => {}, registerSettingsPage: () => () => {},
   onEvent: () => () => {}, onDispose: () => {}, setTimeout: (fn, ms) => { const x = setTimeout(fn, ms); return () => clearTimeout(x) },
-  storage: { get: (_k, d) => d, set: () => {}, remove: () => {} }, rest: mockRest
+  storage: { get: (_k, d) => d, set: () => {}, remove: () => {} },
+  runAction: id => { document.getElementById('opened').textContent = `action → ${id}`; return { ok: true } },
+  rest: (path, opts) => path === '/project-folder' ? Promise.resolve({ path: opts.body.path.replace('~', '/Users/efe'), created: true }) : mockRest(path, opts)
 })
 
 const muted = { color: 'var(--ui-text-tertiary)', fontSize: 12.5 }

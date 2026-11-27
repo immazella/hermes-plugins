@@ -293,6 +293,31 @@ async def open_file(session_id: str, body: dict = Body(default={})) -> dict:
     return {"ok": True, "via": via}
 
 
+# ── project folder (project chats pane: "New project") ───────────────────────────────────────
+@router.post("/project-folder")
+async def project_folder(body: dict = Body(default={})) -> dict:
+    """Create the folder for a new project. Only absolute or ``~`` paths strictly inside the user's home;
+    ``projects.create`` itself does not create folders."""
+    raw = body.get("path")
+    if not isinstance(raw, str) or not raw.strip():
+        raise HTTPException(status_code=400, detail="path required")
+    raw = raw.strip()
+    if not (raw.startswith("~") or os.path.isabs(raw)):
+        raise HTTPException(status_code=400, detail="path must be absolute or start with ~")
+    home = os.path.realpath(os.path.expanduser("~"))
+    path = os.path.realpath(os.path.expanduser(raw))
+    if os.path.commonpath([home, path]) != home or path == home:
+        raise HTTPException(status_code=403, detail="path must be inside the home folder")
+    if os.path.exists(path) and not os.path.isdir(path):
+        raise HTTPException(status_code=409, detail="a file with this name exists")
+    created = not os.path.isdir(path)
+    try:
+        await run_in_threadpool(os.makedirs, path, exist_ok=True)
+    except OSError as e:
+        raise HTTPException(status_code=500, detail=f"could not create folder: {e.strerror or e}") from None
+    return {"path": path, "created": created}
+
+
 # ── background processes ──────────────────────────────────────────────────────────────────────
 def _display_cwd(cwd: str | None, folders: list[str]) -> str:
     """``cwd`` shown like a file's folder (``_display_dir`` takes a file path, so pass a child of ``cwd``)."""

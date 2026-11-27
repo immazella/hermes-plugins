@@ -1929,3 +1929,122 @@ test('row keyboard: Enter / Space on the row opens; Enter on the inner badge but
     globalThis.window = saved.window; globalThis.document = saved.document
   }
 })
+
+// ── project chats: new chat + new project ──────────────────────────────────────────────────────
+async function mountProjPane(setup = () => {}) {
+  const { JSDOM } = await import('jsdom')
+  const dom = new JSDOM('<!doctype html><div id="root"></div>')
+  const saved = { window: globalThis.window, document: globalThis.document }
+  globalThis.window = dom.window; globalThis.document = dom.window.document
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  const { act } = await import('react')
+  const { createRoot } = await import('react-dom/client')
+  const ctx = fakeCtx()
+  ctx.actions = []
+  ctx.runAction = id => { ctx.actions.push(id); return { ok: true } }
+  ctx.restCalls = []
+  const savedRequest = mock.host.request
+  const env = { ctx, dom, act, list: { ...PROJ_LIST }, requests: [] }
+  ctx.rest = async (path, opts) => {
+    if (path === '/settings') return SETTINGS_TR
+    ctx.restCalls.push([path, opts?.body])
+    return env.restReply ? env.restReply(path, opts) : {}
+  }
+  mock.host.request = async (method, params) => {
+    env.requests.push([method, params])
+    if (env.requestReply) { const r = await env.requestReply(method, params); if (r !== undefined) return r }
+    return method === 'projects.list' ? env.list : HABER
+  }
+  setup(env)
+  plugin.register(ctx)
+  mock.queryClient.setQueryData(SETTINGS_KEY, SETTINGS_TR)
+  mock.queryClient.setQueryData(PROJ_LIST_KEY, env.list)
+  mock.queryClient.setQueryData(projSessionsKey('p_haber'), HABER)
+  const el = dom.window.document.getElementById('root')
+  const root = createRoot(el)
+  await act(async () => { root.render(jsx(sb.ProjectChatsPane, { sessionId: null, now: NOW_MS })) })
+  env.el = el
+  env.tick = () => act(async () => { await new Promise(r => setTimeout(r, 30)) })
+  env.input = async (node, value) => {
+    const set = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set
+    set.call(node, value)
+    await act(async () => { node.dispatchEvent(new dom.window.Event('input', { bubbles: true })) })
+  }
+  env.click = async node => act(async () => { node.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })) })
+  env.cleanup = async () => {
+    mock.host.request = savedRequest
+    await act(async () => root.unmount())
+    globalThis.window = saved.window; globalThis.document = saved.document
+  }
+  return env
+}
+
+test('new chat button: runs session.new while the pane shows the sidebar project; disabled for another project', { timeout: 10000 }, async () => {
+  const env = await mountProjPane()
+  try {
+    const btn = () => env.el.querySelector('button[data-sb-new-chat]')
+    assert.ok(btn(), 'button present')
+    assert.equal(btn().disabled, false)
+    await env.click(btn())
+    assert.deepEqual(env.ctx.actions, ['session.new'])
+    const select = env.el.querySelector('select[data-sb-project-picker]')
+    select.value = 'p_site'
+    await env.act(async () => { select.dispatchEvent(new env.dom.window.Event('change', { bubbles: true })) })
+    assert.equal(btn().disabled, true, 'disabled on another project')
+    assert.ok(btn().getAttribute('title').includes('sol çubuk'), 'explains why')
+    await env.click(btn())
+    assert.deepEqual(env.ctx.actions, ['session.new'], 'no second run')
+  } finally { await env.cleanup() }
+})
+
+test('new project form: path follows the name until edited; creates the folder, the project, then shows it', { timeout: 10000 }, async () => {
+  const env = await mountProjPane(env => {
+    env.restReply = (path, opts) => (path === '/project-folder' ? { path: '/Users/efe/Projeler/yeni haber', created: true } : {})
+    env.requestReply = (method, params) => {
+      if (method === 'projects.create') {
+        env.list = { ...env.list, projects: [...env.list.projects, { id: 'p_new', name: params.name, archived: false }] }
+        return { project: { id: 'p_new', name: params.name } }
+      }
+      if (method === 'projects.project_sessions' && params.project_id === 'p_new') return { project: { id: 'p_new', repos: [] } }
+    }
+  })
+  try {
+    await env.click(env.el.querySelector('button[data-sb-new-project]'))
+    const name = env.el.querySelector('input[data-sb-project-name]')
+    const path = env.el.querySelector('input[data-sb-project-path]')
+    assert.ok(name && path, 'form open')
+    await env.input(name, 'yeni haber')
+    assert.equal(path.value, '~/Projeler/yeni haber', 'default path follows the name')
+    await env.input(path, '~/Projeler/ozel')
+    await env.input(name, 'yeni haber 2')
+    assert.equal(path.value, '~/Projeler/ozel', 'edited path is kept')
+    await env.input(path, '~/Projeler/yeni haber')
+    await env.input(name, 'yeni haber')
+    await env.click(env.el.querySelector('button[data-sb-project-create]'))
+    await env.tick(); await env.tick()
+    assert.deepEqual(env.ctx.restCalls[0], ['/project-folder', { path: '~/Projeler/yeni haber' }])
+    const create = env.requests.find(([m]) => m === 'projects.create')
+    assert.deepEqual(create[1], { name: 'yeni haber', folders: ['/Users/efe/Projeler/yeni haber'], primary_path: '/Users/efe/Projeler/yeni haber' })
+    assert.equal(env.el.querySelector('input[data-sb-project-name]'), null, 'form closed')
+    assert.equal(env.el.querySelector('select[data-sb-project-picker]').value, 'p_new', 'pane switched to the new project')
+    assert.equal(env.el.querySelector('button[data-sb-new-chat]').disabled, true, 'new chat waits for the sidebar')
+  } finally { await env.cleanup() }
+})
+
+test('new project form: empty name blocks submit; a backend error stays in the form', { timeout: 10000 }, async () => {
+  const env = await mountProjPane(env => {
+    env.restReply = () => ({ path: '/Users/efe/Projeler/haber', created: false })
+    env.requestReply = method => { if (method === 'projects.create') throw new Error("folder already belongs to project 'haber-akis'") }
+  })
+  try {
+    await env.click(env.el.querySelector('button[data-sb-new-project]'))
+    assert.equal(env.el.querySelector('button[data-sb-project-create]').disabled, true, 'empty name')
+    await env.input(env.el.querySelector('input[data-sb-project-name]'), 'haber')
+    await env.click(env.el.querySelector('button[data-sb-project-create]'))
+    await env.tick(); await env.tick()
+    assert.ok(env.el.querySelector('input[data-sb-project-name]'), 'form stays open')
+    assert.ok(env.el.textContent.includes('already belongs'), 'error shown')
+    await env.click(env.el.querySelector('button[data-sb-project-cancel]'))
+    assert.equal(env.el.querySelector('input[data-sb-project-name]'), null, 'cancel closes')
+  } finally { await env.cleanup() }
+})

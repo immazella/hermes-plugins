@@ -284,11 +284,20 @@ export const MESSAGES = {
     procsTab: 'Arka plan',
     projTab: 'Proje sohbetleri',
     projHeader: 'Proje sohbetleri',
-    projNone: 'Henüz proje yok. Sol çubukta bir proje oluştur ya da gir.',
+    projNone: 'Henüz proje yok. Yukarıdaki + Yeni proje ile oluştur.',
     projEmpty: 'Bu projede sohbet yok.',
     projPick: 'Proje seç',
     projFollowHint: 'Sol çubukta başka projeye girince liste de ona geçer.',
     projUntitled: 'Adsız sohbet',
+    projNewChat: 'Yeni sohbet',
+    projNewChatHint: 'Bu projede yeni sohbet aç',
+    projNewChatBlocked: 'Yeni sohbet sol çubukta girdiğin projede açılır. Bu projede açmak için önce sol çubukta bu projeye gir.',
+    projNewProject: 'Yeni proje',
+    projName: 'Proje adı',
+    projPath: 'Klasör',
+    projCreate: 'Oluştur',
+    projCancel: 'Vazgeç',
+    projCreating: 'Oluşturuluyor…',
     procsEmpty: 'Arka planda çalışan iş yok',
     procState: { running: 'çalışıyor', exited: 'bitti', stopped: 'durduruldu', unknown: 'bilinmiyor' },
     procsOpen: 'Aç :{port}',
@@ -455,11 +464,20 @@ export const MESSAGES = {
     procsTab: 'Background',
     projTab: 'Project chats',
     projHeader: 'Project chats',
-    projNone: 'No projects yet. Create or enter one in the sidebar.',
+    projNone: 'No projects yet. Create one with + New project above.',
     projEmpty: 'No chats in this project.',
     projPick: 'Pick a project',
     projFollowHint: 'Entering another project in the sidebar switches this list too.',
     projUntitled: 'Untitled chat',
+    projNewChat: 'New chat',
+    projNewChatHint: 'Start a new chat in this project',
+    projNewChatBlocked: 'New chats open in the project you entered in the sidebar. Enter this project in the sidebar to start one here.',
+    projNewProject: 'New project',
+    projName: 'Project name',
+    projPath: 'Folder',
+    projCreate: 'Create',
+    projCancel: 'Cancel',
+    projCreating: 'Creating…',
     procsEmpty: 'No background processes',
     procState: { running: 'running', exited: 'done', stopped: 'stopped', unknown: 'unknown' },
     procsOpen: 'Open :{port}',
@@ -2194,6 +2212,55 @@ function ProjectChatRow({ session, stem, current, lang, now }) {
   h('span', { style: { flex: 'none', fontSize: 11.5, whiteSpace: 'nowrap', ...projMuted } }, `${fmtTokens(tokens)} · ${relTime(recencyOf(session), now, lang)}`))
 }
 
+
+const PROJ_ROOT = '~/Projeler'
+const projDefaultPath = name => `${PROJ_ROOT}/${name.trim().replace(/[\\/]+/g, '-')}`
+
+const projBtn = {
+  fontSize: 11.5, padding: '2px 8px', borderRadius: 6, cursor: 'pointer', whiteSpace: 'nowrap',
+  border: '1px solid var(--ui-border, color-mix(in srgb, var(--ui-text-primary) 14%, transparent))',
+  background: 'transparent', color: 'var(--ui-text-primary)'
+}
+const projInput = { ...projBtn, cursor: 'text', fontSize: 12.5, padding: '4px 8px', width: '100%', boxSizing: 'border-box' }
+
+// Inline "New project": the core create dialog is not reachable from plugins, nor is a native folder picker.
+// The plugin backend creates the folder (inside $HOME only), then projects.create registers the project.
+function NewProjectForm({ lang, profile, onDone, onCancel }) {
+  const [name, setName] = useState('')
+  const [path, setPath] = useState('')
+  const [pathEdited, setPathEdited] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(null)
+  const shownPath = pathEdited ? path : (name.trim() ? projDefaultPath(name) : '')
+  const submit = async () => {
+    if (!name.trim() || !shownPath.trim() || busy) return
+    setBusy(true); setError(null)
+    try {
+      const folder = await CTX.rest('/project-folder', { method: 'POST', body: { path: shownPath.trim() } })
+      const res = await host.request('projects.create', withProfile({ name: name.trim(), folders: [folder.path], primary_path: folder.path }, profile))
+      onDone(res?.project?.id || null)
+    } catch (e) {
+      setError(extractError(e, lang))
+      setBusy(false)
+    }
+  }
+  const field = (label, props) => h('label', { style: { display: 'grid', gap: 3, fontSize: 11.5, ...projMuted } }, label, h('input', { style: projInput, ...props }))
+  return h('form', {
+    onSubmit: e => { e.preventDefault(); submit() },
+    style: { display: 'grid', gap: 8, margin: '2px 12px 8px', padding: 10, borderRadius: 8, border: '1px solid var(--ui-border, color-mix(in srgb, var(--ui-text-primary) 12%, transparent))' }
+  },
+  field(t(lang, 'projName'), { 'data-sb-project-name': '', value: name, autoFocus: true, onInput: e => setName(e.target.value), onChange: e => setName(e.target.value) }),
+  field(t(lang, 'projPath'), {
+    'data-sb-project-path': '', value: shownPath, placeholder: `${PROJ_ROOT}/…`,
+    onInput: e => { setPathEdited(true); setPath(e.target.value) }, onChange: e => { setPathEdited(true); setPath(e.target.value) }
+  }),
+  error ? h('div', { style: { fontSize: 11.5, color: 'var(--ui-red)' } }, error) : null,
+  h('div', { style: { display: 'flex', gap: 6, justifyContent: 'flex-end' } },
+    h('button', { type: 'button', 'data-sb-project-cancel': '', style: projBtn, onClick: onCancel }, t(lang, 'projCancel')),
+    h('button', { type: 'submit', 'data-sb-project-create': '', disabled: busy || !name.trim() || !shownPath.trim(), style: { ...projBtn, opacity: busy || !name.trim() ? 0.5 : 1 } },
+      t(lang, busy ? 'projCreating' : 'projCreate'))))
+}
+
 // `sessionId` overrides the focused session and `now` the clock (tests / preview).
 export function ProjectChatsPane({ sessionId, now } = {}) {
   const focused = useFocusedSessionId()
@@ -2208,6 +2275,15 @@ export function ProjectChatsPane({ sessionId, now } = {}) {
   const pid = pickProjectId(pick, activeId, new Set(projects.map(p => p.id)))
   const rowsQ = useProjectSessions(pid, profile)
   const rows = useMemo(() => flattenProjectSessions(rowsQ.data?.project), [rowsQ.data])
+  const [creating, setCreating] = useState(false)
+  // session.new opens in the sidebar's project; the durable active id is the last project entered there.
+  const canNewChat = !!pid && pid === activeId && typeof CTX?.runAction === 'function'
+  const newChat = () => { if (canNewChat) CTX.runAction('session.new') }
+  const created = id => {
+    setCreating(false)
+    if (id) setPick({ id, activeAtPick: activeId ?? null })
+    sdk.queryClient?.invalidateQueries?.({ queryKey: PQK })
+  }
   // Re-render every 30 s so relative times advance on identical refetches.
   const [, setTick] = useState(0)
   useEffect(() => {
@@ -2225,8 +2301,16 @@ export function ProjectChatsPane({ sessionId, now } = {}) {
       background: 'transparent', color: 'var(--ui-text-primary)'
     }
   }, ...projects.map(p => h('option', { key: p.id, value: p.id }, p.name || p.slug || p.id))) : null
-  const header = h('div', { title: t(lang, 'projFollowHint'), style: { display: 'flex', alignItems: 'center', gap: 8, padding: '10px 12px 6px', fontSize: 12, ...projMuted } },
-    h('span', { style: { fontWeight: 600, fontSize: 12.5, color: 'var(--ui-text-primary)' } }, t(lang, 'projHeader')), picker)
+  const header = h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, padding: '10px 12px 6px', fontSize: 12, flexWrap: 'wrap', ...projMuted } },
+    h('span', { title: t(lang, 'projFollowHint'), style: { fontWeight: 600, fontSize: 12.5, color: 'var(--ui-text-primary)' } }, t(lang, 'projHeader')), picker,
+    h('span', { style: { marginLeft: 'auto', display: 'flex', gap: 4 } },
+      projects.length ? h('button', {
+        type: 'button', 'data-sb-new-chat': '', disabled: !canNewChat, onClick: newChat,
+        title: t(lang, canNewChat ? 'projNewChatHint' : 'projNewChatBlocked'),
+        style: { ...projBtn, opacity: canNewChat ? 1 : 0.45, cursor: canNewChat ? 'pointer' : 'not-allowed' }
+      }, `+ ${t(lang, 'projNewChat')}`) : null,
+      h('button', { type: 'button', 'data-sb-new-project': '', onClick: () => setCreating(v => !v), style: projBtn, 'aria-expanded': creating ? 'true' : 'false' }, `+ ${t(lang, 'projNewProject')}`)))
+  const form = creating ? h(NewProjectForm, { lang, profile, onDone: created, onCancel: () => setCreating(false) }) : null
   let body
   if (list.isError && !list.data) body = note(extractError(list.error, lang))
   else if (!list.data) body = note(t(lang, 'loading'))
@@ -2240,7 +2324,7 @@ export function ProjectChatsPane({ sessionId, now } = {}) {
       rows.length ? null : note(t(lang, 'projEmpty')),
       ...rows.map(({ session, stem }) => h(ProjectChatRow, { key: session.id, session, stem, current: isCurrent(session), lang, now: clock })))
   }
-  return withLang(lang, h('div', { style: { height: '100%', width: '100%', minWidth: 0, overflowY: 'auto', overflowX: 'hidden', paddingBottom: 8 } }, header, body))
+  return withLang(lang, h('div', { style: { height: '100%', width: '100%', minWidth: 0, overflowY: 'auto', overflowX: 'hidden', paddingBottom: 8 } }, header, form, body))
 }
 
 export default {
