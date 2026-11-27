@@ -359,12 +359,15 @@ def _focus_root(store, session_id: str) -> str:
     return store.file_root(session_id) or store.resolve(session_id) or session_id
 
 
+FINISHED_KEEP_S = 1800  # finished processes stay in the Background list this long
+
+
 @router.get("/processes")
 async def list_all_processes(focus: str | None = None) -> dict:
-    """Every session's running processes plus those finished within the last 24 h, with session title/project.
+    """Every session's running processes plus those finished within the last 30 min, with session title/project.
     ``?focus=<id>`` adds ``focus_root``: the ``session_id`` the rows of that session carry."""
     store = runtime.get_store()
-    rows = await run_in_threadpool(store.processes_all, store.now())
+    rows = await run_in_threadpool(store.processes_all, store.now(), FINISHED_KEEP_S)
     roots = list(dict.fromkeys(r["root_id"] for r in rows))
     meta = await run_in_threadpool(_session_meta, roots) if roots else {}
     folders = {root: await run_in_threadpool(_session_folders, [root]) for root in roots}

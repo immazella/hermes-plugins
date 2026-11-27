@@ -309,7 +309,7 @@ export const MESSAGES = {
     procsGroupDone: 'Son bitenler',
     procsCurrent: 'bu sohbet',
     procsSince: '{dur} · başlangıç {time}',
-    procsFooter: 'Biten işler 24 saat listede kalır.',
+    procsFooter: 'Biten işler 30 dakika listede kalır.',
     procsBadge: '{n} arka plan işi çalışıyor',
     procsBadgeOne: '1 arka plan işi çalışıyor',
     procsStop: 'Durdur',
@@ -489,7 +489,7 @@ export const MESSAGES = {
     procsGroupDone: 'Recently finished',
     procsCurrent: 'this session',
     procsSince: '{dur} · since {time}',
-    procsFooter: 'Finished processes stay listed for 24 hours.',
+    procsFooter: 'Finished processes stay listed for 30 minutes.',
     procsBadge: '{n} background processes running',
     procsBadgeOne: '1 background process running',
     procsStop: 'Stop',
@@ -1847,7 +1847,7 @@ export function SessionFilesPane({ sessionId } = {}) {
 
 // ── background processes pane (right panel tab) ────────────────────────────────────────────────
 // Background processes of ALL sessions (terminal background=true): running first, then the ones that finished in the
-// last 24 h. Each row: what it is (description), project · session, command; Open (first port) and Stop while running.
+// last 30 min. Each row: what it is (description), project · session, command; Open (first port) and Stop while running.
 // The same query feeds the green running count on the session row badge (one shared poller).
 const PROCS_REFRESH_MS = 3000
 const PROCS_KEY = [...QK, 'procs-all']

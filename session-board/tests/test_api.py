@@ -620,16 +620,16 @@ class AllProcessesApi(ProcessesBase):
 
     def test_order_running_first_then_recently_finished_and_old_rows_dropped(self):
         now = self.store.now()
-        with mock.patch.object(self.store, "now", return_value=now - 30 * 3600):
+        with mock.patch.object(self.store, "now", return_value=now - 40 * 60):
             self.record("s1", "proc_old", None, None)
-        with mock.patch.object(self.store, "now", return_value=now - 25 * 3600):
-            self.store.update_process("proc_old", "exited", 0)  # ended 25 h ago: no longer listed
-        with mock.patch.object(self.store, "now", return_value=now - 3 * 3600):
+        with mock.patch.object(self.store, "now", return_value=now - 31 * 60):
+            self.store.update_process("proc_old", "exited", 0)  # ended 31 min ago: no longer listed
+        with mock.patch.object(self.store, "now", return_value=now - 20 * 60):
             self.record("s1", "proc_f1", None, None)
             self.record("s2", "proc_f2", None, None)
-        with mock.patch.object(self.store, "now", return_value=now - 2 * 3600):
+        with mock.patch.object(self.store, "now", return_value=now - 15 * 60):
             self.store.update_process("proc_f1", "exited", 0)
-        with mock.patch.object(self.store, "now", return_value=now - 3600):
+        with mock.patch.object(self.store, "now", return_value=now - 10 * 60):
             self.store.update_process("proc_f2", "stopped")
         a, b = self.child(), self.child()
         with mock.patch.object(self.store, "now", return_value=now - 60):
