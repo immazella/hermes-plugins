@@ -690,6 +690,56 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class DeleteSessionApi(ApiBase):
+    """POST /delete-session: snapshot fence, then the core DELETE with the same request and that revision."""
+
+    def fake_core(self, exists=True, fail=None):
+        import types
+        calls = {}
+
+        async def snapshot(sid, request, profile=None):
+            calls["snapshot"] = (sid, profile, request is not None)
+            return {"session_id": sid, "exists": exists, "runtime_revision": 7 if exists else 0,
+                    "runtime_generation": 3 if exists else None}
+
+        async def delete(sid, request, profile=None, request_id=None, expected_revision=None, expected_generation=None):
+            if fail:
+                raise fail
+            calls["delete"] = (sid, profile, expected_revision, expected_generation, bool(request_id))
+            return {"ok": True, "deleted_ids": [sid]}
+
+        mod = types.ModuleType("hermes_cli.web_routers.sessions")
+        mod.get_session_mutation_snapshot, mod.delete_session_endpoint = snapshot, delete
+        pkg = types.ModuleType("hermes_cli.web_routers")
+        root = sys.modules.get("hermes_cli") or types.ModuleType("hermes_cli")
+        patcher = mock.patch.dict(sys.modules, {"hermes_cli": root, "hermes_cli.web_routers": pkg,
+                                                "hermes_cli.web_routers.sessions": mod})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return calls
+
+    def test_deletes_with_the_snapshot_revision_and_profile(self):
+        calls = self.fake_core()
+        r = self.post("/delete-session", {"session_id": "s1", "profile": "work"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["deleted_ids"], ["s1"])
+        self.assertEqual(calls["snapshot"], ("s1", "work", True))
+        self.assertEqual(calls["delete"], ("s1", "work", 7, 3, True))
+
+    def test_absent_session_is_ok_without_a_delete(self):
+        calls = self.fake_core(exists=False)
+        r = self.post("/delete-session", {"session_id": "gone"})
+        self.assertEqual(r.json(), {"ok": True, "already_absent": True})
+        self.assertNotIn("delete", calls)
+
+    def test_core_refusal_passes_through_and_id_is_required(self):
+        from fastapi import HTTPException
+        self.fake_core(fail=HTTPException(status_code=409, detail="session_live"))
+        r = self.post("/delete-session", {"session_id": "s1"})
+        self.assertEqual((r.status_code, r.json()["detail"]), (409, "session_live"))
+        self.assertEqual(self.post("/delete-session", {}).status_code, 400)
+
+
 class ProjectFolderApi(ApiBase):
     """POST /project-folder: the project-chats pane's "New project" form creates the folder under $HOME."""
 

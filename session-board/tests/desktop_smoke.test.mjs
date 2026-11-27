@@ -2085,11 +2085,11 @@ test('Home: picker lists Home first; new chat runs only while the sidebar is at 
   } finally { await env.cleanup() }
 })
 
-test('delete chat: hover shows the button, first click asks, second click calls session.delete with the profile and refetches', { timeout: 10000 }, async () => {
+test('delete chat: hover shows the button, first click asks, second click posts /delete-session with the profile and refetches', { timeout: 10000 }, async () => {
   const savedProfile = mock.host.state.profile
   mock.host.state.profile = { get: () => 'work', listen: () => () => {} }
   const env = await mountProjPane(env => {
-    env.requestReply = method => (method === 'session.delete' ? { deleted: 's_html' } : undefined)
+    env.restReply = path => (path === '/delete-session' ? { ok: true, deleted_ids: ['s_html'] } : {})
   })
   try {
     await env.tick(); await env.tick()
@@ -2100,13 +2100,13 @@ test('delete chat: hover shows the button, first click asks, second click calls 
     assert.ok(del(), 'shown on hover')
     const opened = mock.calls.openSession.length
     await env.click(del())
-    assert.ok(!env.requests.some(([m]) => m === 'session.delete'), 'first click only asks')
+    assert.ok(!env.ctx.restCalls.some(([p]) => p === '/delete-session'), 'first click only asks')
     assert.equal(del().textContent, sb.MESSAGES.tr.projDeleteYes)
     assert.equal(env.ctx.actions.length, 0, 'row did not open')
     const before = env.requests.filter(([m]) => m === 'projects.project_sessions').length
     await env.click(del())
     await env.tick()
-    assert.deepEqual(env.requests.find(([m]) => m === 'session.delete'), ['session.delete', { session_id: 's_html', profile: 'work' }])
+    assert.deepEqual(env.ctx.restCalls.find(([p]) => p === '/delete-session'), ['/delete-session', { session_id: 's_html', profile: 'work' }])
     assert.ok(env.requests.filter(([m]) => m === 'projects.project_sessions').length > before, 'refetched')
     assert.equal(mock.calls.openSession.length, opened, 'delete never opens the chat')
   } finally { await env.cleanup(); mock.host.state.profile = savedProfile }
@@ -2114,7 +2114,7 @@ test('delete chat: hover shows the button, first click asks, second click calls 
 
 test('delete chat: a refused delete (live session) notifies and resets the row', { timeout: 10000 }, async () => {
   const env = await mountProjPane(env => {
-    env.requestReply = method => { if (method === 'session.delete') throw new Error('cannot delete an active session') }
+    env.restReply = path => { if (path === '/delete-session') throw new Error('cannot delete an active session') }
   })
   try {
     const row = () => env.el.querySelector('[data-session="s_html"]')

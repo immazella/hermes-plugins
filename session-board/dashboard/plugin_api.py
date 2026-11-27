@@ -26,7 +26,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Body, HTTPException
+from fastapi import APIRouter, Body, HTTPException, Request
 from starlette.concurrency import run_in_threadpool
 
 _PKG = Path(__file__).resolve().parent.parent
@@ -316,6 +316,30 @@ async def project_folder(body: dict = Body(default={})) -> dict:
     except OSError as e:
         raise HTTPException(status_code=500, detail=f"could not create folder: {e.strerror or e}") from None
     return {"path": path, "created": created}
+
+
+# ── delete a chat (project chats pane) ────────────────────────────────────────────────────────
+@router.post("/delete-session")
+async def delete_session(request: Request, body: dict = Body(default={})) -> dict:
+    """Delete a stored chat the way the desktop sidebar does: the core ``DELETE /api/sessions/{id}`` behind its
+    mutation snapshot fence (``session.delete`` RPC is not served by the session authority). Same request, so
+    the core sees the caller's own principal; the core refuses a live chat."""
+    sid = body.get("session_id")
+    if not isinstance(sid, str) or not sid.strip():
+        raise HTTPException(status_code=400, detail="session_id required")
+    sid = sid.strip()
+    profile = body.get("profile") if isinstance(body.get("profile"), str) and body.get("profile").strip() else None
+    try:
+        from hermes_cli.web_routers.sessions import delete_session_endpoint, get_session_mutation_snapshot
+    except ImportError:
+        raise HTTPException(status_code=501, detail="this Hermes has no session delete route") from None
+    import uuid
+    snap = await get_session_mutation_snapshot(sid, request, profile)
+    if not snap.get("exists"):
+        return {"ok": True, "already_absent": True}
+    return await delete_session_endpoint(
+        sid, request, profile, request_id=str(uuid.uuid4()), expected_revision=int(snap.get("runtime_revision") or 0),
+        expected_generation=snap.get("runtime_generation"))
 
 
 # ── background processes ──────────────────────────────────────────────────────────────────────

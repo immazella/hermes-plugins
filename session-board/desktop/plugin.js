@@ -2198,9 +2198,10 @@ const projMuted = { color: 'var(--ui-text-tertiary)' }
 // projects.list does not carry it, projects.project_sessions answers it like any project.
 export const HOME_ID = '__no_project__'
 
-// session.delete RPC (the stored row + transcripts); the backend refuses a session that is live.
+// The plugin backend runs the core's fenced DELETE /api/sessions/{id} (the session.delete RPC is not served by
+// the session authority); the core refuses a live chat.
 export async function deleteChat(sessionId, profile) {
-  return host.request('session.delete', withProfile({ session_id: sessionId }, profile))
+  return CTX.rest('/delete-session', { method: 'POST', body: withProfile({ session_id: sessionId }, profile) })
 }
 
 function ProjectChatRow({ session, stem, current, lang, now, profile }) {
