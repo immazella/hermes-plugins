@@ -26,3 +26,15 @@ User request: in the Project chats pane, every project switch opens that project
 ## Not verified live
 Runtime `ctx.register` after `register()` and dock on a plugin pane id are read from host source
 (`contrib/plugin.ts`, `tree/store.ts adoptContributedPanes`), not tried in the running desktop.
+
+## Addendum — project windows (2026-11-28, user clarification)
+User meant "a new Hermes window opened inside that project". Decisions: keep both — "Open in window…" opens a new
+window, "Open in tab…" keeps the host tabs; a project already open in a window is not opened again (notice).
+- Hand-off: write `hermes.desktop.projectScope` = project (core persistentAtom, read once at window boot), set
+  `session-board.windowHandoff {pid, prev, at}`, call `window.hermesDesktop.openWindow()` (same connection/profile).
+  The new window's plugin `consumeWindowHandoff()` restores `prev` and remembers its project (sessionStorage, so a
+  plugin reload keeps it); a 30 s timer in the opener restores `prev` if nobody consumed it; open failure restores.
+- Presence: `windowRelay` messages `{type: 'session-board.projectWindow', op: open|closed|query, pid, wid}`.
+- In a project window the base pane shows that project and New chat is enabled (the window is entered there).
+- Risks: core internals (localStorage key, bridge) can change; a boot path calling `exitProjectScope()` would land
+  the window at Home. Not verified live.

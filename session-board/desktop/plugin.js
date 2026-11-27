@@ -287,7 +287,11 @@ export const MESSAGES = {
     projEmpty: 'Bu projede sohbet yok.',
     projPick: 'Proje seç',
     projFollowHint: 'Bu sekme hep Ev sohbetlerini gösterir; seçtiğin proje kendi sekmesinde açılır.',
-    projOpen: 'Proje aç…',
+    projOpenTab: 'Sekmede aç…',
+    projOpenWindow: 'Pencerede aç…',
+    projOpenWindowHint: 'Seçilen proje, sol çubuğu o projede olan yeni bir Hermes penceresinde açılır; bu pencere Ev de kalır.',
+    projWindowAlready: 'Bu proje zaten açık bir pencerede.',
+    projWindowFailed: 'Yeni pencere açılamadı.',
     projGone: 'Bu proje artık yok ya da arşivlendi.',
     projUntitled: 'Adsız sohbet',
     projNewChat: 'Yeni sohbet',
@@ -475,7 +479,11 @@ export const MESSAGES = {
     projEmpty: 'No chats in this project.',
     projPick: 'Pick a project',
     projFollowHint: 'This tab always shows Home; a project you pick opens in its own tab.',
-    projOpen: 'Open project…',
+    projOpenTab: 'Open in tab…',
+    projOpenWindow: 'Open in window…',
+    projOpenWindowHint: 'The project opens in a new Hermes window whose sidebar is inside it; this window stays at Home.',
+    projWindowAlready: 'This project is already open in a window.',
+    projWindowFailed: 'Could not open a new window.',
     projGone: 'This project no longer exists or was archived.',
     projUntitled: 'Untitled chat',
     projNewChat: 'New chat',
@@ -2212,6 +2220,103 @@ export function openProjectTab(pid, name) {
 }
 
 // Follows renames through the (polled) project list.
+// ── project windows: a new Hermes window entered in the picked project; this window stays at Home ───────────
+// The SDK has no "open a window in project X". The core keeps the entered project in localStorage
+// (store/project-scope.ts, key below) and a new window reads it once at boot, so: write the project there, open
+// the window (window.hermesDesktop.openWindow, same connection/profile), and the new window's copy of this plugin
+// puts the previous value back (consumeWindowHandoff). A timer restores it too if no window consumes it.
+// Fragile by nature (core internals): every step is feature-detected and fails closed.
+export const SCOPE_KEY = 'hermes.desktop.projectScope'
+export const HANDOFF_KEY = 'session-board.windowHandoff'
+export const RELAY_TYPE = 'session-board.projectWindow'
+const HANDOFF_MAX_AGE_MS = 60000
+const HANDOFF_FALLBACK_MS = 30000
+let windowProject = null // the project this window was opened for (null = a normal window)
+const openWindows = new Map() // window id → project id (presence of other windows, via the desktop relay)
+const WINDOW_ID = Math.random().toString(36).slice(2)
+
+const defaultStorage = () => { try { return globalThis.window?.localStorage || null } catch { return null } }
+const defaultBridge = () => globalThis.window?.hermesDesktop || null
+export const canOpenProjectWindow = (bridge = defaultBridge()) => typeof bridge?.openWindow === 'function'
+export const windowProjectId = () => windowProject
+
+function restoreScope(storage, prev) {
+  if (prev === null || prev === undefined) storage.removeItem(SCOPE_KEY)
+  else storage.setItem(SCOPE_KEY, prev)
+}
+
+export function openProjectWindow(pid, { storage = defaultStorage(), bridge = defaultBridge(), now = Date.now(), setTimer = setTimeout, lang } = {}) {
+  if (!pid || pid === HOME_ID || !storage || !canOpenProjectWindow(bridge)) return null
+  const l = lang || resolveLang(null, null, appLocaleNow())
+  if ([...openWindows.values()].includes(pid)) {
+    host.notify?.({ kind: 'info', message: t(l, 'projWindowAlready') })
+    return 'already'
+  }
+  // A hand-off still pending (window not booted yet) keeps its original previous value.
+  let prev = storage.getItem(SCOPE_KEY)
+  try { const pending = JSON.parse(storage.getItem(HANDOFF_KEY) || 'null'); if (pending && 'prev' in pending) prev = pending.prev } catch { /* corrupt */ }
+  storage.setItem(SCOPE_KEY, pid)
+  storage.setItem(HANDOFF_KEY, JSON.stringify({ pid, prev, at: now }))
+  openWindows.set(`pending:${pid}`, pid)
+  setTimer(() => {
+    openWindows.delete(`pending:${pid}`)
+    let h = null
+    try { h = JSON.parse(storage.getItem(HANDOFF_KEY) || 'null') } catch { /* corrupt */ }
+    if (h && h.pid === pid && h.at === now) { restoreScope(storage, h.prev); storage.removeItem(HANDOFF_KEY) }
+  }, HANDOFF_FALLBACK_MS)
+  let opening
+  try { opening = Promise.resolve(bridge.openWindow()) } catch (e) { opening = Promise.reject(e) }
+  opening.then(res => {
+    if (res && res.ok === false) throw new Error(res.error || 'openWindow')
+  }).catch(err => {
+    openWindows.delete(`pending:${pid}`)
+    restoreScope(storage, prev); storage.removeItem(HANDOFF_KEY)
+    host.notify?.({ kind: 'error', message: t(l, 'projWindowFailed'), detail: String(err?.message || err) })
+  })
+  return 'opened'
+}
+
+// Runs in every window at plugin load (after the core has read the scope): adopt a fresh hand-off, always put
+// the shared scope back.
+// `session` = this window's own sessionStorage: a plugin reload (Plugins ↻) inside a project window keeps it.
+const defaultSession = () => { try { return globalThis.window?.sessionStorage || null } catch { return null } }
+const WINDOW_PROJECT_KEY = 'session-board.windowProject'
+export function consumeWindowHandoff({ storage = defaultStorage(), session = defaultSession(), now = Date.now() } = {}) {
+  windowProject = null
+  let h = null
+  try { h = JSON.parse(storage?.getItem(HANDOFF_KEY) || 'null') } catch { /* corrupt */ }
+  if (h && h.pid) {
+    storage.removeItem(HANDOFF_KEY)
+    restoreScope(storage, h.prev ?? null)
+    if (now - (Number(h.at) || 0) <= HANDOFF_MAX_AGE_MS) {
+      windowProject = h.pid
+      try { session?.setItem(WINDOW_PROJECT_KEY, h.pid) } catch { /* no session storage */ }
+    }
+    return windowProject
+  }
+  try { windowProject = session?.getItem(WINDOW_PROJECT_KEY) || null } catch { windowProject = null }
+  return windowProject
+}
+
+// Window presence over the desktop relay: project windows announce themselves (and answer queries); every
+// window tracks them so the picker can refuse a duplicate. Returns a disposer.
+export function startWindowPresence(bridge = defaultBridge()) {
+  const relay = bridge?.windowRelay
+  if (!relay?.send || !relay?.onMessage) return () => {}
+  const announce = () => { if (windowProject) relay.send({ type: RELAY_TYPE, op: 'open', pid: windowProject, wid: WINDOW_ID }) }
+  const off = relay.onMessage(msg => {
+    if (!msg || msg.type !== RELAY_TYPE) return
+    if (msg.op === 'query') announce()
+    else if (msg.op === 'open' && msg.pid && msg.wid) { openWindows.delete(`pending:${msg.pid}`); openWindows.set(msg.wid, msg.pid) }
+    else if (msg.op === 'closed' && msg.wid) openWindows.delete(msg.wid)
+  })
+  const bye = () => { if (windowProject) relay.send({ type: RELAY_TYPE, op: 'closed', pid: windowProject, wid: WINDOW_ID }) }
+  try { globalThis.window?.addEventListener?.('beforeunload', bye) } catch { /* no window */ }
+  relay.send({ type: RELAY_TYPE, op: 'query' })
+  announce()
+  return () => { bye(); try { off?.() } catch { /* gone */ }; try { globalThis.window?.removeEventListener?.('beforeunload', bye) } catch { /* no window */ } }
+}
+
 function ProjectTabTitle({ projectId, fallback }) {
   const list = useProjectList(useProfile())
   const p = (list.data?.projects || []).find(x => x?.id === projectId)
@@ -2351,8 +2456,9 @@ export function ProjectChatsPane({ sessionId, now, projectId } = {}) {
   const list = useProjectList(profile)
   const projects = (list.data?.projects || []).filter(p => p && !p.archived && p.id !== HOME_ID)
   const activeId = list.data ? (list.data.active_id ?? null) : undefined
-  const isBase = !projectId
-  const pid = isBase ? HOME_ID : projectId
+  const inWindow = !projectId ? windowProjectId() : null
+  const isBase = !projectId && !inWindow
+  const pid = projectId || inWindow || HOME_ID
   const project = isBase ? null : projects.find(p => p.id === pid) || null
   const gone = !isBase && !!list.data && !project
   const rowsQ = useProjectSessions(gone ? null : pid, profile)
@@ -2360,7 +2466,8 @@ export function ProjectChatsPane({ sessionId, now, projectId } = {}) {
   const [creating, setCreating] = useState(false)
   // session.new opens in the sidebar's project; the durable active id is the last project entered there.
   // Home = no active project (activeId null).
-  const canNewChat = !gone && activeId !== undefined && (isBase ? activeId === null : pid === activeId) && typeof CTX?.runAction === 'function'
+  // A project window was opened entered in its project, so its new chats land there.
+  const canNewChat = !gone && activeId !== undefined && (inWindow ? true : isBase ? activeId === null : pid === activeId) && typeof CTX?.runAction === 'function'
   const newChat = () => { if (canNewChat) CTX.runAction('session.new') }
   const created = (id, name) => {
     setCreating(false)
@@ -2376,28 +2483,32 @@ export function ProjectChatsPane({ sessionId, now, projectId } = {}) {
   const clock = now ?? Date.now()
   const note = (text, extra = {}) => h('div', { style: { padding: '8px 12px', fontSize: 12.5, ...projMuted, ...extra } }, text)
   const nameOf = p => p.name || p.label || p.slug || p.id
-  const picker = isBase && list.data ? h('select', {
-    'data-sb-project-picker': '', value: '', title: t(lang, 'projPick'), 'aria-label': t(lang, 'projPick'),
+  const selectStyle = {
+    fontSize: 12, padding: '1px 4px', borderRadius: 6, maxWidth: 150, cursor: 'pointer',
+    border: '1px solid var(--ui-border, color-mix(in srgb, var(--ui-text-primary) 14%, transparent))',
+    background: 'transparent', color: 'var(--ui-text-primary)'
+  }
+  const projSelect = (attr, label, title, open) => h('select', {
+    [attr]: '', value: '', title, 'aria-label': label,
     onChange: e => {
       const p = projects.find(x => x.id === e.target.value)
-      if (p) openProjectTab(p.id, nameOf(p))
+      if (p) open(p)
     },
-    style: {
-      fontSize: 12, padding: '1px 4px', borderRadius: 6, maxWidth: 180, cursor: 'pointer',
-      border: '1px solid var(--ui-border, color-mix(in srgb, var(--ui-text-primary) 14%, transparent))',
-      background: 'transparent', color: 'var(--ui-text-primary)'
-    }
-  }, h('option', { key: '', value: '' }, t(lang, 'projOpen')), ...projects.map(p => h('option', { key: p.id, value: p.id }, nameOf(p)))) : null
+    style: selectStyle
+  }, h('option', { key: '', value: '' }, label), ...projects.map(p => h('option', { key: p.id, value: p.id }, nameOf(p))))
+  const pickers = !projectId && list.data ? h(Fragment, null,
+    canOpenProjectWindow() ? projSelect('data-sb-project-window', t(lang, 'projOpenWindow'), t(lang, 'projOpenWindowHint'), p => openProjectWindow(p.id, { lang })) : null,
+    projSelect('data-sb-project-picker', t(lang, 'projOpenTab'), t(lang, 'projPick'), p => openProjectTab(p.id, nameOf(p)))) : null
   const titleText = isBase ? `⌂ ${t(lang, 'projHome')}` : (project ? nameOf(project) : String(pid))
   const header = h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, padding: '10px 12px 6px', fontSize: 12, flexWrap: 'wrap', ...projMuted } },
-    h('span', { title: isBase ? `${t(lang, 'projHomeHint')}. ${t(lang, 'projFollowHint')}` : undefined, style: { fontWeight: 600, fontSize: 12.5, color: 'var(--ui-text-primary)' } }, titleText), picker,
+    h('span', { title: isBase ? `${t(lang, 'projHomeHint')}. ${t(lang, 'projFollowHint')}` : undefined, style: { fontWeight: 600, fontSize: 12.5, color: 'var(--ui-text-primary)' } }, titleText), pickers,
     h('span', { style: { marginLeft: 'auto', display: 'flex', gap: 4 } },
       list.data && !gone ? h('button', {
         type: 'button', 'data-sb-new-chat': '', disabled: !canNewChat, onClick: newChat,
         title: canNewChat ? t(lang, 'projNewChatHint') : t(lang, 'projNewChatBlocked'),
         style: { ...projBtn, opacity: canNewChat ? 1 : 0.45, cursor: canNewChat ? 'pointer' : 'not-allowed' }
       }, `+ ${t(lang, 'projNewChat')}`) : null,
-      isBase ? h('button', { type: 'button', 'data-sb-new-project': '', onClick: () => setCreating(v => !v), style: projBtn, 'aria-expanded': creating ? 'true' : 'false' }, `+ ${t(lang, 'projNewProject')}`) : null))
+      !projectId ? h('button', { type: 'button', 'data-sb-new-project': '', onClick: () => setCreating(v => !v), style: projBtn, 'aria-expanded': creating ? 'true' : 'false' }, `+ ${t(lang, 'projNewProject')}`) : null))
   const form = creating ? h(NewProjectForm, { lang, profile, onDone: created, onCancel: () => setCreating(false) }) : null
   let body
   if (list.isError && !list.data) body = note(extractError(list.error, lang))
@@ -2422,6 +2533,11 @@ export default {
     CTX = ctx
     // Project tabs belong to the previous context (restart / reload): start with Home alone.
     projectTabs.clear()
+    openWindows.clear()
+    // Must run before anything else reads/writes the scope; the core already read it at boot.
+    consumeWindowHandoff()
+    const stopPresence = startWindowPresence()
+    ctx.onDispose(stopPresence)
     // Palette label: app locale first; refined once the backend reports the setting + system language, and
     // re-registered whenever those change (a page or badge reports them) or the app locale changes.
     let pref, system, shown = null, disposePalette = null

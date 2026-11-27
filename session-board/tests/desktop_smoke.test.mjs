@@ -1784,7 +1784,7 @@ test('base pane is always Home (even while the sidebar is in a project); picker 
   assert.ok(html.includes('AirPods karşılaştırma'), 'Home rows')
   assert.ok(!html.includes('Google Play'), 'not the sidebar project')
   assert.ok(html.includes(`⌂ ${sb.MESSAGES.tr.projHome}`), 'Home named in the header')
-  assert.ok(html.includes(sb.MESSAGES.tr.projOpen), 'placeholder option')
+  assert.ok(html.includes(sb.MESSAGES.tr.projOpenTab), 'placeholder option')
   assert.ok(html.includes('>haber akış<') && html.includes('>personal site<'), 'projects in picker')
   assert.ok(!html.includes('>eski<'), 'archived project hidden')
 })
@@ -2164,4 +2164,107 @@ test('delete chat: a refused delete (live session) notifies and resets the row',
     assert.ok(note && note.detail.includes('active session'), 'notified with the reason')
     assert.notEqual(row().querySelector('button[data-sb-delete-chat]')?.textContent, sb.MESSAGES.tr.projDeleteYes, 'confirm reset')
   } finally { await env.cleanup() }
+})
+
+
+// ── project windows (a new Hermes window entered in the project; this window stays Home) ──────
+const memStorage = (init = {}) => {
+  const m = new Map(Object.entries(init))
+  return { getItem: k => (m.has(k) ? m.get(k) : null), setItem: (k, v) => { m.set(k, String(v)) }, removeItem: k => { m.delete(k) }, m }
+}
+const fakeBridge = () => {
+  const b = { opened: 0, sent: [], listeners: [] }
+  b.openWindow = async () => { b.opened++; return { ok: true } }
+  b.windowRelay = { send: msg => b.sent.push(msg), onMessage: fn => { b.listeners.push(fn); return () => {} } }
+  return b
+}
+
+test('openProjectWindow: hands the project scope to the new window, opens it, remembers the old scope', () => {
+  plugin.register(fakeCtx())
+  const storage = memStorage({ [sb.SCOPE_KEY]: '__no_project__' })
+  const bridge = fakeBridge()
+  const timers = []
+  const r = sb.openProjectWindow('p_site', { storage, bridge, now: 1000, setTimer: (fn, ms) => timers.push([fn, ms]) })
+  assert.equal(r, 'opened')
+  assert.equal(bridge.opened, 1)
+  assert.equal(storage.getItem(sb.SCOPE_KEY), 'p_site', 'new window boots entered in the project')
+  assert.deepEqual(JSON.parse(storage.getItem(sb.HANDOFF_KEY)), { pid: 'p_site', prev: '__no_project__', at: 1000 })
+  // Safety net: if no window consumes the hand-off, the old scope comes back.
+  assert.equal(timers.length, 1)
+  timers[0][0]()
+  assert.equal(storage.getItem(sb.SCOPE_KEY), '__no_project__')
+  assert.equal(storage.getItem(sb.HANDOFF_KEY), null)
+  assert.equal(sb.openProjectWindow(sb.HOME_ID, { storage, bridge }), null, 'Home never opens a window')
+  assert.equal(sb.openProjectWindow('p_x', { storage, bridge: {} }), null, 'no bridge → nothing')
+})
+
+test('consumeWindowHandoff: the new window restores the shared scope (or clears it) and learns its project', () => {
+  const storage = memStorage({ [sb.SCOPE_KEY]: 'p_site', [sb.HANDOFF_KEY]: JSON.stringify({ pid: 'p_site', prev: null, at: 1000 }) })
+  assert.equal(sb.consumeWindowHandoff({ storage, now: 3000 }), 'p_site')
+  assert.equal(storage.getItem(sb.SCOPE_KEY), null, 'no previous scope → key removed')
+  assert.equal(storage.getItem(sb.HANDOFF_KEY), null)
+  assert.equal(sb.windowProjectId(), 'p_site')
+  const s2 = memStorage({ [sb.SCOPE_KEY]: 'p_a', [sb.HANDOFF_KEY]: JSON.stringify({ pid: 'p_a', prev: 'p_b', at: 1000 }) })
+  assert.equal(sb.consumeWindowHandoff({ storage: s2, now: 1000 + 120000 }), null, 'stale hand-off is not adopted')
+  assert.equal(s2.getItem(sb.SCOPE_KEY), 'p_b', 'but the scope is still restored')
+  assert.equal(sb.consumeWindowHandoff({ storage: memStorage() }), null)
+  assert.equal(sb.windowProjectId(), null)
+  // A plugin reload inside a project window keeps its project (this window's sessionStorage).
+  const session = memStorage()
+  sb.consumeWindowHandoff({ storage: memStorage({ [sb.HANDOFF_KEY]: JSON.stringify({ pid: 'p_k', prev: null, at: 1 }) }), session, now: 2 })
+  assert.equal(sb.consumeWindowHandoff({ storage: memStorage(), session }), 'p_k', 'reload keeps the window project')
+  sb.consumeWindowHandoff({ storage: memStorage() })
+})
+
+test('project window presence: an open window for the project blocks a second one with a notice; closing it frees it', () => {
+  plugin.register(fakeCtx())
+  const bridge = fakeBridge()
+  sb.startWindowPresence(bridge)
+  assert.deepEqual(bridge.sent.at(-1), { type: sb.RELAY_TYPE, op: 'query' }, 'asks who is open')
+  bridge.listeners.forEach(fn => fn({ type: sb.RELAY_TYPE, op: 'open', pid: 'p_site', wid: 'w1' }))
+  bridge.listeners.forEach(fn => fn({ type: 'other', op: 'open', pid: 'p_x', wid: 'w9' }))
+  const storage = memStorage()
+  const n = mock.calls.notify.length
+  assert.equal(sb.openProjectWindow('p_site', { storage, bridge, setTimer: () => {} }), 'already')
+  assert.equal(bridge.opened, 0)
+  assert.ok(mock.calls.notify.slice(n).some(x => x.message === sb.MESSAGES.en.projWindowAlready || x.message === sb.MESSAGES.tr.projWindowAlready))
+  assert.equal(sb.openProjectWindow('p_x', { storage, bridge, setTimer: () => {} }), 'opened', 'foreign relay messages ignored')
+  bridge.listeners.forEach(fn => fn({ type: sb.RELAY_TYPE, op: 'closed', pid: 'p_site', wid: 'w1' }))
+  storage.removeItem(sb.HANDOFF_KEY)
+  assert.equal(sb.openProjectWindow('p_site', { storage, bridge, setTimer: () => {} }), 'opened')
+})
+
+test('a project window announces itself and answers queries', () => {
+  plugin.register(fakeCtx())
+  sb.consumeWindowHandoff({ storage: memStorage({ [sb.SCOPE_KEY]: 'p_site', [sb.HANDOFF_KEY]: JSON.stringify({ pid: 'p_site', prev: null, at: 5 }) }), now: 10 })
+  const bridge = fakeBridge()
+  sb.startWindowPresence(bridge)
+  const opens = () => bridge.sent.filter(m => m.op === 'open' && m.pid === 'p_site')
+  assert.equal(opens().length, 1, 'announced')
+  bridge.listeners.forEach(fn => fn({ type: sb.RELAY_TYPE, op: 'query' }))
+  assert.equal(opens().length, 2, 'answered the query')
+  sb.consumeWindowHandoff({ storage: memStorage() })
+})
+
+test('base pane in a project window shows that project; the main window shows Home with window + tab pickers', () => {
+  plugin.register(fakeCtx())
+  mock.queryClient.setQueryData(SETTINGS_KEY, SETTINGS_TR)
+  mock.queryClient.setQueryData(PROJ_LIST_KEY, PROJ_LIST)
+  mock.queryClient.setQueryData(projSessionsKey(sb.HOME_ID), HOME)
+  mock.queryClient.setQueryData(projSessionsKey('p_haber'), HABER)
+  const savedWindow = globalThis.window
+  globalThis.window = { hermesDesktop: fakeBridge() }
+  try {
+    const main = projPane({ sessionId: null })
+    assert.ok(main.includes('data-sb-project-window'), 'window picker')
+    assert.ok(main.includes(sb.MESSAGES.tr.projOpenWindow) && main.includes(sb.MESSAGES.tr.projOpenTab))
+    sb.consumeWindowHandoff({ storage: memStorage({ [sb.HANDOFF_KEY]: JSON.stringify({ pid: 'p_haber', prev: null, at: 5 }) }), now: 10 })
+    const inWin = projPane({ sessionId: null })
+    assert.ok(inWin.includes('Google Play API anahtarı') && !inWin.includes('AirPods'), 'project rows in its window')
+  } finally {
+    globalThis.window = savedWindow
+    sb.consumeWindowHandoff({ storage: memStorage() })
+  }
+  const noBridge = projPane({ sessionId: null })
+  assert.ok(!noBridge.includes('data-sb-project-window'), 'no window picker without the desktop bridge')
 })
