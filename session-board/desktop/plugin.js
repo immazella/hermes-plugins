@@ -284,7 +284,6 @@ export const MESSAGES = {
     procsTab: 'Arka plan',
     projTab: 'Proje sohbetleri',
     projHeader: 'Proje sohbetleri',
-    projNone: 'Henüz proje yok. Yukarıdaki + Yeni proje ile oluştur.',
     projEmpty: 'Bu projede sohbet yok.',
     projPick: 'Proje seç',
     projFollowHint: 'Sol çubukta başka projeye girince liste de ona geçer.',
@@ -293,6 +292,13 @@ export const MESSAGES = {
     projNewChatHint: 'Bu projede yeni sohbet aç',
     projNewChatBlocked: 'Yeni sohbet sol çubukta girdiğin projede açılır. Bu projede açmak için önce sol çubukta bu projeye gir.',
     projNewProject: 'Yeni proje',
+    projHome: 'Ev',
+    projHomeHint: 'Hiçbir projeye ait olmayan sohbetler (sol çubuktaki Home)',
+    projDelete: 'Sohbeti sil',
+    projDeleteConfirm: 'Silinsin mi?',
+    projDeleteYes: 'Sil',
+    projDeleting: 'Siliniyor…',
+    projDeleteFailed: 'Sohbet silinemedi',
     projName: 'Proje adı',
     projPath: 'Klasör',
     projCreate: 'Oluştur',
@@ -464,7 +470,6 @@ export const MESSAGES = {
     procsTab: 'Background',
     projTab: 'Project chats',
     projHeader: 'Project chats',
-    projNone: 'No projects yet. Create one with + New project above.',
     projEmpty: 'No chats in this project.',
     projPick: 'Pick a project',
     projFollowHint: 'Entering another project in the sidebar switches this list too.',
@@ -473,6 +478,13 @@ export const MESSAGES = {
     projNewChatHint: 'Start a new chat in this project',
     projNewChatBlocked: 'New chats open in the project you entered in the sidebar. Enter this project in the sidebar to start one here.',
     projNewProject: 'New project',
+    projHome: 'Home',
+    projHomeHint: 'Chats that belong to no project (Home in the sidebar)',
+    projDelete: 'Delete chat',
+    projDeleteConfirm: 'Delete it?',
+    projDeleteYes: 'Delete',
+    projDeleting: 'Deleting…',
+    projDeleteFailed: 'Could not delete the chat',
     projName: 'Project name',
     projPath: 'Folder',
     projCreate: 'Create',
@@ -2170,6 +2182,8 @@ export function pickProjectId(pick, activeId, ids) {
   if (activeId === undefined) return null
   if (pick && ids.has(pick.id) && pick.activeAtPick === activeId) return pick.id
   if (activeId && ids.has(activeId)) return activeId
+  // No active project = the sidebar is at Home.
+  if (activeId === null && ids.has(HOME_ID)) return HOME_ID
   if (pick && ids.has(pick.id)) return pick.id
   return ids.values().next().value ?? null
 }
@@ -2180,9 +2194,40 @@ function ProjectChatsTabTitle() {
 }
 
 const projMuted = { color: 'var(--ui-text-tertiary)' }
+// The core's synthetic Home bucket (tui_gateway/project_tree.py NO_PROJECT_ID): chats in no project.
+// projects.list does not carry it, projects.project_sessions answers it like any project.
+export const HOME_ID = '__no_project__'
 
-function ProjectChatRow({ session, stem, current, lang, now }) {
+// session.delete RPC (the stored row + transcripts); the backend refuses a session that is live.
+export async function deleteChat(sessionId, profile) {
+  return host.request('session.delete', withProfile({ session_id: sessionId }, profile))
+}
+
+function ProjectChatRow({ session, stem, current, lang, now, profile }) {
   const title = session.title || session.preview || t(lang, 'projUntitled')
+  const [hover, setHover] = useState(false)
+  const [confirming, setConfirming] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const remove = async e => {
+    e.stopPropagation()
+    if (!confirming) { setConfirming(true); return }
+    setBusy(true)
+    try {
+      await deleteChat(session.id, profile)
+      sdk.queryClient?.invalidateQueries?.({ queryKey: PQK })
+    } catch (err) {
+      host.notify?.({ kind: 'error', message: t(lang, 'projDeleteFailed'), detail: extractError(err, lang) })
+      setBusy(false); setConfirming(false)
+    }
+  }
+  const stop = e => e.stopPropagation()
+  const showDelete = hover || confirming
+  const delBtn = showDelete ? h('span', { style: { flex: 'none', display: 'inline-flex', gap: 4 }, onClick: stop, onKeyDown: stop },
+    confirming && !busy ? h('button', { type: 'button', 'data-sb-delete-cancel': '', style: { ...projBtn, padding: '0 6px' }, onClick: e => { e.stopPropagation(); setConfirming(false) } }, t(lang, 'projCancel')) : null,
+    h('button', {
+      type: 'button', 'data-sb-delete-chat': session.id, disabled: busy, title: t(lang, 'projDelete'), 'aria-label': t(lang, 'projDelete'), onClick: remove,
+      style: { ...projBtn, padding: '0 6px', color: confirming ? 'var(--ui-red)' : 'var(--ui-text-tertiary)', borderColor: confirming ? 'var(--ui-red)' : undefined }
+    }, busy ? t(lang, 'projDeleting') : confirming ? t(lang, 'projDeleteYes') : '🗑')) : null
   const tokens = (session.input_tokens || 0) + (session.output_tokens || 0)
   const open = () => host.openSession(session.id).catch?.(e => host.notify?.({ kind: 'error', message: extractError(e, lang) }))
   const Dot = sdk.SessionStatusDot
@@ -2194,6 +2239,8 @@ function ProjectChatRow({ session, stem, current, lang, now }) {
   return h('div', {
     role: 'button', tabIndex: 0, 'data-session': session.id, 'data-current': current ? 'true' : undefined,
     'aria-current': current ? 'true' : undefined, onClick: open, title,
+    onMouseEnter: () => setHover(true), onMouseLeave: () => { setHover(false); setConfirming(false) },
+    onFocus: () => setHover(true),
     // Only the row itself: Enter on the inner badge button must not also open the chat.
     onKeyDown: e => {
       if (e.target !== e.currentTarget) return
@@ -2209,7 +2256,8 @@ function ProjectChatRow({ session, stem, current, lang, now }) {
   h(RowTopic, { sessionId: session.id }),
   h('span', { style: { flex: '1 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--ui-text-primary)' } }, title),
   h('span', { style: { flex: 'none' } }, h(RowBadge, { sessionId: session.id })),
-  h('span', { style: { flex: 'none', fontSize: 11.5, whiteSpace: 'nowrap', ...projMuted } }, `${fmtTokens(tokens)} · ${relTime(recencyOf(session), now, lang)}`))
+  confirming ? null : h('span', { style: { flex: 'none', fontSize: 11.5, whiteSpace: 'nowrap', ...projMuted } }, `${fmtTokens(tokens)} · ${relTime(recencyOf(session), now, lang)}`),
+  delBtn)
 }
 
 
@@ -2269,7 +2317,8 @@ export function ProjectChatsPane({ sessionId, now } = {}) {
   const lang = useLang(settings.data?.settings, settings.data?.system_language)
   const profile = useProfile()
   const list = useProjectList(profile)
-  const projects = (list.data?.projects || []).filter(p => p && !p.archived)
+  const realProjects = (list.data?.projects || []).filter(p => p && !p.archived && p.id !== HOME_ID)
+  const projects = list.data ? [{ id: HOME_ID, name: t(lang, 'projHome'), home: true }, ...realProjects] : []
   const activeId = list.data ? (list.data.active_id ?? null) : undefined
   const [pick, setPick] = usePersisted('project-chats.pick', null)
   const pid = pickProjectId(pick, activeId, new Set(projects.map(p => p.id)))
@@ -2277,7 +2326,8 @@ export function ProjectChatsPane({ sessionId, now } = {}) {
   const rows = useMemo(() => flattenProjectSessions(rowsQ.data?.project), [rowsQ.data])
   const [creating, setCreating] = useState(false)
   // session.new opens in the sidebar's project; the durable active id is the last project entered there.
-  const canNewChat = !!pid && pid === activeId && typeof CTX?.runAction === 'function'
+  // Home = no active project (activeId null).
+  const canNewChat = !!pid && (pid === HOME_ID ? activeId === null : pid === activeId) && typeof CTX?.runAction === 'function'
   const newChat = () => { if (canNewChat) CTX.runAction('session.new') }
   const created = id => {
     setCreating(false)
@@ -2300,13 +2350,13 @@ export function ProjectChatsPane({ sessionId, now } = {}) {
       border: '1px solid var(--ui-border, color-mix(in srgb, var(--ui-text-primary) 14%, transparent))',
       background: 'transparent', color: 'var(--ui-text-primary)'
     }
-  }, ...projects.map(p => h('option', { key: p.id, value: p.id }, p.name || p.slug || p.id))) : null
+  }, ...projects.map(p => h('option', { key: p.id, value: p.id, title: p.home ? t(lang, 'projHomeHint') : undefined }, `${p.home ? '⌂ ' : ''}${p.name || p.label || p.slug || p.id}`))) : null
   const header = h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, padding: '10px 12px 6px', fontSize: 12, flexWrap: 'wrap', ...projMuted } },
     h('span', { title: t(lang, 'projFollowHint'), style: { fontWeight: 600, fontSize: 12.5, color: 'var(--ui-text-primary)' } }, t(lang, 'projHeader')), picker,
     h('span', { style: { marginLeft: 'auto', display: 'flex', gap: 4 } },
       projects.length ? h('button', {
         type: 'button', 'data-sb-new-chat': '', disabled: !canNewChat, onClick: newChat,
-        title: t(lang, canNewChat ? 'projNewChatHint' : 'projNewChatBlocked'),
+        title: canNewChat ? t(lang, 'projNewChatHint') : t(lang, 'projNewChatBlocked'),
         style: { ...projBtn, opacity: canNewChat ? 1 : 0.45, cursor: canNewChat ? 'pointer' : 'not-allowed' }
       }, `+ ${t(lang, 'projNewChat')}`) : null,
       h('button', { type: 'button', 'data-sb-new-project': '', onClick: () => setCreating(v => !v), style: projBtn, 'aria-expanded': creating ? 'true' : 'false' }, `+ ${t(lang, 'projNewProject')}`)))
@@ -2314,7 +2364,6 @@ export function ProjectChatsPane({ sessionId, now } = {}) {
   let body
   if (list.isError && !list.data) body = note(extractError(list.error, lang))
   else if (!list.data) body = note(t(lang, 'loading'))
-  else if (!projects.length) body = note(t(lang, 'projNone'))
   else if (rowsQ.isError && !rowsQ.data) body = note(extractError(rowsQ.error, lang))
   else if (!rowsQ.data) body = note(t(lang, 'loading'))
   else {
@@ -2322,7 +2371,7 @@ export function ProjectChatsPane({ sessionId, now } = {}) {
     body = h(Fragment, null,
       rowsQ.isError ? note(extractError(rowsQ.error, lang), { fontSize: 11, padding: '0 12px 4px' }) : null,
       rows.length ? null : note(t(lang, 'projEmpty')),
-      ...rows.map(({ session, stem }) => h(ProjectChatRow, { key: session.id, session, stem, current: isCurrent(session), lang, now: clock })))
+      ...rows.map(({ session, stem }) => h(ProjectChatRow, { key: session.id, session, stem, current: isCurrent(session), lang, now: clock, profile })))
   }
   return withLang(lang, h('div', { style: { height: '100%', width: '100%', minWidth: 0, overflowY: 'auto', overflowX: 'hidden', paddingBottom: 8 } }, header, form, body))
 }

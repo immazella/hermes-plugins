@@ -1411,7 +1411,7 @@ test('all-sessions pane (tr): header count, groups, bold description, command, s
   assert.ok(html.includes('>Aç :8765<') && html.includes('>Aç :8000<'), 'open buttons')
   assert.equal((html.match(/>Durdur</g) || []).length, 2, 'stop only on running rows')
   for (const text of ['is-basvuru-asistani', 'başvuru yapar', 'instaLLM dashboard']) assert.ok(html.includes(text), text)
-  assert.ok(html.includes('Biten işler 24 saat listede kalır.'), 'footer')
+  assert.ok(html.includes('Biten işler 30 dakika listede kalır.'), 'footer')
 })
 
 test('current-session tag only on the focused session rows; untitled session shows a short id', () => {
@@ -1468,7 +1468,7 @@ test('all-sessions pane (en) labels', () => {
   const html = procsPane({ sessionId: 'r1' })
   for (const label of ['All sessions', '2 running', '>All<', '>This session<', '>Running<', '>Recently finished<',
     '>this session<', '>Open :8765<', '>Stop<', `5 min · since ${hhmm(NOW_S - 300)}`, 'done · 0 · 1 min', 'stopped · 3 min',
-    'Finished processes stay listed for 24 hours.']) assert.ok(html.includes(label), label)
+    'Finished processes stay listed for 30 minutes.']) assert.ok(html.includes(label), label)
 })
 
 test('empty state (all sessions) in both languages', () => {
@@ -1705,6 +1705,15 @@ const HABER = {
     ] }]
   }
 }
+const HOME = {
+  project: {
+    id: '__no_project__', label: 'Home', isNoProject: true,
+    repos: [{ groups: [{ sessions: [
+      sess('s_air', { title: 'AirPods karşılaştırma', last_active: NOW_SEC - 600, input_tokens: 9000, output_tokens: 500 }),
+      sess('s_ders', { title: 'Ders çalışma planı', last_active: NOW_SEC - 7200 })
+    ] }] }]
+  }
+}
 const projPane = props => renderToString(jsx(sb.ProjectChatsPane, { now: NOW_MS, ...props }))
 
 test('register adds the project chats pane docked under Files', () => {
@@ -1761,11 +1770,14 @@ test('project chats pane (tr): header, project picker without archived, rows wit
   assert.ok(html.includes('└─'), 'branch stem')
 })
 
-test('project chats pane: no projects → hint; failed refetch keeps rows with a muted error', async () => {
+test('project chats pane: no projects → Home is listed and shown; failed refetch keeps rows with a muted error', async () => {
   plugin.register(fakeCtx())
   mock.queryClient.setQueryData(SETTINGS_KEY, SETTINGS_TR)
   mock.queryClient.setQueryData(PROJ_LIST_KEY, { active_id: null, projects: [] })
-  assert.ok(projPane({ sessionId: null }).includes(sb.MESSAGES.tr.projNone), 'no project hint')
+  mock.queryClient.setQueryData(projSessionsKey(sb.HOME_ID), HOME)
+  const home = projPane({ sessionId: null })
+  assert.ok(home.includes(`⌂ ${sb.MESSAGES.tr.projHome}`), 'Home option')
+  assert.ok(home.includes('AirPods karşılaştırma'), 'Home rows shown while no project is active')
   mock.queryClient.setQueryData(PROJ_LIST_KEY, PROJ_LIST)
   mock.queryClient.setQueryData(projSessionsKey('p_haber'), HABER)
   await mock.queryClient.fetchQuery({ queryKey: projSessionsKey('p_haber'), queryFn: () => { throw new Error('gateway down') }, staleTime: 0 }).catch(() => {})
@@ -1845,6 +1857,12 @@ test('pickProjectId: a manual pick holds only while the active project is the on
   assert.equal(sb.pickProjectId(null, null, ids), 'p_a')
   assert.equal(sb.pickProjectId(null, 'p_x', new Set()), null)
   assert.equal(sb.pickProjectId(null, undefined, ids), null, 'nothing while loading')
+  // With Home listed: no active project = the sidebar is at Home; a pick made at Home still holds there.
+  const withHome = new Set([sb.HOME_ID, 'p_a', 'p_b'])
+  assert.equal(sb.pickProjectId(null, null, withHome), sb.HOME_ID, 'null active → Home')
+  assert.equal(sb.pickProjectId({ id: 'p_b', activeAtPick: 'p_a' }, null, withHome), sb.HOME_ID, 'leaving a project for Home wins')
+  assert.equal(sb.pickProjectId({ id: 'p_b', activeAtPick: null }, null, withHome), 'p_b', 'pick made at Home holds')
+  assert.equal(sb.pickProjectId(null, 'p_a', withHome), 'p_a')
 })
 
 test('project RPCs carry the active profile; the session rows are event-driven, not polled fast', async () => {
@@ -2046,5 +2064,67 @@ test('new project form: empty name blocks submit; a backend error stays in the f
     assert.ok(env.el.textContent.includes('already belongs'), 'error shown')
     await env.click(env.el.querySelector('button[data-sb-project-cancel]'))
     assert.equal(env.el.querySelector('input[data-sb-project-name]'), null, 'cancel closes')
+  } finally { await env.cleanup() }
+})
+
+test('Home: picker lists Home first; new chat runs only while the sidebar is at Home (no active project)', { timeout: 10000 }, async () => {
+  const env = await mountProjPane(env => {
+    env.list = { ...PROJ_LIST, active_id: null }
+    env.requestReply = (method, params) => (method === 'projects.project_sessions' && params.project_id === sb.HOME_ID ? HOME : undefined)
+  })
+  try {
+    await env.tick()
+    const select = env.el.querySelector('select[data-sb-project-picker]')
+    assert.equal(select.options[0].value, sb.HOME_ID, 'Home first')
+    assert.equal(select.value, sb.HOME_ID, 'follows the sidebar at Home')
+    assert.ok(env.el.textContent.includes('AirPods karşılaştırma'))
+    const btn = env.el.querySelector('button[data-sb-new-chat]')
+    assert.equal(btn.disabled, false)
+    await env.click(btn)
+    assert.deepEqual(env.ctx.actions, ['session.new'])
+  } finally { await env.cleanup() }
+})
+
+test('delete chat: hover shows the button, first click asks, second click calls session.delete with the profile and refetches', { timeout: 10000 }, async () => {
+  const savedProfile = mock.host.state.profile
+  mock.host.state.profile = { get: () => 'work', listen: () => () => {} }
+  const env = await mountProjPane(env => {
+    env.requestReply = method => (method === 'session.delete' ? { deleted: 's_html' } : undefined)
+  })
+  try {
+    await env.tick(); await env.tick()
+    const row = () => env.el.querySelector('[data-session="s_html"]')
+    assert.equal(row().querySelector('button[data-sb-delete-chat]'), null, 'hidden until hover')
+    await env.act(async () => { row().dispatchEvent(new env.dom.window.MouseEvent('mouseover', { bubbles: true })) })
+    const del = () => row().querySelector('button[data-sb-delete-chat]')
+    assert.ok(del(), 'shown on hover')
+    const opened = mock.calls.openSession.length
+    await env.click(del())
+    assert.ok(!env.requests.some(([m]) => m === 'session.delete'), 'first click only asks')
+    assert.equal(del().textContent, sb.MESSAGES.tr.projDeleteYes)
+    assert.equal(env.ctx.actions.length, 0, 'row did not open')
+    const before = env.requests.filter(([m]) => m === 'projects.project_sessions').length
+    await env.click(del())
+    await env.tick()
+    assert.deepEqual(env.requests.find(([m]) => m === 'session.delete'), ['session.delete', { session_id: 's_html', profile: 'work' }])
+    assert.ok(env.requests.filter(([m]) => m === 'projects.project_sessions').length > before, 'refetched')
+    assert.equal(mock.calls.openSession.length, opened, 'delete never opens the chat')
+  } finally { await env.cleanup(); mock.host.state.profile = savedProfile }
+})
+
+test('delete chat: a refused delete (live session) notifies and resets the row', { timeout: 10000 }, async () => {
+  const env = await mountProjPane(env => {
+    env.requestReply = method => { if (method === 'session.delete') throw new Error('cannot delete an active session') }
+  })
+  try {
+    const row = () => env.el.querySelector('[data-session="s_html"]')
+    await env.act(async () => { row().dispatchEvent(new env.dom.window.MouseEvent('mouseover', { bubbles: true })) })
+    const n = mock.calls.notify.length
+    await env.click(row().querySelector('button[data-sb-delete-chat]'))
+    await env.click(row().querySelector('button[data-sb-delete-chat]'))
+    await env.tick()
+    const note = mock.calls.notify.slice(n).find(x => x.message === sb.MESSAGES.tr.projDeleteFailed)
+    assert.ok(note && note.detail.includes('active session'), 'notified with the reason')
+    assert.notEqual(row().querySelector('button[data-sb-delete-chat]')?.textContent, sb.MESSAGES.tr.projDeleteYes, 'confirm reset')
   } finally { await env.cleanup() }
 })
