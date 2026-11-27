@@ -1757,15 +1757,14 @@ test('compact token and time formats', () => {
   assert.equal(sb.relTime(NOW_SEC - 2 * 86400, NOW_MS, 'tr'), '2 g')
 })
 
-test('project chats pane (tr): header, project picker without archived, rows with tokens + time, focused row marked', () => {
+test('project tab (tr): header names the project, rows with tokens + time, focused row marked', () => {
   plugin.register(fakeCtx())
   mock.queryClient.setQueryData(SETTINGS_KEY, SETTINGS_TR)
   mock.queryClient.setQueryData(PROJ_LIST_KEY, PROJ_LIST)
   mock.queryClient.setQueryData(projSessionsKey('p_haber'), HABER)
-  const html = projPane({ sessionId: 's_board' })
-  assert.ok(html.includes('Proje sohbetleri'), 'header')
-  assert.ok(html.includes('>haber akış<') && html.includes('>personal site<'), 'projects in picker')
-  assert.ok(!html.includes('>eski<'), 'archived project hidden')
+  const html = projPane({ sessionId: 's_board', projectId: 'p_haber' })
+  assert.ok(html.includes('haber akış'), 'project name in the header')
+  assert.ok(!html.includes('data-sb-project-picker'), 'no picker in a project tab')
   for (const title of ['Session Board işi', 'Google Play API anahtarı', 'Google Play uyumluluk', 'HTML ile mobil prototip']) assert.ok(html.includes(title), title)
   assert.ok(!html.includes('eski uç'), 'stale lineage tip collapsed')
   assert.ok(html.includes('2.8k · şimdi'), 'tokens + time')
@@ -1775,23 +1774,74 @@ test('project chats pane (tr): header, project picker without archived, rows wit
   assert.ok(html.includes('└─'), 'branch stem')
 })
 
-test('project chats pane: no projects → Home is listed and shown; failed refetch keeps rows with a muted error', async () => {
+test('base pane is always Home (even while the sidebar is in a project); picker = placeholder + live projects', () => {
   plugin.register(fakeCtx())
   mock.queryClient.setQueryData(SETTINGS_KEY, SETTINGS_TR)
-  mock.queryClient.setQueryData(PROJ_LIST_KEY, { active_id: null, projects: [] })
+  mock.queryClient.setQueryData(PROJ_LIST_KEY, PROJ_LIST)
   mock.queryClient.setQueryData(projSessionsKey(sb.HOME_ID), HOME)
-  const home = projPane({ sessionId: null })
-  assert.ok(home.includes(`⌂ ${sb.MESSAGES.tr.projHome}`), 'Home option')
-  assert.ok(home.includes('AirPods karşılaştırma'), 'Home rows shown while no project is active')
+  mock.queryClient.setQueryData(projSessionsKey('p_haber'), HABER)
+  const html = projPane({ sessionId: null })
+  assert.ok(html.includes('AirPods karşılaştırma'), 'Home rows')
+  assert.ok(!html.includes('Google Play'), 'not the sidebar project')
+  assert.ok(html.includes(`⌂ ${sb.MESSAGES.tr.projHome}`), 'Home named in the header')
+  assert.ok(html.includes(sb.MESSAGES.tr.projOpen), 'placeholder option')
+  assert.ok(html.includes('>haber akış<') && html.includes('>personal site<'), 'projects in picker')
+  assert.ok(!html.includes('>eski<'), 'archived project hidden')
+})
+
+test('project tab: failed refetch keeps rows with a muted error; a gone project says so', async () => {
+  plugin.register(fakeCtx())
+  mock.queryClient.setQueryData(SETTINGS_KEY, SETTINGS_TR)
   mock.queryClient.setQueryData(PROJ_LIST_KEY, PROJ_LIST)
   mock.queryClient.setQueryData(projSessionsKey('p_haber'), HABER)
   await mock.queryClient.fetchQuery({ queryKey: projSessionsKey('p_haber'), queryFn: () => { throw new Error('gateway down') }, staleTime: 0 }).catch(() => {})
-  const html = projPane({ sessionId: null })
+  const html = projPane({ sessionId: null, projectId: 'p_haber' })
   assert.ok(html.includes('Google Play API anahtarı'), 'rows kept')
   assert.ok(html.includes('gateway down'), 'muted error')
+  const gone = projPane({ sessionId: null, projectId: 'p_old' })
+  assert.ok(gone.includes(sb.MESSAGES.tr.projGone), 'archived/deleted project')
 })
 
-test('clicks (jsdom): picker switches project, sidebar project change overrides it, row click opens the session', { timeout: 10000 }, async () => {
+// ── project tabs (host tab strip) ──────────────────────────────────────────────────────────────
+const tabOf = (ctx, pid) => ctx.reg.find(c => c.area === 'panes' && c.id === `project-tab-${pid}`)
+
+test('openProjectTab: registers one host tab per project beside the base pane, re-fronts on repeat, never for Home', () => {
+  const ctx = fakeCtx()
+  plugin.register(ctx)
+  mock.calls.revealPane.length = 0; mock.calls.undismissPane.length = 0
+  const id = sb.openProjectTab('p_site', 'personal site')
+  assert.equal(id, 'session-board:project-tab-p_site')
+  const tab = tabOf(ctx, 'p_site')
+  assert.ok(tab, 'registered')
+  assert.equal(tab.data.placement, 'right')
+  assert.equal(tab.data.collapsible, true)
+  assert.deepEqual(tab.data.dock, { pane: 'session-board:project-chats', pos: 'center' })
+  assert.equal(tab.title, 'personal site')
+  assert.equal(tab.data.tabTitleText(), 'personal site')
+  assert.equal(typeof tab.render, 'function')
+  assert.deepEqual(mock.calls.revealPane, [id])
+  sb.openProjectTab('p_site', 'personal site')
+  assert.equal(ctx.reg.filter(c => c.id === 'project-tab-p_site').length, 1, 'no duplicate')
+  assert.deepEqual(mock.calls.undismissPane, [id, id], 'closed tab comes back')
+  assert.deepEqual(mock.calls.revealPane, [id, id], 'fronted again')
+  assert.equal(sb.openProjectTab(sb.HOME_ID, 'Ev'), null, 'Home is the base pane, not a tab')
+  // Odd ids stay valid pane ids.
+  assert.equal(sb.openProjectTab('p/x y', 'x'), 'session-board:project-tab-p_x_y')
+})
+
+test('project tabs are not restored: a fresh register (app restart / reload) starts with only Home', () => {
+  const first = fakeCtx()
+  plugin.register(first)
+  sb.openProjectTab('p_site', 'personal site')
+  assert.ok(tabOf(first, 'p_site'))
+  const second = fakeCtx()
+  plugin.register(second)
+  assert.equal(second.reg.filter(c => c.area === 'panes' && String(c.id).startsWith('project-tab-')).length, 0, 'nothing re-registered')
+  sb.openProjectTab('p_site', 'personal site')
+  assert.ok(tabOf(second, 'p_site'), 'opens again on the live context')
+})
+
+test('clicks (jsdom): picker opens a project tab and resets; base stays Home when the sidebar changes; tab rows open sessions', { timeout: 10000 }, async () => {
   const { JSDOM } = await import('jsdom')
   const dom = new JSDOM('<!doctype html><div id="root"></div>')
   const saved = { window: globalThis.window, document: globalThis.document }
@@ -1800,74 +1850,52 @@ test('clicks (jsdom): picker switches project, sidebar project change overrides 
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
   const { act } = await import('react')
   const { createRoot } = await import('react-dom/client')
-  plugin.register(fakeCtx())
+  const ctx = fakeCtx()
+  plugin.register(ctx)
   mock.queryClient.setQueryData(SETTINGS_KEY, SETTINGS_TR)
   mock.queryClient.setQueryData(PROJ_LIST_KEY, PROJ_LIST)
-  mock.queryClient.setQueryData(projSessionsKey('p_haber'), HABER)
-  // React Query notifies observers on a timer, after act's microtasks.
+  mock.queryClient.setQueryData(projSessionsKey(sb.HOME_ID), HOME)
   const tick = () => new Promise(r => setTimeout(r, 20))
   const SITE = { project: { id: 'p_site', repos: [{ groups: [{ sessions: [sess('s_site', { title: 'Site metni' })] }] }] } }
   mock.queryClient.setQueryData(projSessionsKey('p_site'), SITE)
   mock.calls.openSession.length = 0
-  // Refetches (on mount / interval) answer with the same fixtures the cache holds.
   let active = 'p_haber'
   const savedRequest = mock.host.request
-  const SPOR = { project: { id: 'p_spor', repos: [{ groups: [{ sessions: [sess('s_spor', { title: 'Spor kütüphanesi' })] }] }] } }
-  const LIST3 = { ...PROJ_LIST, projects: [...PROJ_LIST.projects, { id: 'p_spor', name: 'spor lib', archived: false }] }
-  mock.queryClient.setQueryData(PROJ_LIST_KEY, LIST3)
-  mock.queryClient.setQueryData(projSessionsKey('p_spor'), SPOR)
-  mock.host.request = async (method, params) => method === 'projects.list' ? { ...LIST3, active_id: active }
-    : params?.project_id === 'p_site' ? SITE : params?.project_id === 'p_spor' ? SPOR : HABER
+  mock.host.request = async (method, params) => method === 'projects.list' ? { ...PROJ_LIST, active_id: active }
+    : params?.project_id === 'p_site' ? SITE : params?.project_id === sb.HOME_ID ? HOME : HABER
   const el = dom.window.document.getElementById('root')
   const root = createRoot(el)
+  const tabEl = dom.window.document.createElement('div')
+  dom.window.document.body.appendChild(tabEl)
+  const tabRoot = createRoot(tabEl)
   try {
     await act(async () => { root.render(jsx(sb.ProjectChatsPane, { sessionId: null, now: NOW_MS })) })
-    assert.ok(el.textContent.includes('Google Play API anahtarı'), 'active project first')
+    assert.ok(el.textContent.includes('AirPods karşılaştırma'), 'base = Home')
     const select = el.querySelector('select[data-sb-project-picker]')
     select.value = 'p_site'
     await act(async () => { select.dispatchEvent(new dom.window.Event('change', { bubbles: true })) })
-    assert.ok(el.textContent.includes('Site metni') && !el.textContent.includes('Google Play'), 'picker switched')
-    // A refetch with the same active project keeps the manual pick.
-    await act(async () => { mock.queryClient.setQueryData(PROJ_LIST_KEY, { ...LIST3, active_id: 'p_haber' }); await tick() })
-    assert.ok(el.textContent.includes('Site metni'), 'pick held')
-    // Sidebar enters another project → the pane follows it.
-    active = 'p_spor'
-    await act(async () => { mock.queryClient.setQueryData(PROJ_LIST_KEY, { ...LIST3, active_id: 'p_spor' }); await tick() })
-    assert.ok(el.textContent.includes('Spor kütüphanesi') && !el.textContent.includes('Site metni'), 'followed sidebar project')
-    assert.equal(el.querySelector('select[data-sb-project-picker]').value, 'p_spor', 'picker shows it')
-    const back = el.querySelector('select[data-sb-project-picker]')
-    back.value = 'p_haber'
-    await act(async () => { back.dispatchEvent(new dom.window.Event('change', { bubbles: true })); await tick() })
-    const row = [...el.querySelectorAll('[data-session]')].find(r => r.textContent.includes('Google Play uyumluluk'))
+    const tab = tabOf(ctx, 'p_site')
+    assert.ok(tab, 'tab registered from the picker')
+    assert.equal(tab.title, 'personal site')
+    assert.equal(el.querySelector('select[data-sb-project-picker]').value, '', 'picker back to the placeholder')
+    assert.ok(el.textContent.includes('AirPods karşılaştırma'), 'base still Home')
+    // Sidebar enters another project → no tab, base unchanged.
+    active = 'p_haber'
+    await act(async () => { mock.queryClient.setQueryData(PROJ_LIST_KEY, { ...PROJ_LIST, active_id: 'p_site' }); await tick() })
+    assert.equal(ctx.reg.filter(c => String(c.id).startsWith('project-tab-')).length, 1, 'sidebar change opens nothing')
+    assert.ok(el.textContent.includes('AirPods karşılaştırma'), 'base still Home after the sidebar change')
+    // The tab renders that project's chats.
+    await act(async () => { tabRoot.render(tab.render()) ; await tick() })
+    assert.ok(tabEl.textContent.includes('Site metni'), 'tab shows the project rows')
+    const row = [...tabEl.querySelectorAll('[data-session]')].find(r => r.textContent.includes('Site metni'))
     await act(async () => { row.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })) })
-    assert.deepEqual(mock.calls.openSession, ['s_play_b1'])
+    assert.deepEqual(mock.calls.openSession, ['s_site'])
   } finally {
     mock.host.request = savedRequest
-    await act(async () => root.unmount())
+    await act(async () => { root.unmount(); tabRoot.unmount() })
     globalThis.window = saved.window
     globalThis.document = saved.document
   }
-})
-
-// ── project chats: review fixes ────────────────────────────────────────────────────────────────
-test('pickProjectId: a manual pick holds only while the active project is the one it was made under', () => {
-  const ids = new Set(['p_a', 'p_b', 'p_c'])
-  assert.equal(sb.pickProjectId(null, 'p_a', ids), 'p_a', 'follows active')
-  assert.equal(sb.pickProjectId({ id: 'p_b', activeAtPick: 'p_a' }, 'p_a', ids), 'p_b', 'pick holds')
-  // Active changed while the pane was unmounted / the app was closed → stale pick loses.
-  assert.equal(sb.pickProjectId({ id: 'p_b', activeAtPick: 'p_a' }, 'p_c', ids), 'p_c', 'follows new active after remount')
-  assert.equal(sb.pickProjectId({ id: 'p_gone', activeAtPick: 'p_a' }, 'p_a', ids), 'p_a', 'deleted pick ignored')
-  // Active is not an explicit project (discovered repo / none): keep the last pick, else the first project.
-  assert.equal(sb.pickProjectId({ id: 'p_b', activeAtPick: 'p_a' }, null, ids), 'p_b')
-  assert.equal(sb.pickProjectId(null, null, ids), 'p_a')
-  assert.equal(sb.pickProjectId(null, 'p_x', new Set()), null)
-  assert.equal(sb.pickProjectId(null, undefined, ids), null, 'nothing while loading')
-  // With Home listed: no active project = the sidebar is at Home; a pick made at Home still holds there.
-  const withHome = new Set([sb.HOME_ID, 'p_a', 'p_b'])
-  assert.equal(sb.pickProjectId(null, null, withHome), sb.HOME_ID, 'null active → Home')
-  assert.equal(sb.pickProjectId({ id: 'p_b', activeAtPick: 'p_a' }, null, withHome), sb.HOME_ID, 'leaving a project for Home wins')
-  assert.equal(sb.pickProjectId({ id: 'p_b', activeAtPick: null }, null, withHome), 'p_b', 'pick made at Home holds')
-  assert.equal(sb.pickProjectId(null, 'p_a', withHome), 'p_a')
 })
 
 test('project RPCs carry the active profile; the session rows are event-driven, not polled fast', async () => {
@@ -1889,7 +1917,7 @@ test('project RPCs carry the active profile; the session rows are event-driven, 
     const { createRoot } = await import('react-dom/client')
     const root = createRoot(dom.window.document.getElementById('root'))
     try {
-      await act(async () => { root.render(jsx(sb.ProjectChatsPane, { sessionId: null, now: NOW_MS })) })
+      await act(async () => { root.render(jsx(sb.ProjectChatsPane, { sessionId: null, now: NOW_MS, projectId: 'p_haber' })) })
       await act(async () => { await new Promise(r => setTimeout(r, 30)) })
       assert.deepEqual(seen.find(([m]) => m === 'projects.list'), ['projects.list', { profile: 'work' }])
       assert.deepEqual(seen.find(([m]) => m === 'projects.project_sessions'), ['projects.project_sessions', { project_id: 'p_haber', profile: 'work' }])
@@ -1936,7 +1964,7 @@ test('row keyboard: Enter / Space on the row opens; Enter on the inner badge but
   const el = dom.window.document.getElementById('root')
   const root = createRoot(el)
   try {
-    await act(async () => { root.render(jsx(sb.ProjectChatsPane, { sessionId: 's_board', now: NOW_MS })) })
+    await act(async () => { root.render(jsx(sb.ProjectChatsPane, { sessionId: 's_board', now: NOW_MS, projectId: 'p_haber' })) })
     const row = el.querySelector('[data-session="s_html"]')
     const key = (target, k) => target.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: k, bubbles: true }))
     await act(async () => { key(row, 'Enter') })
@@ -1954,7 +1982,7 @@ test('row keyboard: Enter / Space on the row opens; Enter on the inner badge but
 })
 
 // ── project chats: new chat + new project ──────────────────────────────────────────────────────
-async function mountProjPane(setup = () => {}) {
+async function mountProjPane(setup = () => {}, props = { projectId: 'p_haber' }) {
   const { JSDOM } = await import('jsdom')
   const dom = new JSDOM('<!doctype html><div id="root"></div>')
   const saved = { window: globalThis.window, document: globalThis.document }
@@ -1976,16 +2004,19 @@ async function mountProjPane(setup = () => {}) {
   mock.host.request = async (method, params) => {
     env.requests.push([method, params])
     if (env.requestReply) { const r = await env.requestReply(method, params); if (r !== undefined) return r }
-    return method === 'projects.list' ? env.list : HABER
+    if (method === 'projects.list') return env.list
+    return params?.project_id === sb.HOME_ID ? HOME : HABER
   }
   setup(env)
   plugin.register(ctx)
   mock.queryClient.setQueryData(SETTINGS_KEY, SETTINGS_TR)
   mock.queryClient.setQueryData(PROJ_LIST_KEY, env.list)
   mock.queryClient.setQueryData(projSessionsKey('p_haber'), HABER)
+  mock.queryClient.setQueryData(projSessionsKey(sb.HOME_ID), HOME)
   const el = dom.window.document.getElementById('root')
   const root = createRoot(el)
-  await act(async () => { root.render(jsx(sb.ProjectChatsPane, { sessionId: null, now: NOW_MS })) })
+  env.render = async p => act(async () => { root.render(jsx(sb.ProjectChatsPane, { sessionId: null, now: NOW_MS, ...p })) })
+  await env.render(props)
   env.el = el
   env.tick = () => act(async () => { await new Promise(r => setTimeout(r, 30)) })
   env.input = async (node, value) => {
@@ -2002,7 +2033,7 @@ async function mountProjPane(setup = () => {}) {
   return env
 }
 
-test('new chat button: runs session.new while the pane shows the sidebar project; disabled for another project', { timeout: 10000 }, async () => {
+test('new chat button: runs session.new in the tab of the sidebar project; disabled in another project tab', { timeout: 10000 }, async () => {
   const env = await mountProjPane()
   try {
     const btn = () => env.el.querySelector('button[data-sb-new-chat]')
@@ -2010,9 +2041,8 @@ test('new chat button: runs session.new while the pane shows the sidebar project
     assert.equal(btn().disabled, false)
     await env.click(btn())
     assert.deepEqual(env.ctx.actions, ['session.new'])
-    const select = env.el.querySelector('select[data-sb-project-picker]')
-    select.value = 'p_site'
-    await env.act(async () => { select.dispatchEvent(new env.dom.window.Event('change', { bubbles: true })) })
+    mock.queryClient.setQueryData(projSessionsKey('p_site'), { project: { id: 'p_site', repos: [] } })
+    await env.render({ projectId: 'p_site' })
     assert.equal(btn().disabled, true, 'disabled on another project')
     assert.ok(btn().getAttribute('title').includes('sol çubuk'), 'explains why')
     await env.click(btn())
@@ -2020,7 +2050,7 @@ test('new chat button: runs session.new while the pane shows the sidebar project
   } finally { await env.cleanup() }
 })
 
-test('new project form: path follows the name until edited; creates the folder, the project, then shows it', { timeout: 10000 }, async () => {
+test('new project form: path follows the name until edited; creates the folder, the project, then opens its tab', { timeout: 10000 }, async () => {
   const env = await mountProjPane(env => {
     env.restReply = (path, opts) => (path === '/project-folder' ? { path: '/Users/efe/Projeler/yeni haber', created: true } : {})
     env.requestReply = (method, params) => {
@@ -2030,7 +2060,7 @@ test('new project form: path follows the name until edited; creates the folder, 
       }
       if (method === 'projects.project_sessions' && params.project_id === 'p_new') return { project: { id: 'p_new', repos: [] } }
     }
-  })
+  }, {})
   try {
     await env.click(env.el.querySelector('button[data-sb-new-project]'))
     const name = env.el.querySelector('input[data-sb-project-name]')
@@ -2049,8 +2079,10 @@ test('new project form: path follows the name until edited; creates the folder, 
     const create = env.requests.find(([m]) => m === 'projects.create')
     assert.deepEqual(create[1], { name: 'yeni haber', folders: ['/Users/efe/Projeler/yeni haber'], primary_path: '/Users/efe/Projeler/yeni haber' })
     assert.equal(env.el.querySelector('input[data-sb-project-name]'), null, 'form closed')
-    assert.equal(env.el.querySelector('select[data-sb-project-picker]').value, 'p_new', 'pane switched to the new project')
-    assert.equal(env.el.querySelector('button[data-sb-new-chat]').disabled, true, 'new chat waits for the sidebar')
+    const tab = tabOf(env.ctx, 'p_new')
+    assert.ok(tab, 'new project opened in its own tab')
+    assert.equal(tab.title, 'yeni haber')
+    assert.ok(env.el.textContent.includes('AirPods karşılaştırma'), 'base stays Home')
   } finally { await env.cleanup() }
 })
 
@@ -2058,7 +2090,7 @@ test('new project form: empty name blocks submit; a backend error stays in the f
   const env = await mountProjPane(env => {
     env.restReply = () => ({ path: '/Users/efe/Projeler/haber', created: false })
     env.requestReply = method => { if (method === 'projects.create') throw new Error("folder already belongs to project 'haber-akis'") }
-  })
+  }, {})
   try {
     await env.click(env.el.querySelector('button[data-sb-new-project]'))
     assert.equal(env.el.querySelector('button[data-sb-project-create]').disabled, true, 'empty name')
@@ -2072,21 +2104,21 @@ test('new project form: empty name blocks submit; a backend error stays in the f
   } finally { await env.cleanup() }
 })
 
-test('Home: picker lists Home first; new chat runs only while the sidebar is at Home (no active project)', { timeout: 10000 }, async () => {
-  const env = await mountProjPane(env => {
-    env.list = { ...PROJ_LIST, active_id: null }
-    env.requestReply = (method, params) => (method === 'projects.project_sessions' && params.project_id === sb.HOME_ID ? HOME : undefined)
-  })
+test('Home base: new chat runs only while the sidebar is at Home (no active project)', { timeout: 10000 }, async () => {
+  const env = await mountProjPane(env => { env.list = { ...PROJ_LIST, active_id: null } }, {})
   try {
     await env.tick()
     const select = env.el.querySelector('select[data-sb-project-picker]')
-    assert.equal(select.options[0].value, sb.HOME_ID, 'Home first')
-    assert.equal(select.value, sb.HOME_ID, 'follows the sidebar at Home')
+    assert.equal(select.options[0].value, '', 'placeholder first')
+    assert.ok(![...select.options].some(o => o.value === sb.HOME_ID), 'Home is the base, not a picker entry')
     assert.ok(env.el.textContent.includes('AirPods karşılaştırma'))
-    const btn = env.el.querySelector('button[data-sb-new-chat]')
-    assert.equal(btn.disabled, false)
-    await env.click(btn)
+    const btn = () => env.el.querySelector('button[data-sb-new-chat]')
+    assert.equal(btn().disabled, false)
+    await env.click(btn())
     assert.deepEqual(env.ctx.actions, ['session.new'])
+    env.list = { ...PROJ_LIST, active_id: 'p_haber' }
+    await env.act(async () => { mock.queryClient.setQueryData(PROJ_LIST_KEY, env.list); await new Promise(r => setTimeout(r, 30)) })
+    assert.equal(btn().disabled, true, 'sidebar in a project → Home new chat blocked')
   } finally { await env.cleanup() }
 })
 

@@ -1,0 +1,28 @@
+# Project tabs — design (2026-11-28)
+
+User request: in the Project chats pane, every project switch opens that project in a new tab; Home stays the base.
+
+## User decisions (clarify, 2026-11-28)
+- Tabs live in the **host's own tab strip** (pane-shell), stacked beside the Project chats tab — not an in-pane strip.
+- A tab opens **only from the pane's picker** (not when the sidebar enters another project).
+- After an app restart **only Home** is back (tabs are not persisted).
+
+## Behaviour
+- Base pane `session-board:project-chats` always shows **Home** (`__no_project__`). It no longer follows the sidebar.
+  New chat there runs only while the sidebar is at Home (`active_id === null`), as before.
+- Header picker = "Open project…" placeholder + live (non-archived) projects. Choosing one calls `openProjectTab(id, name)`
+  and resets to the placeholder.
+- `openProjectTab`: first time → runtime `CTX.register({ id: 'project-tab-<id>', area: panes, data: { placement: 'right',
+  collapsible: true, dock: { pane: 'session-board:project-chats', pos: 'center' }, tabTitle, tabTitleText }, render })`;
+  every time → `host.undismissPane(paneId)` + `host.revealPane(paneId)` (re-front; re-open after ✕).
+  Registry change triggers host adoption, so the tab lands in the base pane's zone.
+- Tab ✕: the host dismisses one pane of a multi-pane plugin (registration stays); re-picking undismisses it.
+- Restart: the module-level map is empty and nothing re-registers → only Home. Stale ids in the persisted tree are
+  unregistered and not painted (`shownPanesInGroup`).
+- Project tab content = same list for that project; header shows the project name (renames follow `projects.list`),
+  New chat enabled only while that project is the sidebar's active one. Project gone/archived → note.
+- New project (form) → opens its tab.
+
+## Not verified live
+Runtime `ctx.register` after `register()` and dock on a plugin pane id are read from host source
+(`contrib/plugin.ts`, `tree/store.ts adoptContributedPanes`), not tried in the running desktop.

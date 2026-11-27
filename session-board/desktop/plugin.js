@@ -286,7 +286,9 @@ export const MESSAGES = {
     projHeader: 'Proje sohbetleri',
     projEmpty: 'Bu projede sohbet yok.',
     projPick: 'Proje seç',
-    projFollowHint: 'Sol çubukta başka projeye girince liste de ona geçer.',
+    projFollowHint: 'Bu sekme hep Ev sohbetlerini gösterir; seçtiğin proje kendi sekmesinde açılır.',
+    projOpen: 'Proje aç…',
+    projGone: 'Bu proje artık yok ya da arşivlendi.',
     projUntitled: 'Adsız sohbet',
     projNewChat: 'Yeni sohbet',
     projNewChatHint: 'Bu projede yeni sohbet aç',
@@ -472,7 +474,9 @@ export const MESSAGES = {
     projHeader: 'Project chats',
     projEmpty: 'No chats in this project.',
     projPick: 'Pick a project',
-    projFollowHint: 'Entering another project in the sidebar switches this list too.',
+    projFollowHint: 'This tab always shows Home; a project you pick opens in its own tab.',
+    projOpen: 'Open project…',
+    projGone: 'This project no longer exists or was archived.',
     projUntitled: 'Untitled chat',
     projNewChat: 'New chat',
     projNewChatHint: 'Start a new chat in this project',
@@ -2052,8 +2056,8 @@ export function ProcessesPane({ sessionId, initialFilter = 'all' } = {}) {
 // ── project chats pane (right panel, under Files) ──────────────────────────────────────────────
 // Only the chats of one project, so the core sidebar can be hidden. Data comes from the host's own project
 // RPCs (projects.list → active project, projects.project_sessions → that project's rows), the same source the
-// sidebar uses. The pane follows the sidebar's active project; the header picker overrides it until the
-// sidebar enters another project. Separate query prefix: card.changed invalidations must not refetch it.
+// sidebar uses. The base pane always shows Home; picking a project in its header opens that project in its own
+// host tab beside it (openProjectTab). Separate query prefix: card.changed invalidations must not refetch it.
 const PQK = ['session-board-projects']
 // projects.list is cheap (project rows + active pointer) and the only way to see the sidebar enter another
 // project, so it polls. projects.project_sessions rebuilds the whole tree server-side: it refetches on
@@ -2175,17 +2179,43 @@ function useProjectSessions(pid, profile) {
   })
 }
 
-// Which project the pane shows. `pick` = { id, activeAtPick } from the header picker: it holds only while the
-// sidebar's active project is still the one it was made under, so a change of the active project wins even
-// when it happened while the pane was unmounted or the app was closed. `activeId` undefined = still loading.
-export function pickProjectId(pick, activeId, ids) {
-  if (activeId === undefined) return null
-  if (pick && ids.has(pick.id) && pick.activeAtPick === activeId) return pick.id
-  if (activeId && ids.has(activeId)) return activeId
-  // No active project = the sidebar is at Home.
-  if (activeId === null && ids.has(HOME_ID)) return HOME_ID
-  if (pick && ids.has(pick.id)) return pick.id
-  return ids.values().next().value ?? null
+// ── project tabs: one host tab per picked project, stacked beside the base (Home) pane ─────────────────
+// Registered at runtime on the live plugin context, so they live only as long as it does: an app restart /
+// plugin reload starts with Home alone (user decision). The host's ✕ on one pane of a multi-pane plugin only
+// dismisses it (registration stays), so a repeat pick undismisses + reveals the same pane.
+const PROJECT_TAB_PREFIX = 'project-tab-'
+const BASE_PANE_ID = `${PLUGIN_ID}:project-chats`
+const projectTabs = new Map() // project id → { paneId, dispose }
+
+const projectTabLocalId = pid => PROJECT_TAB_PREFIX + String(pid).replace(/[^A-Za-z0-9_-]/g, '_')
+
+export function openProjectTab(pid, name) {
+  if (!pid || pid === HOME_ID || !CTX) return null
+  const localId = projectTabLocalId(pid)
+  const paneId = `${PLUGIN_ID}:${localId}`
+  if (!projectTabs.has(pid)) {
+    const label = name || String(pid)
+    const dispose = CTX.register({
+      id: localId, area: sdk.PANES_AREA || 'panes', title: label,
+      data: {
+        placement: 'right', collapsible: true, dock: { pane: BASE_PANE_ID, pos: 'center' },
+        tabTitle: () => jsx(ProjectTabTitle, { projectId: pid, fallback: label }),
+        tabTitleText: () => label
+      },
+      render: () => jsx(ProjectChatsPane, { projectId: pid })
+    })
+    projectTabs.set(pid, { paneId, dispose })
+  }
+  try { host.undismissPane?.(paneId) } catch { /* older host */ }
+  try { host.revealPane?.(paneId) } catch { /* older host */ }
+  return paneId
+}
+
+// Follows renames through the (polled) project list.
+function ProjectTabTitle({ projectId, fallback }) {
+  const list = useProjectList(useProfile())
+  const p = (list.data?.projects || []).find(x => x?.id === projectId)
+  return p?.name || p?.label || fallback
 }
 
 function ProjectChatsTabTitle() {
@@ -2287,7 +2317,7 @@ function NewProjectForm({ lang, profile, onDone, onCancel }) {
     try {
       const folder = await CTX.rest('/project-folder', { method: 'POST', body: { path: shownPath.trim() } })
       const res = await host.request('projects.create', withProfile({ name: name.trim(), folders: [folder.path], primary_path: folder.path }, profile))
-      onDone(res?.project?.id || null)
+      onDone(res?.project?.id || null, res?.project?.name || name.trim())
     } catch (e) {
       setError(extractError(e, lang))
       setBusy(false)
@@ -2310,29 +2340,31 @@ function NewProjectForm({ lang, profile, onDone, onCancel }) {
       t(lang, busy ? 'projCreating' : 'projCreate'))))
 }
 
-// `sessionId` overrides the focused session and `now` the clock (tests / preview).
-export function ProjectChatsPane({ sessionId, now } = {}) {
+// `projectId` = a project tab; without it the base pane, which always shows Home. `sessionId` overrides the
+// focused session and `now` the clock (tests / preview).
+export function ProjectChatsPane({ sessionId, now, projectId } = {}) {
   const focused = useFocusedSessionId()
   const sid = sessionId === undefined ? focused : sessionId
   const settings = useSettingsQuery()
   const lang = useLang(settings.data?.settings, settings.data?.system_language)
   const profile = useProfile()
   const list = useProjectList(profile)
-  const realProjects = (list.data?.projects || []).filter(p => p && !p.archived && p.id !== HOME_ID)
-  const projects = list.data ? [{ id: HOME_ID, name: t(lang, 'projHome'), home: true }, ...realProjects] : []
+  const projects = (list.data?.projects || []).filter(p => p && !p.archived && p.id !== HOME_ID)
   const activeId = list.data ? (list.data.active_id ?? null) : undefined
-  const [pick, setPick] = usePersisted('project-chats.pick', null)
-  const pid = pickProjectId(pick, activeId, new Set(projects.map(p => p.id)))
-  const rowsQ = useProjectSessions(pid, profile)
+  const isBase = !projectId
+  const pid = isBase ? HOME_ID : projectId
+  const project = isBase ? null : projects.find(p => p.id === pid) || null
+  const gone = !isBase && !!list.data && !project
+  const rowsQ = useProjectSessions(gone ? null : pid, profile)
   const rows = useMemo(() => flattenProjectSessions(rowsQ.data?.project), [rowsQ.data])
   const [creating, setCreating] = useState(false)
   // session.new opens in the sidebar's project; the durable active id is the last project entered there.
   // Home = no active project (activeId null).
-  const canNewChat = !!pid && (pid === HOME_ID ? activeId === null : pid === activeId) && typeof CTX?.runAction === 'function'
+  const canNewChat = !gone && activeId !== undefined && (isBase ? activeId === null : pid === activeId) && typeof CTX?.runAction === 'function'
   const newChat = () => { if (canNewChat) CTX.runAction('session.new') }
-  const created = id => {
+  const created = (id, name) => {
     setCreating(false)
-    if (id) setPick({ id, activeAtPick: activeId ?? null })
+    if (id) openProjectTab(id, name)
     sdk.queryClient?.invalidateQueries?.({ queryKey: PQK })
   }
   // Re-render every 30 s so relative times advance on identical refetches.
@@ -2343,28 +2375,34 @@ export function ProjectChatsPane({ sessionId, now } = {}) {
   }, [])
   const clock = now ?? Date.now()
   const note = (text, extra = {}) => h('div', { style: { padding: '8px 12px', fontSize: 12.5, ...projMuted, ...extra } }, text)
-  const picker = projects.length ? h('select', {
-    'data-sb-project-picker': '', value: pid || '', title: t(lang, 'projPick'), 'aria-label': t(lang, 'projPick'),
-    onChange: e => setPick(e.target.value ? { id: e.target.value, activeAtPick: activeId ?? null } : null),
+  const nameOf = p => p.name || p.label || p.slug || p.id
+  const picker = isBase && list.data ? h('select', {
+    'data-sb-project-picker': '', value: '', title: t(lang, 'projPick'), 'aria-label': t(lang, 'projPick'),
+    onChange: e => {
+      const p = projects.find(x => x.id === e.target.value)
+      if (p) openProjectTab(p.id, nameOf(p))
+    },
     style: {
       fontSize: 12, padding: '1px 4px', borderRadius: 6, maxWidth: 180, cursor: 'pointer',
       border: '1px solid var(--ui-border, color-mix(in srgb, var(--ui-text-primary) 14%, transparent))',
       background: 'transparent', color: 'var(--ui-text-primary)'
     }
-  }, ...projects.map(p => h('option', { key: p.id, value: p.id, title: p.home ? t(lang, 'projHomeHint') : undefined }, `${p.home ? '⌂ ' : ''}${p.name || p.label || p.slug || p.id}`))) : null
+  }, h('option', { key: '', value: '' }, t(lang, 'projOpen')), ...projects.map(p => h('option', { key: p.id, value: p.id }, nameOf(p)))) : null
+  const titleText = isBase ? `⌂ ${t(lang, 'projHome')}` : (project ? nameOf(project) : String(pid))
   const header = h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, padding: '10px 12px 6px', fontSize: 12, flexWrap: 'wrap', ...projMuted } },
-    h('span', { title: t(lang, 'projFollowHint'), style: { fontWeight: 600, fontSize: 12.5, color: 'var(--ui-text-primary)' } }, t(lang, 'projHeader')), picker,
+    h('span', { title: isBase ? `${t(lang, 'projHomeHint')}. ${t(lang, 'projFollowHint')}` : undefined, style: { fontWeight: 600, fontSize: 12.5, color: 'var(--ui-text-primary)' } }, titleText), picker,
     h('span', { style: { marginLeft: 'auto', display: 'flex', gap: 4 } },
-      projects.length ? h('button', {
+      list.data && !gone ? h('button', {
         type: 'button', 'data-sb-new-chat': '', disabled: !canNewChat, onClick: newChat,
         title: canNewChat ? t(lang, 'projNewChatHint') : t(lang, 'projNewChatBlocked'),
         style: { ...projBtn, opacity: canNewChat ? 1 : 0.45, cursor: canNewChat ? 'pointer' : 'not-allowed' }
       }, `+ ${t(lang, 'projNewChat')}`) : null,
-      h('button', { type: 'button', 'data-sb-new-project': '', onClick: () => setCreating(v => !v), style: projBtn, 'aria-expanded': creating ? 'true' : 'false' }, `+ ${t(lang, 'projNewProject')}`)))
+      isBase ? h('button', { type: 'button', 'data-sb-new-project': '', onClick: () => setCreating(v => !v), style: projBtn, 'aria-expanded': creating ? 'true' : 'false' }, `+ ${t(lang, 'projNewProject')}`) : null))
   const form = creating ? h(NewProjectForm, { lang, profile, onDone: created, onCancel: () => setCreating(false) }) : null
   let body
   if (list.isError && !list.data) body = note(extractError(list.error, lang))
   else if (!list.data) body = note(t(lang, 'loading'))
+  else if (gone) body = note(t(lang, 'projGone'))
   else if (rowsQ.isError && !rowsQ.data) body = note(extractError(rowsQ.error, lang))
   else if (!rowsQ.data) body = note(t(lang, 'loading'))
   else {
@@ -2382,6 +2420,8 @@ export default {
   name: 'Session Board',
   register(ctx) {
     CTX = ctx
+    // Project tabs belong to the previous context (restart / reload): start with Home alone.
+    projectTabs.clear()
     // Palette label: app locale first; refined once the backend reports the setting + system language, and
     // re-registered whenever those change (a page or badge reports them) or the app locale changes.
     let pref, system, shown = null, disposePalette = null
@@ -2465,6 +2505,6 @@ export default {
     }
     ctx.onEvent('sessions.changed', bumpProjects)
     ctx.onEvent('projects.changed', bumpProjects)
-    ctx.onDispose(() => { CTX = null; syncPalette = () => {} })
+    ctx.onDispose(() => { CTX = null; syncPalette = () => {}; projectTabs.clear() })
   }
 }

@@ -5,7 +5,7 @@ import { jsx } from 'react/jsx-runtime'
 export const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
 export const useQuery = opts => rqUseQuery(opts, queryClient)
 
-export const calls = { request: [], openSession: [], navigate: [], notify: [] }
+export const calls = { request: [], openSession: [], navigate: [], notify: [], undismissPane: [], revealPane: [] }
 export const host = {
   request: async (method, params) => {
     calls.request.push([method, params])
@@ -14,6 +14,8 @@ export const host = {
   openSession: async id => { calls.openSession.push(id) },
   navigate: p => { calls.navigate.push(p) },
   notify: n => { calls.notify.push(n) },
+  undismissPane: id => { calls.undismissPane.push(id) },
+  revealPane: id => { calls.revealPane.push(id) },
   state: { focusedStoredSessionId: { get: () => null, listen: () => () => {} } }
 }
 
