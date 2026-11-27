@@ -2194,7 +2194,9 @@ test('openProjectWindow: hands the project scope to the new window, opens it, re
   timers[0][0]()
   assert.equal(storage.getItem(sb.SCOPE_KEY), '__no_project__')
   assert.equal(storage.getItem(sb.HANDOFF_KEY), null)
-  assert.equal(sb.openProjectWindow(sb.HOME_ID, { storage, bridge }), null, 'Home never opens a window')
+  assert.equal(sb.openProjectWindow(sb.HOME_ID, { storage, bridge, now: 2000, setTimer: () => {} }), 'opened', 'Home opens a Home window')
+  assert.equal(storage.getItem(sb.SCOPE_KEY), sb.HOME_ID, "core's Home bucket scope")
+  storage.removeItem(sb.HANDOFF_KEY)
   assert.equal(sb.openProjectWindow('p_x', { storage, bridge: {} }), null, 'no bridge → nothing')
 })
 
@@ -2267,4 +2269,37 @@ test('base pane in a project window shows that project; the main window shows Ho
   }
   const noBridge = projPane({ sessionId: null })
   assert.ok(!noBridge.includes('data-sb-project-window'), 'no window picker without the desktop bridge')
+})
+
+
+test('Home window: window picker lists Home first; a Home window shows Home rows with New chat on; duplicate Home refused', () => {
+  plugin.register({ ...fakeCtx(), runAction: () => ({ ok: true }) })
+  mock.queryClient.setQueryData(SETTINGS_KEY, SETTINGS_TR)
+  mock.queryClient.setQueryData(PROJ_LIST_KEY, PROJ_LIST) // sidebar of some window is in p_haber
+  mock.queryClient.setQueryData(projSessionsKey(sb.HOME_ID), HOME)
+  const savedWindow = globalThis.window
+  globalThis.window = { hermesDesktop: fakeBridge() }
+  try {
+    const main = projPane({ sessionId: null })
+    const win = main.slice(main.indexOf('data-sb-project-window'))
+    const opts = [...win.slice(0, win.indexOf('</select>')).matchAll(/<option value="([^"]*)"/g)].map(m => m[1])
+    assert.deepEqual(opts.slice(0, 3), ['', sb.HOME_ID, 'p_haber'], 'placeholder, Home, projects')
+    const tabPick = main.slice(main.indexOf('data-sb-project-picker'))
+    assert.ok(!tabPick.slice(0, tabPick.indexOf('</select>')).includes(`value="${sb.HOME_ID}"`), 'no Home tab')
+    sb.consumeWindowHandoff({ storage: memStorage({ [sb.HANDOFF_KEY]: JSON.stringify({ pid: sb.HOME_ID, prev: 'p_haber', at: 5 }) }), now: 10 })
+    const homeWin = projPane({ sessionId: null })
+    assert.ok(homeWin.includes('AirPods karşılaştırma'), 'Home rows')
+    assert.ok(!homeWin.includes(sb.MESSAGES.tr.projGone), 'not treated as a gone project')
+    assert.ok(/data-sb-new-chat=""(?![^>]*disabled)/.test(homeWin), 'New chat enabled in the Home window')
+  } finally {
+    globalThis.window = savedWindow
+    sb.consumeWindowHandoff({ storage: memStorage() })
+  }
+  const bridge = fakeBridge()
+  sb.startWindowPresence(bridge)
+  bridge.listeners.forEach(fn => fn({ type: sb.RELAY_TYPE, op: 'open', pid: sb.HOME_ID, wid: 'wh' }))
+  const n = mock.calls.notify.length
+  assert.equal(sb.openProjectWindow(sb.HOME_ID, { storage: memStorage(), bridge, setTimer: () => {} }), 'already')
+  assert.ok(mock.calls.notify.slice(n).some(x => x.message === sb.MESSAGES.tr.projWindowHomeAlready || x.message === sb.MESSAGES.en.projWindowHomeAlready))
+  bridge.listeners.forEach(fn => fn({ type: sb.RELAY_TYPE, op: 'closed', pid: sb.HOME_ID, wid: 'wh' }))
 })

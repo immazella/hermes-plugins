@@ -38,3 +38,5 @@ window, "Open in tab…" keeps the host tabs; a project already open in a window
 - In a project window the base pane shows that project and New chat is enabled (the window is entered there).
 - Risks: core internals (localStorage key, bridge) can change; a boot path calling `exitProjectScope()` would land
   the window at Home. Not verified live.
+
+- Home window (2026-11-28): "Open in window…" lists ⌂ Home first; it opens a window with scope `__no_project__` (core Home bucket). A Home window shows Home with New chat on; a second Home window is refused while one is open (the main window does not count — its sidebar can be anywhere).

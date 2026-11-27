@@ -291,6 +291,7 @@ export const MESSAGES = {
     projOpenWindow: 'Pencerede aç…',
     projOpenWindowHint: 'Seçilen proje, sol çubuğu o projede olan yeni bir Hermes penceresinde açılır; bu pencere Ev de kalır.',
     projWindowAlready: 'Bu proje zaten açık bir pencerede.',
+    projWindowHomeAlready: 'Ev zaten açık bir pencerede.',
     projWindowFailed: 'Yeni pencere açılamadı.',
     projGone: 'Bu proje artık yok ya da arşivlendi.',
     projUntitled: 'Adsız sohbet',
@@ -483,6 +484,7 @@ export const MESSAGES = {
     projOpenWindow: 'Open in window…',
     projOpenWindowHint: 'The project opens in a new Hermes window whose sidebar is inside it; this window stays at Home.',
     projWindowAlready: 'This project is already open in a window.',
+    projWindowHomeAlready: 'Home is already open in a window.',
     projWindowFailed: 'Could not open a new window.',
     projGone: 'This project no longer exists or was archived.',
     projUntitled: 'Untitled chat',
@@ -2246,10 +2248,11 @@ function restoreScope(storage, prev) {
 }
 
 export function openProjectWindow(pid, { storage = defaultStorage(), bridge = defaultBridge(), now = Date.now(), setTimer = setTimeout, lang } = {}) {
-  if (!pid || pid === HOME_ID || !storage || !canOpenProjectWindow(bridge)) return null
+  // HOME_ID is the core's Home bucket scope ('__no_project__'), so a Home window works the same way.
+  if (!pid || !storage || !canOpenProjectWindow(bridge)) return null
   const l = lang || resolveLang(null, null, appLocaleNow())
   if ([...openWindows.values()].includes(pid)) {
-    host.notify?.({ kind: 'info', message: t(l, 'projWindowAlready') })
+    host.notify?.({ kind: 'info', message: t(l, pid === HOME_ID ? 'projWindowHomeAlready' : 'projWindowAlready') })
     return 'already'
   }
   // A hand-off still pending (window not booted yet) keeps its original previous value.
@@ -2456,9 +2459,9 @@ export function ProjectChatsPane({ sessionId, now, projectId } = {}) {
   const list = useProjectList(profile)
   const projects = (list.data?.projects || []).filter(p => p && !p.archived && p.id !== HOME_ID)
   const activeId = list.data ? (list.data.active_id ?? null) : undefined
-  const inWindow = !projectId ? windowProjectId() : null
-  const isBase = !projectId && !inWindow
+  const inWindow = !projectId ? windowProjectId() : null // this window was opened for a project / Home
   const pid = projectId || inWindow || HOME_ID
+  const isBase = pid === HOME_ID // shows Home
   const project = isBase ? null : projects.find(p => p.id === pid) || null
   const gone = !isBase && !!list.data && !project
   const rowsQ = useProjectSessions(gone ? null : pid, profile)
@@ -2467,7 +2470,7 @@ export function ProjectChatsPane({ sessionId, now, projectId } = {}) {
   // session.new opens in the sidebar's project; the durable active id is the last project entered there.
   // Home = no active project (activeId null).
   // A project window was opened entered in its project, so its new chats land there.
-  const canNewChat = !gone && activeId !== undefined && (inWindow ? true : isBase ? activeId === null : pid === activeId) && typeof CTX?.runAction === 'function'
+  const canNewChat = !gone && activeId !== undefined && (projectId ? pid === activeId : inWindow ? true : activeId === null) && typeof CTX?.runAction === 'function'
   const newChat = () => { if (canNewChat) CTX.runAction('session.new') }
   const created = (id, name) => {
     setCreating(false)
@@ -2488,16 +2491,19 @@ export function ProjectChatsPane({ sessionId, now, projectId } = {}) {
     border: '1px solid var(--ui-border, color-mix(in srgb, var(--ui-text-primary) 14%, transparent))',
     background: 'transparent', color: 'var(--ui-text-primary)'
   }
-  const projSelect = (attr, label, title, open) => h('select', {
+  const projSelect = (attr, label, title, open, withHome = false) => h('select', {
     [attr]: '', value: '', title, 'aria-label': label,
     onChange: e => {
+      if (withHome && e.target.value === HOME_ID) return open({ id: HOME_ID })
       const p = projects.find(x => x.id === e.target.value)
       if (p) open(p)
     },
     style: selectStyle
-  }, h('option', { key: '', value: '' }, label), ...projects.map(p => h('option', { key: p.id, value: p.id }, nameOf(p))))
+  }, h('option', { key: '', value: '' }, label),
+  withHome ? h('option', { key: HOME_ID, value: HOME_ID }, `⌂ ${t(lang, 'projHome')}`) : null,
+  ...projects.map(p => h('option', { key: p.id, value: p.id }, nameOf(p))))
   const pickers = !projectId && list.data ? h(Fragment, null,
-    canOpenProjectWindow() ? projSelect('data-sb-project-window', t(lang, 'projOpenWindow'), t(lang, 'projOpenWindowHint'), p => openProjectWindow(p.id, { lang })) : null,
+    canOpenProjectWindow() ? projSelect('data-sb-project-window', t(lang, 'projOpenWindow'), t(lang, 'projOpenWindowHint'), p => openProjectWindow(p.id, { lang }), true) : null,
     projSelect('data-sb-project-picker', t(lang, 'projOpenTab'), t(lang, 'projPick'), p => openProjectTab(p.id, nameOf(p)))) : null
   const titleText = isBase ? `⌂ ${t(lang, 'projHome')}` : (project ? nameOf(project) : String(pid))
   const header = h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, padding: '10px 12px 6px', fontSize: 12, flexWrap: 'wrap', ...projMuted } },
