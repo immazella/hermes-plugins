@@ -4,8 +4,8 @@ Plugins I built for [Hermes Agent](https://hermes-agent.nousresearch.com/docs) a
 
 | Plugin | In one line | Version | Tests |
 |---|---|---|---|
-| [**session-board**](session-board/) | Every chat session becomes a Kanban card whose stage and sub-state are derived automatically from what the agent is doing. | 0.1.0 | 227 Python + 44 desktop |
-| [**audit-center**](audit-center/) | Read-only audit dashboard: token costs, tool-call history, approvals and policy, sanitized JSON/CSV exports. | 1.0.0 | 14 backend + 15 desktop |
+| [**session-board**](session-board/) | Every chat session becomes a Kanban card whose stage and sub-state are derived automatically from what the agent is doing. | 0.1.0 | 424 Python + 113 desktop |
+| [**audit-center**](audit-center/) | Read-only audit dashboard: token costs, tool-call history, approvals and policy, sanitized JSON/CSV exports. | 1.0.0 | 19 backend + 23 desktop |
 
 Both plugins ship an **English and Turkish UI**. By default they follow the Hermes Desktop language; you can override it per plugin (see [Language](#language)). Each plugin has its own README with the full reference.
 
@@ -20,6 +20,8 @@ Both plugins ship an **English and Turkish UI**. By default they follow the Herm
 - **Recent-activity panel** on hover: the session's last 50 actions in time order, each tagged with one of 17 colour-coded groups (read, code, specs, test, docs, git, commit, build, run, web, image, thinking, plan, ask, agent, memory, other) with duration, ✓/✗ and line delta. The panel stays open when you move into it and scrolls. Thinking rows show the first sentence of the model's reasoning.
 - **Automatic tracking from hooks.** Reading, writing, running tests, approval prompts, `clarify` questions and 401/403 errors move the card without anyone touching it.
 - **Labels and rules.** Each session has delegation, risk, verification and work-type labels. A high-risk session cannot be autonomous and cannot skip review. Low-risk + test-verified sessions close themselves when tests pass. The review column has a WIP limit, and a card that bounces through review three times goes back to "idea".
+- **Right-panel tabs**: *Session files* (what the session wrote or shared), *Background* (background processes of all sessions, with Stop / Open :port) and *Project chats* (Home + per-project chat lists, open a project in a tab or a new window, new chat / new project / delete chat).
+- **Row topic tag**: a 1–2 word topic from `session_define` at the head of each session row; hover shows the purpose.
 - **Subagents** started with `delegate_task` are listed inside the parent card with live status.
 - **Agent tools**: `session_classify`, `session_define` and `session_set_substate`, plus a skill that tells the agent when to call them.
 
@@ -130,7 +132,9 @@ node tools/preview/shoot.mjs all en   # Turkish: … all tr
 cd session-board
 PY=$(ls -td ~/.hermes/installs/*/environments/*/venv/bin/python | head -1)
 $PY -m unittest discover -s tests
-node --import ./tests/desktop/register.mjs --test tests/desktop_smoke.test.mjs
+# desktop tests need react-dom + jsdom; newer Hermes keeps them in apps/desktop
+HERMES_AGENT_DIR=~/.hermes/hermes-agent/apps/desktop \
+  node --import ./tests/desktop/register.mjs --test tests/desktop_smoke.test.mjs
 
 # audit-center (hermes-agent source checkout; override with HERMES_AGENT_ROOT)
 cd audit-center

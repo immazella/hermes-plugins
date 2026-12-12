@@ -150,8 +150,8 @@ Needs a hermes-agent source checkout (default `~/.hermes/hermes-agent`, override
 
 ```bash
 cd audit-center
-~/.hermes/hermes-agent/.hermes/bin/hermes --run-module unittest discover -s tests   # 18 tests
-node --check desktop/plugin.js && node --test tests/test_desktop_plugin.mjs         # 21 tests
+~/.hermes/hermes-agent/.hermes/bin/hermes --run-module unittest discover -s tests   # 19 tests
+node --check desktop/plugin.js && node --test tests/test_desktop_plugin.mjs         # 23 tests
 hermes plugins validate .
 ```
 

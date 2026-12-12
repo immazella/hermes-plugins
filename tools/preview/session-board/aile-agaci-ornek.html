@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>Proje sohbetleri · aile ağacı taslağı</title>
+<style>
+  :root{
+    --bg:#1b1c20; --card:#26272c; --fg:#e8e8ea; --muted:#9a9ba3; --faint:#6b6c74; --border:#3a3b42;
+    --line:#55565e; --cur:rgba(255,255,255,.08); --green:#4cc38a; --blue:#6aa8ff; --amber:#e8b44c;
+  }
+  body{margin:0;background:var(--bg);color:var(--fg);font:13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;padding:18px}
+  h1{font-size:17px;margin:0 0 4px}
+  .lead{color:var(--muted);margin:0 0 16px;max-width:900px}
+  .cols{display:grid;grid-template-columns:repeat(3,400px);gap:16px;align-items:start}
+  .col h2{font-size:13px;margin:0 0 6px;display:flex;gap:8px;align-items:center}
+  .tag{font-size:10.5px;padding:1px 7px;border-radius:8px;border:1px solid var(--border);color:var(--muted)}
+  .tag.rec{border-color:var(--green);color:var(--green)}
+  .panel{background:var(--card);border:1px solid var(--border);border-radius:10px;overflow:hidden;width:400px}
+  .tabs{display:flex;gap:12px;padding:8px 12px;border-bottom:1px solid var(--border);color:var(--muted);font-size:12px}
+  .tabs b{color:var(--fg);font-weight:600}
+  .files{padding:6px 12px 10px;color:var(--faint);font-size:12px;border-bottom:1px solid var(--border)}
+  .sec{display:flex;justify-content:space-between;padding:8px 12px 4px;color:var(--muted);font-size:11.5px;text-transform:uppercase;letter-spacing:.04em}
+  .list{padding:2px 0 8px}
+  .row{position:relative;display:flex;align-items:center;gap:6px;height:28px;margin:0 6px;padding:0 8px;border-radius:6px;cursor:pointer;white-space:nowrap}
+  .row:hover{background:rgba(255,255,255,.05)}
+  .row.cur{background:var(--cur)}
+  .dot{flex:none;width:6px;height:6px;border-radius:3px;background:var(--faint)}
+  .row.cur .dot{background:var(--green)}
+  .ttl{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+  .meta{flex:none;font-size:11.5px;color:var(--muted)}
+  .stem{flex:none;color:var(--faint);font-size:11px;font-family:ui-monospace,Menlo,monospace}
+  .topic{flex:none;font-size:10.5px;color:var(--muted);border:1px solid var(--border);border-radius:4px;padding:0 4px}
+  /* ağaç: girinti ve bağlantı çizgileri */
+  .tree .row{padding-left:calc(8px + var(--d,0) * 16px)}
+  .guide{position:absolute;top:0;bottom:0;width:1px;background:var(--line)}
+  .elbow{position:absolute;top:0;height:14px;width:9px;border-left:1px solid var(--line);border-bottom:1px solid var(--line);border-bottom-left-radius:5px}
+  .chev{flex:none;width:14px;height:14px;display:inline-grid;place-items:center;color:var(--muted);border-radius:3px;font-size:12px}
+  .chev:hover{background:rgba(255,255,255,.08);color:var(--fg)}
+  .chev.sp{visibility:hidden}
+  .count{flex:none;font-size:10.5px;color:var(--muted);border:1px solid var(--border);border-radius:8px;padding:0 6px}
+  .note{color:var(--muted);font-size:12px;margin:8px 2px 0;max-width:400px}
+  .note b{color:var(--fg)}
+  .legend{margin-top:18px;color:var(--muted);font-size:12px;max-width:980px}
+  .legend li{margin:3px 0}
+</style>
+</head>
+<body>
+<h1>Proje sohbetleri: dallanmış sohbetler aile ağacı gibi</h1>
+<p class="lead">Gerçek veri: <b>haber</b> projesindeki sohbetler (state.db). “API anahtarı saklama” sohbetinden #2 dallanmış, #2'den #3, #4, #5; #5'ten de #6. Şu an hepsi aynı girintide görünüyor. Satırlar tıklanabilir değil, yalnızca görünüm taslağı; B'de ▾/▸ okları çalışıyor.</p>
+
+<div class="cols">
+  <!-- ŞİMDİ -->
+  <div class="col">
+    <h2>Şimdi <span class="tag">değişmemiş</span></h2>
+    <div class="panel">
+      <div class="tabs"><b>Files</b><span>Session files</span></div>
+      <div class="files">~/Projeler/haber · index.html, ai-test/…</div>
+      <div class="sec"><span>haber · sohbetler</span><span>+</span></div>
+      <div class="list" id="now"></div>
+    </div>
+    <p class="note">Torunlar (#3, #4, #5, #6) çocuklarla aynı hizada; #6'nın #5'ten çıktığı anlaşılmıyor.</p>
+  </div>
+
+  <!-- A -->
+  <div class="col">
+    <h2>A · Girinti + bağlantı çizgileri</h2>
+    <div class="panel">
+      <div class="tabs"><b>Files</b><span>Session files</span></div>
+      <div class="files">~/Projeler/haber · index.html, ai-test/…</div>
+      <div class="sec"><span>haber · sohbetler</span><span>+</span></div>
+      <div class="list tree" id="a"></div>
+    </div>
+    <p class="note">Her kuşak bir kademe içeride, ince çizgiler kimin kimden çıktığını gösterir. <b>Eksi:</b> derin ağaçta başlık daha erken kısalır (her kademe ~16 px).</p>
+  </div>
+
+  <!-- B -->
+  <div class="col">
+    <h2>B · A + katla/aç <span class="tag rec">önerim</span></h2>
+    <div class="panel">
+      <div class="tabs"><b>Files</b><span>Session files</span></div>
+      <div class="files">~/Projeler/haber · index.html, ai-test/…</div>
+      <div class="sec"><span>haber · sohbetler</span><span>+</span></div>
+      <div class="list tree" id="b"></div>
+    </div>
+    <p class="note">Alt sohbeti olan satırda ▾ ok: tıklayınca dal kapanır, yerine “+5” gibi sayaç çıkar. Açık/kapalı durumu hatırlanır. <b>Eksi:</b> bir tık daha; kapalı dalda yeni etkinlik gözden kaçabilir (açık sohbet kapalı dalın içindeyse dal kendiliğinden açılır).</p>
+  </div>
+</div>
+
+<ul class="legend">
+  <li>Satırın kendisi (konu etiketi, başlık, rozet, token · saat, silme) hiç değişmiyor; yalnızca soldaki girinti ve çizgiler ekleniyor.</li>
+  <li>Sıralama aynı kalıyor: ailenin en son etkin üyesine göre aile yukarı çıkar; kardeşler kendi aralarında en yeniden eskiye.</li>
+  <li>Çok derin dallarda (5. kuşaktan sonra) girinti artmayı durdurur, başlık sıfıra inmesin diye.</li>
+</ul>
+
+<script>
+const T = [ // [id, başlık, ebeveyn, token, saat, konu]
+ ['k','Proje değişiminde yeni sekmede açma',null,'76k','3 sa','sekme'],
+ ['f2','Google Play uygulamasında API anahtarı saklama',null,'83k','8 sa','api'],
+ ['g2','Google Play uygulamasında API anahtarı saklama #2','f2','45k','8 sa',''],
+ ['g5','Google Play uygulamasında API anahtarı saklama #5','g2','3,3k','2 sa',''],
+ ['g6','Google Play uygulamasında API anahtarı saklama #6','g5','2,9k','şimdi','dal'],
+ ['g4','Google Play uygulamasında API anahtarı saklama #4','g2','9,9k','6 sa',''],
+ ['g3','Google Play uygulamasında API anahtarı saklama #3','g2','5k','7 sa',''],
+ ['u','Üyelik listesini incele',null,'31k','5 sa',''],
+ ['y','Gemini YouTube video içeriğini nasıl okuyor',null,'3,7k','6 sa',''],
+ ['s','Selamlaşma #2',null,'96k','6 sa',''],
+ ['w','WSJ ve Medium ücretli içeriğe erişim',null,'45k','8 sa','medium'],
+ ['l','GPT Luna ile deneme','w','1,5k','8 sa','luna'],
+];
+const CUR='g6';
+const kids=id=>T.filter(r=>r[2]===id);
+function order(){ const out=[];
+ // flags[i] = i. sütundaki atanın altında hâlâ kardeş var mı (dikey çizgi devam etsin mi)
+ const walk=(r,d,flags,isLast)=>{ const k=kids(r[0]); out.push({r,d,flags,isLast,hasKids:k.length>0});
+   k.forEach((c,i)=>walk(c,d+1,d>=1?[...flags,!isLast]:[],i===k.length-1)); };
+ T.filter(r=>!r[2]).forEach(r=>walk(r,0,[],true)); return out; }
+const esc=s=>s.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+function cells(r){return `${r[5]?`<span class="topic">${esc(r[5])}</span>`:''}<span class="ttl" title="${esc(r[1])}">${esc(r[1])}</span><span class="meta">${r[3]} · ${r[4]}</span>`}
+
+// Şimdi: tek kademe ├─ / └─, hepsi aynı girinti
+(function(){const el=document.getElementById('now');let h='';
+ order().forEach(({r,d})=>{const sib=kids(r[2]);const stem=d?(sib[sib.length-1]===r?'└─':'├─'):'';
+  h+=`<div class="row${r[0]===CUR?' cur':''}" style="padding-left:${d?18:8}px">${stem?`<span class="stem">${stem}</span>`:''}<span class="dot"></span>${cells(r)}</div>`});
+ el.innerHTML=h;})();
+
+// Ağaç çizimi (A ve B)
+function drawTree(el, collapsible, closed){
+ const MAX=5; let h=''; const hidden=new Set();
+ const isHidden=id=>{let p=T.find(x=>x[0]===id)[2];while(p){if(closed.has(p))return true;p=T.find(x=>x[0]===p)[2];}return false;};
+ const desc=id=>kids(id).reduce((n,c)=>n+1+desc(c[0]),0);
+ order().forEach(({r,d,flags,isLast,hasKids})=>{
+  if(isHidden(r[0])) return;
+  const dd=Math.min(d,MAX); const X=col=>8+col*16+6; let lines='';
+  flags.forEach((cont,col)=>{ if(cont && col<MAX-1) lines+=`<span class="guide" style="left:${X(col)}px"></span>`; });
+  if(d>0){ lines+=`<span class="elbow" style="left:${X(dd-1)}px"></span>`; if(!isLast) lines+=`<span class="guide" style="left:${X(dd-1)}px"></span>`; }
+  const chev = collapsible ? (hasKids?`<span class="chev" data-t="${r[0]}">${closed.has(r[0])?'▸':'▾'}</span>`:'<span class="chev sp"></span>') : '';
+  const cnt = collapsible && closed.has(r[0]) ? `<span class="count">+${desc(r[0])}</span>` : '';
+  h+=`<div class="row${r[0]===CUR?' cur':''}" style="--d:${dd}">${lines}${chev}<span class="dot"></span>${cells(r)}${cnt}</div>`;
+ });
+ el.innerHTML=h;
+}
+drawTree(document.getElementById('a'), false, new Set());
+const closedB=new Set(['w']); const bEl=document.getElementById('b');
+drawTree(bEl, true, closedB);
+bEl.addEventListener('click',e=>{const c=e.target.closest('[data-t]');if(!c)return;const id=c.dataset.t;closedB.has(id)?closedB.delete(id):closedB.add(id);drawTree(bEl,true,closedB);});
+</script>
+</body>
+</html>

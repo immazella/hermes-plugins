@@ -298,6 +298,25 @@ Stop is checked against the process's own session: the backend only stops a proc
 PID still has the recorded start time (SIGTERM, to the process group when the PID leads one; SIGKILL after 5 s). The
 session row badge shows a small green number — that session's running background processes (same 3 s query, shared).
 
+### Project chats
+
+A **Project chats** tab sits in the same right-panel zone. It always shows **Home** (chats that belong to no project).
+The project picker lists your projects and Home; picking a project opens it in its own tab (**Open in tab…**) or in a
+new Hermes window whose sidebar is entered in that project (**Open in window…**, also offered for ⌂ Home; refused when
+that project or Home is already open in a window). Tabs opened this way are not restored after a restart.
+
+- **New chat** starts a chat in the project you entered in the sidebar (blocked with a hint for other projects).
+- **New project**: an inline form (name + folder). The folder is created through `POST /project-folder`, only inside
+  your home folder.
+- **Delete chat** with an inline confirm. It goes through the core's own `DELETE /api/sessions/{id}` (same fence as
+  the sidebar); the core refuses a live chat.
+
+### Row topic tag
+
+`session_define` takes an optional `topic` (1–2 short words) and `purpose`. The topic shows as a muted tag at the head
+of the session row, never cut; hovering it shows why the chat was opened (the purpose). Stored in the optional
+`card_topics` table.
+
 ## REST
 
 | Method | Path | Body |
@@ -312,6 +331,8 @@ session row badge shows a small green number — that session's running backgrou
 | GET | `/processes/root/{id}` | → `{session_id, root}` — a compaction alias resolved to the id `/processes` rows carry |
 | GET | `/processes/{id}` | → `{session_id, processes: [{proc_id, command, cwd, dir, started_at, ended_at, exit_code, state (running/exited/stopped/unknown), ports, pid}]}`, newest first |
 | POST | `/processes/{id}/stop` | `{proc_id}` → `{ok: true}`; 400 / 403 / 404 / 409 with `detail` |
+| POST | `/project-folder` | `{path}` (absolute or `~`, strictly inside home) → `{path, created}`; 400 / 403 / 409 / 500 |
+| POST | `/delete-session` | `{session_id, profile?}` → the core's delete result; 501 when this Hermes has no session delete route |
 | GET/PUT | `/settings` | `{settings, system_language}`; PUT takes a partial settings object; 422 on an invalid value |
 
 Settings keys: `wip_limit_review`, `stale_minutes`, `read_tools`, `write_tools`, `test_patterns`,
@@ -333,7 +354,8 @@ cd ~/.hermes/plugins/session-board
 # tests that need fastapi + ruamel use the gateway's venv python (ps / installs/*/environments/*/venv)
 PY=$(ls -td ~/.hermes/installs/*/environments/*/venv/bin/python | head -1)
 $PY -m unittest discover -s tests -v
-node --import ./tests/desktop/register.mjs --test tests/desktop_smoke.test.mjs
+HERMES_AGENT_DIR=~/.hermes/hermes-agent/apps/desktop \
+  node --import ./tests/desktop/register.mjs --test tests/desktop_smoke.test.mjs
 hermes plugins doctor ~/.hermes/plugins/session-board
 hermes plugins validate ~/.hermes/plugins/session-board
 ```
